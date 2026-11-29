@@ -33,8 +33,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
-      - name: Test clause mark hit areas and source ranges
-        run: node --experimental-transform-types --test src/book/judou.test.ts
+      - name: Test clause marks and shelf ordering
+        run: node --experimental-transform-types --test src/book/judou.test.ts src/book/libraryOrder.test.ts
       - run: npm run build
       - name: Check selection and clause marks in the reader
         env:
