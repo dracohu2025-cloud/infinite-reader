@@ -76,6 +76,72 @@ const harborIndex: Record<string, geo.GeoRecord[]> = {
   'AU:sydneyharbour': [['2147710', 'Sydney Harbour', 151.23, -33.85, 'H', 'HBRX', '02', '', 'AU', []]],
 };
 const lookupHarbors = async (name: string, country: string) => harborIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
+// Actual GeoNames rows from the published snapshot for Guam, Wake, Greenland, Iceland, Puerto Rico, Marshall/Solomon/Falkland Islands, Sicily, and Bali.
+const islandTerritoryIndex: Record<string, geo.GeoRecord[]> = {
+  'GU:关岛': [['4043988', 'Guam', 144.81834, 13.47861, 'A', 'PCLD', '00', '', 'GU', [['zh', false, '', '']]]],
+  'GU:關島': [
+    ['4043542', 'Guam Island', 144.75311, 13.43103, 'T', 'ISL', '00', '', 'GU', [['zh', false, '', '']]],
+    ['4043988', 'Guam', 144.81834, 13.47861, 'A', 'PCLD', '00', '', 'GU', [['zh-Hant', false, '', '']]],
+  ],
+  'GU:guam': [
+    ['4043542', 'Guam Island', 144.75311, 13.43103, 'T', 'ISL', '00', '', 'GU', [['en', false, '', '']]],
+    ['4043988', 'Guam', 144.81834, 13.47861, 'A', 'PCLD', '00', '', 'GU', [['en', false, '', '']]],
+    ['4043999', 'Antonio B. Won Pat International Airport', 144.79772, 13.48299, 'S', 'AIRP', 'BA', '', 'GU', []],
+  ],
+  'GU:guamisland': [['4043542', 'Guam Island', 144.75311, 13.43103, 'T', 'ISL', '00', '', 'GU', []]],
+  'US:关岛': [['4043988', 'Guam', 144.81834, 13.47861, 'A', 'PCLD', '00', '', 'US', [['zh', false, '', '']]]],
+  'US:關島': [['4043988', 'Guam', 144.81834, 13.47861, 'A', 'PCLD', '00', '', 'US', [['zh-Hant', false, '', '']]]],
+  'US:guam': [
+    ['4043988', 'Guam', 144.81834, 13.47861, 'A', 'PCLD', '00', '', 'US', [['en', false, '', '']]],
+    ['4389020', 'Guam', -89.8237, 36.902, 'P', 'PPL', 'MO', '207', 'US', [['en', false, '', '']]],
+  ],
+  'US:california': [['5332921', 'California', -119.75126, 37.25022, 'A', 'ADM1', 'CA', '', 'US', []]],
+  'UM:威克島': [['4041685', 'Wake Atoll', 166.64828, 19.28012, 'A', 'ADM1', '450', '', 'UM', [['zh', false, '', '']]]],
+  'UM:wakeisland': [
+    ['4041684', 'Wake Island', 166.62393, 19.29911, 'T', 'ATOL', '450', '', 'UM', []],
+    ['4041685', 'Wake Atoll', 166.64828, 19.28012, 'A', 'ADM1', '450', '', 'UM', [['en', false, '', '']]],
+    ['7576578', 'Wake Island', 166.64623, 19.28002, 'T', 'ISL', '450', '', 'UM', []],
+  ],
+  'US:威克島': [['4041685', 'Wake Atoll', 166.64828, 19.28012, 'A', 'ADM1', '450', '', 'US', [['zh', false, '', '']]]],
+  'US:wakeisland': [['4041685', 'Wake Atoll', 166.64828, 19.28012, 'A', 'ADM1', '450', '', 'US', [['en', false, '', '']]]],
+  'GL:格陵兰': [['3425505', 'Greenland', -40.0, 72.0, 'A', 'PCLD', '00', '', 'GL', [['zh', false, '', '']]]],
+  'GL:greenland': [
+    ['3422723', 'Greenland', -40.0, 72.0, 'T', 'ISL', '00', '', 'GL', [['en', false, '', '']]],
+    ['3425505', 'Greenland', -40.0, 72.0, 'A', 'PCLD', '00', '', 'GL', [['en', false, '', '']]],
+  ],
+  'DK:格陵兰': [['3425505', 'Greenland', -40.0, 72.0, 'A', 'PCLD', '00', '', 'DK', [['zh', false, '', '']]]],
+  'DK:greenland': [['3425505', 'Greenland', -40.0, 72.0, 'A', 'PCLD', '00', '', 'DK', [['en', false, '', '']]]],
+  'IS:冰岛': [['2629691', 'Iceland', -18.0, 65.0, 'A', 'PCLI', '00', '', 'IS', [['zh', false, '', '']]]],
+  'IS:iceland': [
+    ['2629691', 'Iceland', -18.0, 65.0, 'A', 'PCLI', '00', '', 'IS', [['en', false, '', '']]],
+    ['12509704', 'Iceland', -18.30118, 64.87586, 'T', 'ISL', '00', '', 'IS', []],
+  ],
+  'MH:马绍尔群岛': [['2080185', 'Republic of the Marshall Islands', 171.236, 7.113, 'A', 'PCLF', '00', '', 'MH', [['zh', false, '', '']]]],
+  'MH:marshallislands': [
+    ['2080185', 'Republic of the Marshall Islands', 171.236, 7.113, 'A', 'PCLF', '00', '', 'MH', [['en', false, '', '']]],
+    ['2080186', 'Marshall Islands', 171.252, 7.113, 'T', 'ISLS', '00', '', 'MH', [['en', false, '', '']]],
+  ],
+  'US:马绍尔群岛': [['2080185', 'Republic of the Marshall Islands', 171.236, 7.113, 'A', 'PCLF', '00', '', 'US', [['zh', false, '', '']]]],
+  'SB:所罗门群岛': [['2103350', 'Solomon Islands', 159.0, -8.0, 'A', 'PCLI', '00', '', 'SB', [['zh', false, '', '']]]],
+  'FK:福克兰群岛': [['3474414', 'Falkland Islands', -59.16667, -51.75, 'A', 'PCLD', '00', '', 'FK', [['zh', false, '', '']]]],
+  'GB:福克兰群岛': [['3474414', 'Falkland Islands', -59.16667, -51.75, 'A', 'PCLD', '00', '', 'GB', [['zh', false, '', '']]]],
+  'PR:波多黎各': [
+    ['4566966', 'Puerto Rico', -66.49989, 18.24829, 'A', 'PCLD', '00', '', 'PR', [['zh', false, '', '']]],
+    ['4566967', 'Puerto Rico', -66.50101, 18.2494, 'T', 'ISL', '', '', 'PR', [['zh', false, '', '']]],
+  ],
+  'US:波多黎各': [['4566966', 'Puerto Rico', -66.49989, 18.24829, 'A', 'PCLD', '00', '', 'US', [['zh', false, '', '']]]],
+  'IT:西西里岛': [['2523119', 'Sicilia', 14.25, 37.75, 'A', 'ADM1', '15', '', 'IT', [['zh', false, '', '']]]],
+  'IT:sicily': [
+    ['2523118', 'Sicily', 13.93457, 37.62304, 'T', 'ISL', '15', '', 'IT', [['en', false, '', '']]],
+    ['2523119', 'Sicilia', 14.25, 37.75, 'A', 'ADM1', '15', '', 'IT', [['en', false, '', '']]],
+  ],
+  'ID:巴厘岛': [['1650535', 'Provinsi Bali', 115.0, -8.5, 'A', 'ADM1', '02', '', 'ID', [['zh', false, '', '']]]],
+  'ID:bali': [
+    ['1650534', 'Bali', 115.0, -8.33333, 'T', 'ISL', '02', '', 'ID', [['en', false, '', '']]],
+    ['1650535', 'Provinsi Bali', 115.0, -8.5, 'A', 'ADM1', '02', '', 'ID', [['en', false, '', '']]],
+  ],
+};
+const lookupIslandTerritories = async (name: string, country: string) => islandTerritoryIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
 const answer = () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ title: '平型关', period: '', region: '', places: [query] }) } }], usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } });
 async function setup() {
   const te = makeEnv(), client = new Client(te);
@@ -424,6 +490,30 @@ describe('confirmed text maps', () => {
     expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
     expect(geo.reusableTextResult(saved.result, 8)).toBe(true);
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['珍珠港'] }, 8)).toBe(false);
+  });
+
+  it('refreshes v9 unresolved Guam after consent once and preserves complete v9 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupIslandTerritories);
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '关岛', period: '', region: '', places: [{ name: '关岛', aliases: ['Guam'], kind: 'island', country: 'GU' }],
+    }) } }], usage: { prompt_tokens: 420, completion_tokens: 42 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:关岛`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 9,
+      result: { status: 'uncertain', map: null, unresolved: ['关岛'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: '关岛', confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: '关岛', confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({ cached: false, status: 'ready', unresolved: [], map: { places: [{ id: 'geonames:4043542', coordinates: [144.75311, 13.43103], featureCode: 'ISL', countryCode: 'GU' }] } });
+    expect(await (await request({ text: '关岛', confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 9)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['关岛'] }, 9)).toBe(false);
   });
 
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
@@ -848,6 +938,93 @@ describe('place disambiguation', () => {
     const lookupPorts = async (name: string, country: string) => portRows[`${country}:${geo.normalizePlace(name)}`] ?? [];
     expect((await geo.resolveTextPlaces([{ name: '鹿特丹港', aliases: ['Port of Rotterdam'], kind: 'harbor_bay', country: 'NL' }], '', lookupPorts)).places[0]?.id).toBe('geonames:12196376');
     expect((await geo.resolveTextPlaces([{ name: '安特卫普港', aliases: ['Port of Antwerp'], kind: 'harbor_bay', country: 'BE' }], '', lookupPorts)).places[0]?.id).toBe('geonames:9900002');
+  });
+
+  it('resolves Guam and island territories across Han script splits and top-level polity records while blocking non-island admin fallbacks', async () => {
+    // GU:关岛 only hits A/PCLD while GU:關島 holds T/ISL; kind-aware Han fallback finds the physical island.
+    for (const aliases of [[], ['Guam'], ['Guam Island']]) {
+      const result = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'island', country: 'GU' }], '', lookupIslandTerritories);
+      expect(result.unresolved).toEqual([]);
+      expect(result.places).toMatchObject([{ id: 'geonames:4043542', featureCode: 'ISL', countryCode: 'GU' }]);
+    }
+    // Under administering country code US (from cc2), no T/ISL exists; fall back to the unique A/PCLD record.
+    for (const aliases of [[], ['Guam'], ['Guam Island']]) {
+      const result = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'island', country: 'US' }], '', lookupIslandTerritories);
+      expect(result.unresolved).toEqual([]);
+      expect(result.places).toMatchObject([{ id: 'geonames:4043988', featureCode: 'PCLD', countryCode: 'US' }]);
+    }
+    for (const country of ['GU', 'US']) {
+      for (const kind of ['admin', 'unknown'] as const) {
+        const result = await geo.resolveTextPlaces([{ name: '关岛', aliases: ['Guam'], kind, country }], '', lookupIslandTerritories);
+        expect(result.places[0]?.id).toBe('geonames:4043988');
+      }
+    }
+
+    const islandTerritoryCases: [string, string[], string, string, string][] = [
+      ['威克岛', ['Wake Island'], 'UM', 'geonames:4041685', 'ADM1'],
+      ['威克岛', [], 'UM', 'geonames:4041685', 'ADM1'],
+      ['威克岛', ['Wake Island'], 'US', 'geonames:4041685', 'ADM1'],
+      ['格陵兰', ['Greenland'], 'GL', 'geonames:3425505', 'PCLD'],
+      ['格陵兰', ['Greenland'], 'DK', 'geonames:3425505', 'PCLD'],
+      ['冰岛', ['Iceland'], 'IS', 'geonames:2629691', 'PCLI'],
+      ['马绍尔群岛', ['Marshall Islands'], 'MH', 'geonames:2080185', 'PCLF'],
+      ['马绍尔群岛', [], 'US', 'geonames:2080185', 'PCLF'],
+      ['所罗门群岛', [], 'SB', 'geonames:2103350', 'PCLI'],
+      ['福克兰群岛', [], 'FK', 'geonames:3474414', 'PCLD'],
+      ['福克兰群岛', [], 'GB', 'geonames:3474414', 'PCLD'],
+      ['波多黎各', [], 'PR', 'geonames:4566967', 'ISL'],
+      ['波多黎各', [], 'US', 'geonames:4566966', 'PCLD'],
+      ['西西里岛', ['Sicily'], 'IT', 'geonames:2523119', 'ADM1'],
+      ['巴厘岛', ['Bali'], 'ID', 'geonames:1650535', 'ADM1'],
+    ];
+    for (const [name, aliases, country, id, featureCode] of islandTerritoryCases) {
+      const result = await geo.resolveTextPlaces([{ name, aliases, kind: 'island', country }], '', lookupIslandTerritories);
+      expect(result.unresolved).toEqual([]);
+      expect(result.places).toMatchObject([{ id, featureCode, countryCode: country }]);
+    }
+
+    // Region and conflicting-alias constraints still apply to the territory fallback.
+    expect((await geo.resolveTextPlaces([{ name: '关岛', aliases: ['Guam'], kind: 'island', country: 'US' }], 'California', lookupIslandTerritories)).unresolved).toEqual(['关岛']);
+    const conflictLookup = async (name: string, country: string) => name === 'OtherPlace'
+      ? [['9999999', 'Other', 144.8, 13.5, 'T', 'ISL', '00', '', country, []] as geo.GeoRecord]
+      : lookupIslandTerritories(name, country);
+    expect((await geo.resolveTextPlaces([{ name: '关岛', aliases: ['OtherPlace'], kind: 'island', country: 'GU' }], '', conflictLookup)).unresolved).toEqual(['关岛']);
+
+    // Non-island countries, inland provinces, lower-level ADM2/3, and competing polities must remain unresolved for kind='island'.
+    const negativeRows: Record<string, geo.GeoRecord[]> = {
+      'FR:法国': [['3017382', 'France', 2.0, 46.0, 'A', 'PCLI', '00', '', 'FR', [['zh', false, '', '']]]],
+      'CN:山西': [shanxi],
+      'CN:青岛': [
+        ['1797928', 'Qingdao Shi', 120.38, 36.07, 'A', 'ADM2', '25', '3702', 'CN', [['zh', false, '', '']]],
+        ['1797929', 'Qingdao', 120.38, 36.07, 'P', 'PPLA2', '25', '3702', 'CN', [['zh', false, '', '']]],
+      ],
+      'CN:changxing': [['1815583', 'Changxing Xian', 119.9, 31.0, 'A', 'ADM3', '02', '3305', 'CN', []]],
+      'XX:双岛': [
+        ['a1', 'Island Alpha', 10, 10, 'A', 'ADM1', '01', '', 'XX', []],
+        ['a2', 'Island Beta', 20, 20, 'A', 'ADM1', '02', '', 'XX', []],
+      ],
+    };
+    const negativeLookup = async (name: string, country: string) => negativeRows[`${country}:${geo.normalizePlace(name)}`] ?? lookupHan(name, country);
+    expect((await geo.resolveTextPlaces([{ name: '法国', aliases: [], kind: 'island', country: 'FR' }], '', negativeLookup)).unresolved).toEqual(['法国']);
+    expect((await geo.resolveTextPlaces([{ name: '山西', aliases: [], kind: 'island', country: 'CN' }], '', negativeLookup)).unresolved).toEqual(['山西']);
+    expect((await geo.resolveTextPlaces([{ name: '河内', aliases: ['Hanoi'], kind: 'island', country: 'VN' }], '', negativeLookup)).unresolved).toEqual(['河内']);
+    expect((await geo.resolveTextPlaces([{ name: '青岛', aliases: [], kind: 'island', country: 'CN' }], '', negativeLookup)).unresolved).toEqual(['青岛']);
+    expect((await geo.resolveTextPlaces([{ name: '长兴岛', aliases: ['Changxing'], kind: 'island', country: 'CN' }], '', negativeLookup)).unresolved).toEqual(['长兴岛']);
+    expect((await geo.resolveTextPlaces([{ name: '双岛', aliases: [], kind: 'island', country: 'XX' }], '', negativeLookup)).unresolved).toEqual(['双岛']);
+
+    // Kind-aware Han fallback also works for non-island kinds while enforcing strict uniqueness on converted hits.
+    const crossScriptCity: Record<string, geo.GeoRecord[]> = {
+      'VN:关城': [['admin-only', 'Quan', 105, 21, 'A', 'ADM1', '01', '', 'VN', []]],
+      'VN:關城': [['city-hit', 'Quan', 105, 21, 'P', 'PPLA', '01', '', 'VN', []]],
+      'VN:双关': [['admin-only', 'Double', 105, 21, 'A', 'ADM1', '01', '', 'VN', []]],
+      'VN:雙關': [
+        ['city-1', 'Double One', 105, 21, 'P', 'PPLA', '01', '', 'VN', []],
+        ['city-2', 'Double Two', 106, 20, 'P', 'PPLA', '02', '', 'VN', []],
+      ],
+    };
+    const crossLookup = async (name: string, country: string) => crossScriptCity[`${country}:${geo.normalizePlace(name)}`] ?? [];
+    expect((await geo.resolveTextPlaces([{ name: '关城', aliases: [], kind: 'city', country: 'VN' }], '', crossLookup)).places[0]?.id).toBe('geonames:city-hit');
+    expect((await geo.resolveTextPlaces([{ name: '双关', aliases: [], kind: 'city', country: 'VN' }], '', crossLookup)).unresolved).toEqual(['双关']);
   });
 });
 

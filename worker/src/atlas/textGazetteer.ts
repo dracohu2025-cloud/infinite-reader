@@ -4,9 +4,12 @@ import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
 
-export const TEXT_RESOLVER_VERSION = 9;
+export const TEXT_RESOLVER_VERSION = 10;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
+const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
+const ISLAND_POLITY_CODES = ['PCLI', 'PCL', 'ADM1'];
+const EXPLICIT_ISLAND_NAME = /[岛島屿嶼礁]$|\b(?:island|islands|isle|isles|atoll|atolls|archipelago)\b/i;
 const HARBOR_BAY_CODES = ['BAY', 'BAYS', 'GULF', 'HBR', 'HBRX', 'COVE', 'INLT', 'SD', 'FJD', 'FJDS', 'LGN', 'LGNS', 'ANCH', 'RDST'];
 const STATE_COUNTRIES = new Set(['US', 'AU', 'DE', 'AT', 'CH', 'BR', 'MX', 'IN', 'MY', 'MM', 'FM', 'NG', 'ET', 'VE', 'RU']);
 const BARE_HAN_NAME = /^\p{Script=Han}{2,}$/u;
@@ -91,7 +94,13 @@ function adminSuffixes(country: string) {
   return STATE_COUNTRIES.has(country) ? ['州', '省'] : ['省', '州'];
 }
 
-async function lookupNameGroup(names: string[], country: string, lookup: PlaceLookup, allowHanFallback = true) {
+async function lookupNameGroup(
+  names: string[],
+  country: string,
+  lookup: PlaceLookup,
+  allowHanFallback = true,
+  accept?: (row: GeoRecord) => boolean,
+) {
   const matches = new Map<string, GeoRecord>(), formalCityRows: GeoRecord[] = [];
   const collect = async (spellings: Iterable<string>) => {
     for (const spelling of spellings) {
@@ -103,9 +112,12 @@ async function lookupNameGroup(names: string[], country: string, lookup: PlaceLo
     }
   };
   await collect(names);
-  if (matches.size || !allowHanFallback) return { matches, formalCityRows, converted: false };
+  const exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
+  if (exactSatisfied || !allowHanFallback) return { matches, formalCityRows, converted: false };
+  const exactIds = new Set(matches.keys());
   await collect(new Set(names.flatMap(name => alternateHanSpellings(normalizePlace(name)))));
-  return { matches, formalCityRows, converted: matches.size > 0 };
+  const converted = [...matches.keys()].some(id => !exactIds.has(id));
+  return { matches, formalCityRows, converted };
 }
 
 /** Try formal Han administrative suffixes when GeoNames omits the short Chinese state/province spelling. */
@@ -152,7 +164,7 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
       const variants = nameVariants(name, query);
       // A model alias may still narrow an exact source name using its own exact
       // spelling. A speculative conversion of that alias should never overturn it.
-      const group = await lookupNameGroup(variants, query.country, lookup, !sourceMatchedExactly);
+      const group = await lookupNameGroup(variants, query.country, lookup, !sourceMatchedExactly, r => compatible(r, query.kind));
       if (name === query.name && !group.matches.size) exactSourceMissing = true;
       if (name === query.name && query.kind === 'admin' && ![...group.matches.values()].some(r => compatible(r, 'admin'))) {
         const fallback = await lookupAdminSuffixes(name, query.country, lookup, !sourceMatchedExactly, rows => rows.some(r => compatible(r, 'admin')));
@@ -187,6 +199,18 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
     // is contradictory evidence, not an absent name that can silently be ignored.
     let rows = [...(candidates?.values() ?? [])].filter(r => compatible(r, query.kind) && (!admin1 || r[6] === admin1)
       && !(query.country === 'CN' && query.kind === 'admin' && /[县縣]$/.test(query.name) && r[5] !== 'ADM3'));
+    if (query.kind === 'island' && !rows.length) {
+      // GeoNames often attaches Chinese names and administering country codes (cc2) only to an
+      // island's territory/polity record (e.g. Guam A/PCLD, Greenland A/PCLD, Wake Atoll A/ADM1)
+      // rather than its physical T/ISL feature. Fall back only when no physical island matched
+      // and the intersected candidates uniquely identify one top-level territory or island polity.
+      const hasIslandName = [query.name, ...query.aliases].some(n => EXPLICIT_ISLAND_NAME.test(n));
+      const territories = [...(candidates?.values() ?? [])].filter(r => (!admin1 || r[6] === admin1) && r[4] === 'A' && (
+        DEPENDENT_TERRITORY_CODES.includes(r[5])
+        || (ISLAND_POLITY_CODES.includes(r[5]) && (hasIslandName || EXPLICIT_ISLAND_NAME.test(r[1])))
+      ));
+      if (territories.length === 1) rows = territories;
+    }
     // A script fallback needs a unique candidate supported by aliases, type and any
     // supplied province. Administrative prominence and nearby pins cannot break its ties.
     if (usedHanSpelling && (rows.length > 1 || (region && !admin1))) rows = [];

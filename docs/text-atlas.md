@@ -30,6 +30,16 @@ GeoNames 对部分国外州/省/县仅收录带行政后缀的中文名（如「
 
 GeoNames 中大量海港与海湾归类在水文要素 `H` 下（如 `Pearl Harbor`、`Boston Harbor` 为 `H/BAY`，`Port of Los Angeles`、`悉尼港` 为 `H/HBR`，`Sydney Harbour` 为 `H/HBRX`，`Scapa Flow` 为 `H/SD`，`Persian Gulf` 为 `H/GULF`），且常与同名居民点（`P/PPL`）或监狱、航道等设施同名。修订号 9 新增 `harbor_bay` 类别，匹配 `H` 下的 `BAY`/`BAYS`/`GULF`/`HBR`/`HBRX`/`COVE`/`INLT`/`SD`/`FJD`/`FJDS`/`LGN`/`LGNS`/`ANCH`/`RDST` 及 `S/PRT`、`L/PRT`（不包含广义航道 `CHN`）；同时命中水文 `H` 与 `PRT` 时优先保留 `H`，从而避免误选同名居民点或 `S/PRN` 等设施。多州同名港湾在缺少上下文时不猜测（如「珍珠港」在美国同时存在 TN/AK/HI 三处 `H/BAY`，需依靠 `region` 或同段坐标锚点消歧）；口岸城市本身仍归为 `city`。版本 8 的未定位或部分未定位结果在用户再次确认后刷新一次；完整成功结果继续复用。
 
+## 跨要素简繁补查与岛屿属地回退（修订号 10）
+
+GeoNames 中存在同一地名的简体和繁体别名分散在不同要素类别的现象（例如 `GU` 下的「关岛」仅挂载在属地记录 `4043988` `A/PCLD`，而物理岛屿记录 `4043542` `T/ISL` 仅挂载繁体「關島」）；此外，部分海外属地与岛屿政区的中文名及宗主国代码（`cc2`）仅标注在 `A/PCLD`、`A/PCLF`、`A/TERR`、`A/PCLI` 或 `A/ADM1` 上（如 `US` 下的关岛 `A/PCLD`、格陵兰 `A/PCLD`、马绍尔群岛 `A/PCLF`、福克兰群岛 `A/PCLD`、冰岛 `A/PCLI`、威克岛 `A/ADM1`、西西里岛 `A/ADM1`、巴厘岛 `A/ADM1`），物理 `T/ISL` 记录缺少对应中文名或 `cc2`。修订号 10 做出三项改进：
+
+1. **按目标类型触发简繁补查**：在 `lookupNameGroup` 中，当原拼写虽有命中但无任何候选满足当前地理类型时，仍继续尝试双向一对一简繁字形补查，并沿用原有的严格唯一候选约束（`usedHanSpelling`），避免跨类简繁拆分屏蔽正确要素。
+2. **岛屿属地／岛屿政区保守回退**：当 `island` 经过名称与别名交集及省/州约束后未命中任何 `T/ISL`/`T/ISLS`/`T/ATOL`/`T/ISLX` 记录时，若剩余候选中仅存在唯一一条顶层属地（`A/PCLD`/`PCLF`/`PCLS`/`PCLIX`/`TERR`），或名称／规范名明确带岛礁称谓的唯一顶层政区（`A/PCLI`/`PCL`/`ADM1`），则回退至该记录；已有物理岛屿命中时保持物理岛屿优先，且不放行普通内陆国家、省州或 `ADM2`–`ADM5`。
+3. **属地 ISO 代码提示**：提示词明确要求对拥有独立 ISO 3166-1 二字母代码的海外／附属领地优先使用其自身代码，提升领地内物理岛屿、城镇与港湾的直接命中率。
+
+版本 9 的未定位或部分未定位结果在用户再次确认后刷新一次；完整成功结果继续复用。
+
 ## 构建与发布
 
 源文件来自 book-space-time 本地已有的 `allCountries.zip` 和 `alternateNamesV2.zip`（2026-07-04 数据快照）。原始文件只读，不按人口裁剪，不把大文件提交 Git。GeoNames 遵循 [CC BY 4.0](https://www.geonames.org/export/)，界面保留署名和来源链接。
