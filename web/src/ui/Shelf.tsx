@@ -70,14 +70,14 @@ function BackToShelf() {
   )
 }
 
-function ShelfProgress({percent}: { percent: number }) {
-    return <span className="shelf-progress">
+function ShelfProgress({ percent }: { percent: number }) {
+  return <span className="shelf-progress">
     <svg viewBox="0 0 32 32" aria-hidden="true">
-      <circle className="shelf-progress-track" cx="16" cy="16" r="13"/>
+      <circle className="shelf-progress-track" cx="16" cy="16" r="13" />
       <circle className="shelf-progress-arc" cx="16" cy="16" r="13" pathLength={100}
-              strokeDasharray={`${percent} ${100 - percent}`} transform="rotate(-90 16 16)"/>
+        strokeDasharray={`${percent} ${100 - percent}`} transform="rotate(-90 16 16)" />
     </svg>
-        {percent}%
+    {percent}%
   </span>
 }
 
@@ -89,18 +89,11 @@ function ShelfCover({ title, src }: { title: string; src?: string }) {
   </span>
 }
 
-function ShelfBook({title, author, cover, percent, spacious, onOpen, onDelete, onInfo}: {
-    title: string;
-    author?: string;
-    cover?: string;
-    percent?: number;
-    spacious: boolean;
-    onOpen: () => void;
-    onDelete: () => void;
-    onInfo: (anchor: HTMLButtonElement) => void
+function ShelfBook({ title, author, cover, percent, spacious, onOpen, onDelete, onInfo }: {
+  title: string; author?: string; cover?: string; percent?: number; spacious: boolean; onOpen: () => void; onDelete: () => void; onInfo: (anchor: HTMLButtonElement) => void
 }) {
-    const progress = spacious && percent !== undefined && Number.isFinite(percent)
-        ? Math.min(100, Math.max(0, Math.round(percent))) : 0
+  const progress = spacious && percent !== undefined && Number.isFinite(percent)
+    ? Math.min(100, Math.max(0, Math.round(percent))) : 0
   const titleRef = useRef<HTMLSpanElement>(null)
   const tooltipRef = useRef<HTMLSpanElement>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -189,10 +182,10 @@ function ShelfBook({title, author, cover, percent, spacious, onOpen, onDelete, o
             )}
           </span>
           <span className="author">{author}</span>
-            {spacious && <span className="shelf-book-action">
-            {progress > 0 && <ShelfProgress percent={progress}/>}
-                {progress > 0 ? t("Continue reading") : t("Start reading")}
-                <Icon.right size={14}/>
+          {spacious && <span className="shelf-book-action">
+            {progress > 0 && <ShelfProgress percent={progress} />}
+            {progress > 0 ? t("Continue reading") : t("Start reading")}
+            <Icon.right size={14} />
           </span>}
         </span>
       </button>

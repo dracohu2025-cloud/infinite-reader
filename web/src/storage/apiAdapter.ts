@@ -100,8 +100,8 @@ export function fromServerBook(b: BookSummary): BookMeta {
     coverDataUrl: b.hasCover ? `/api/books/${enc(b.id)}/cover` : undefined,
     lastLeaf: typeof leaf === 'number' ? leaf : undefined,
     lastPercent: b.progress?.percent,
-      // progress.updatedAt is refreshed by every progress PUT, so it doubles as the last-read time.
-      lastReadAt: b.progress?.updatedAt,
+    // progress.updatedAt is refreshed by every progress PUT, so it doubles as the last-read time.
+    lastReadAt: b.progress?.updatedAt,
     status: b.status,
     indexPercent: b.chunkCount ? Math.round((b.indexedChunks / b.chunkCount) * 100) : undefined,
   }
@@ -241,7 +241,12 @@ export class ApiAdapter implements StorageAdapter {
       await api(`/books/${enc(id)}`, { method: 'PATCH', body: jsonBody({ title: patch.title, author: patch.author }) })
     }
     if (patch.lastLeaf !== undefined || patch.lastPercent !== undefined) {
-      this.progressPatch = { id, leaf: patch.lastLeaf ?? this.progressPatch?.leaf, percent: patch.lastPercent ?? this.progressPatch?.percent }
+      if (this.progressPatch && this.progressPatch.id !== id) {
+        window.clearTimeout(this.progressTimer)
+        void this.flushProgress()
+      }
+      const same = this.progressPatch?.id === id ? this.progressPatch : undefined
+      this.progressPatch = { id, leaf: patch.lastLeaf ?? same?.leaf, percent: patch.lastPercent ?? same?.percent }
       window.clearTimeout(this.progressTimer)
       this.progressTimer = window.setTimeout(() => void this.flushProgress(), 700)
     }
