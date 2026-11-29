@@ -127,6 +127,9 @@ ul.toc button:focus-visible { outline: 1px solid rgba(255, 236, 205, 0.65); outl
 ul.toc button.toc-parent { font-weight: 600; margin-top: 4px; }
 ul.toc-children { margin-left: 16px; padding-left: 5px; border-left: 1px solid rgba(255, 236, 205, 0.16); }
 ul.toc-children button { color: rgba(255, 242, 224, 0.78); font-size: 13.5px; }
+ul.toc .toc-row.is-current { border-radius: 9px; background: rgba(240, 185, 90, 0.14); box-shadow: inset 2.5px 0 0 rgba(240, 185, 90, 0.85); }
+ul.toc .toc-row.is-current > button:first-child { color: #f6dcb0; font-weight: 600; }
+ul.toc .toc-row.is-current > button:first-child:hover { background: transparent; }
 ul.marks button { width: 100%; text-align: left; padding: 9px 10px; border-radius: 12px; display: grid; grid-template-columns: 12px 1fr; gap: 4px 10px; align-items: start; }
 ul.marks button:hover { background: rgba(255, 236, 205, 0.09); }
 ul.marks .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
