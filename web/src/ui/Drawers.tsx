@@ -3,8 +3,9 @@ import { SlidesDialog } from './SlidesDialog'
 import { api } from '../api/http'
 import { noteMarkdownSummary } from '../book/noteMarkdown'
 import { t } from '../i18n'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { MARK_COLORS } from '../book/annotations'
+import { activeTocIndex } from '../book/activeToc'
 import { inferFlatTocLevels } from '../book/tocHierarchy'
 import type { TocItem } from '../book/types'
 import { canImportBook, useReader } from '../store/useReader'
@@ -12,7 +13,14 @@ import { Icon } from './icons'
 import { MindmapDialog } from './MindmapDialog'
 import { useReadyMindmaps } from '../api/mindmaps'
 
-function Drawer({ title, tabs, onClose, children, side = 'left' }: { title?: React.ReactNode; tabs?: React.ReactNode; onClose: () => void; children: React.ReactNode; side?: 'left' | 'right' }) {
+function Drawer({ title, tabs, onClose, children, side = 'left', bodyRef }: {
+  title?: React.ReactNode
+  tabs?: React.ReactNode
+  onClose: () => void
+  children: React.ReactNode
+  side?: 'left' | 'right'
+  bodyRef?: RefObject<HTMLDivElement | null>
+}) {
   return (
     <aside className={'drawer ' + side + (tabs ? ' drawer-tabbed' : '')} data-ui onMouseDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       <header>
@@ -21,7 +29,7 @@ function Drawer({ title, tabs, onClose, children, side = 'left' }: { title?: Rea
           <Icon.close size={16} />
         </button>
       </header>
-      <div className="body">{children}</div>
+      <div className="body" ref={bodyRef}>{children}</div>
     </aside>
   )
 }
@@ -104,18 +112,30 @@ function tocTree(items: TocItem[]): TocNode[] {
   return root
 }
 
-function TocList({ nodes, goToToc, onMindmap, readyTargets, onSlides, slideChapters, readySlides, nested = false }: {
-  onSlides: (item: TocItem) => void; slideChapters: Set<number>; readySlides: Set<string>; nodes: TocNode[]; goToToc: (chapter: number, block?: number) => void; onMindmap: (item: TocItem) => void; readyTargets?: Set<string>; nested?: boolean
+function TocList({ nodes, activeIndex, activeRef, goToToc, onMindmap, readyTargets, onSlides, slideChapters, readySlides, nested = false }: {
+  activeIndex: number
+  activeRef: RefObject<HTMLDivElement | null>
+  onSlides: (item: TocItem) => void
+  slideChapters: Set<number>
+  readySlides: Set<string>
+  nodes: TocNode[]
+  goToToc: (chapter: number, block?: number) => void
+  onMindmap: (item: TocItem) => void
+  readyTargets?: Set<string>
+  nested?: boolean
 }) {
   return (
     <ul className={nested ? 'toc-children' : 'toc'} aria-label={nested ? undefined : t("Contents")}>
       {nodes.map(({ item, index, children }) => {
+        const isCurrent = index === activeIndex
         const ready = !!item.href && !!readyTargets?.has(item.href)
         const label = `${ready ? t("查看已生成的思维导图") : readyTargets ? t("生成思维导图") : t("生成／查看思维导图")}：${item.title}`
         return (
         <li key={index}>
-          <div className="toc-row"><button type="button" className={children.length ? 'toc-parent' : undefined}
-            onClick={() => goToToc(item.chapter, item.block)}>{item.title}</button>
+          <div className={'toc-row' + (isCurrent ? ' is-current' : '')} ref={isCurrent ? activeRef : undefined}>
+            <button type="button" className={children.length ? 'toc-parent' : undefined}
+              aria-current={isCurrent ? 'location' : undefined}
+              onClick={() => goToToc(item.chapter, item.block)}>{item.title}</button>
           <button type="button" className={'toc-mindmap' + (ready ? ' is-ready' : '')} title={label} aria-label={label} onClick={() => onMindmap(item)}>
             <span className="toc-mindmap-visual" aria-hidden="true">
               <Icon.mindmap size={18} />
@@ -126,7 +146,7 @@ function TocList({ nodes, goToToc, onMindmap, readyTargets, onSlides, slideChapt
             title={t('生成／查看章节幻灯片') + '：' + item.title} aria-label={t('生成／查看章节幻灯片') + '：' + item.title} onClick={() => onSlides(item)}>
             <span className="toc-mindmap-visual"><Icon.slides size={18} /></span>
           </button>}</div>
-          {children.length > 0 && <TocList nodes={children} goToToc={goToToc} onMindmap={onMindmap} readyTargets={readyTargets} onSlides={onSlides} slideChapters={slideChapters} readySlides={readySlides} nested />}
+          {children.length > 0 && <TocList nodes={children} activeIndex={activeIndex} activeRef={activeRef} goToToc={goToToc} onMindmap={onMindmap} readyTargets={readyTargets} onSlides={onSlides} slideChapters={slideChapters} readySlides={readySlides} nested />}
         </li>
       )})}
     </ul>
@@ -134,13 +154,33 @@ function TocList({ nodes, goToToc, onMindmap, readyTargets, onSlides, slideChapt
 }
 
 export function TocDrawer() {
-  const { current, annotations, goToToc, scene, setPanel, session } = useReader()
+  const { current, annotations, goToToc, scene, setPanel, session, turned, open } = useReader()
   const [tab, setTab] = useState<'toc' | 'marks'>('toc')
   const [map, setMap] = useState<{ bookId: string; target: string; title: string } | null>(null)
   const readyTargets = useReadyMindmaps(current?.meta.status ? current.meta.id : undefined, session.status === 'user' ? session.user.id : undefined)
   const [deck, setDeck] = useState<{ bookId: string; target: string; title: string } | null>(null)
   const [slideIndex, setSlideIndex] = useState<{ key: string; targets: Set<string> } | null>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const activeRef = useRef<HTMLDivElement>(null)
   const indexKey = `${session.status === 'user' ? session.user.id : ''}:${current?.meta.id ?? ''}`
+  const pag = scene?.pagination
+  const activeIndex = useMemo(() => {
+    if (!current || !open || !pag) return -1
+    const pages = scene.phone ? [pag.pages[turned]] : [pag.pages[2 * turned - 1], pag.pages[2 * turned]]
+    return activeTocIndex(current.parsed.toc, current.parsed.chapters, pages)
+  }, [current, open, pag, scene, turned])
+
+  useLayoutEffect(() => {
+    if (tab !== 'toc' || activeIndex < 0) return
+    const container = bodyRef.current
+    const target = activeRef.current
+    if (!container || !target) return
+    const containerRect = container.getBoundingClientRect()
+    const targetRect = target.getBoundingClientRect()
+    const nextTop = container.scrollTop + (targetRect.top - containerRect.top) - (container.clientHeight - targetRect.height) / 2
+    container.scrollTop = Math.max(0, nextTop)
+  }, [tab, current?.meta.id, activeIndex])
+
   useEffect(() => {
     if (session.status !== 'user' || !current?.meta.status) return
     let cancelled = false
@@ -152,10 +192,10 @@ export function TocDrawer() {
   if (!current) return null
   const slideChapters = new Set(chapterIndices(current.parsed.toc))
   const readySlides = slideIndex?.key === indexKey ? slideIndex.targets : new Set<string>()
-    // Clause marks are a reading aid along the text, not a saved highlight; a dense passage must not bury notes.
-    const marks = annotations.filter((a) => a.kind !== 'judou').sort((a, b) => a.locator.chapter - b.locator.chapter || a.locator.start - b.locator.start)
+  // Clause marks are a reading aid along the text, not a saved highlight; a dense passage must not bury notes.
+  const marks = annotations.filter((a) => a.kind !== 'judou').sort((a, b) => a.locator.chapter - b.locator.chapter || a.locator.start - b.locator.start)
   return (
-    <Drawer onClose={() => setPanel('none')} tabs={
+    <Drawer bodyRef={bodyRef} onClose={() => setPanel('none')} tabs={
       <div className="tabs">
         <button className={tab === 'toc' ? 'on' : ''} onClick={() => setTab('toc')}>
           {t("Contents")}</button>
@@ -165,7 +205,7 @@ export function TocDrawer() {
       </div>
     }>
       {tab === 'toc' ? (
-        <TocList nodes={tocTree(inferFlatTocLevels(current.parsed.toc))} goToToc={goToToc} readyTargets={readyTargets} slideChapters={slideChapters} readySlides={readySlides} onSlides={item => {
+        <TocList nodes={tocTree(inferFlatTocLevels(current.parsed.toc))} activeIndex={activeIndex} activeRef={activeRef} goToToc={goToToc} readyTargets={readyTargets} slideChapters={slideChapters} readySlides={readySlides} onSlides={item => {
           if (session.status !== 'user' || !current.meta.status) { useReader.getState().say(t('请登录并从书架打开已上传的书籍，再生成幻灯片。')); return }
           if (!item.href) { useReader.getState().say(t('请重新打开书籍以加载完整目录。')); return }
           setDeck({ bookId: current.meta.id, target: item.href, title: item.title })

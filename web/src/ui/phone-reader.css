@@ -61,6 +61,8 @@
 .app[data-phone-reading] .drawer .tabs .n { opacity: 1; }
 .app[data-phone-reading] .drawer ul.toc-children { border-color: var(--hair); }
 .app[data-phone-reading] .drawer ul.toc-children button { color: var(--ink); }
+.app[data-phone-reading] .drawer ul.toc .toc-row.is-current { background: rgba(72, 95, 80, 0.12); box-shadow: inset 2.5px 0 0 var(--accent); }
+.app[data-phone-reading] .drawer ul.toc .toc-row.is-current > button:first-child { color: var(--accent); font-weight: 600; }
 .app[data-phone-reading] .drawer :is(ul.toc, ul.marks) button:hover { background: #29362f0c; }
 .app[data-phone-reading] .drawer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .app[data-phone-reading] .drawer ul.toc .toc-row > button.toc-mindmap { color: var(--muted); }
