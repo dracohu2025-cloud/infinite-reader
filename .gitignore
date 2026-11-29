@@ -1,0 +1,30 @@
+# OS and editor metadata
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
+
+# Dependencies, build outputs, and logs
+node_modules/
+dist/
+dist-ssr/
+.wrangler/
+__pycache__/
+*.log
+
+# Local environment files and secrets (keep example templates)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!worker/.dev.vars.example
+*.local
+*.pem
+*.p12
+*.db
+*.sqlite
+*.sqlite3

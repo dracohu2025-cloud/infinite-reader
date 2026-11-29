@@ -18,7 +18,7 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -33,13 +33,12 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
-      - name: Test clause marks and shelf ordering
-        run: node --experimental-transform-types --test src/book/judou.test.ts src/book/libraryOrder.test.ts
+      - name: Check repository contract, font licenses, and i18n catalog
+        run: node scripts/check-pr-contract.mjs
+      - name: Run frontend unit tests
+        run: find src -name '*.test.ts' -print0 | sort -z | xargs -0 node --experimental-transform-types --test
       - run: npm run build
-      - name: Check selection and clause marks in the reader
-        env:
-          VITE_BACKEND: local
-          READER_URL: http://127.0.0.1:5183/?sample=zh&lang=zh-CN
+      - name: Check reader and shelf behavior in Chrome
         run: |
           browser_dir="$RUNNER_TEMP/infinite-reader-browser"
           npm install --prefix "$browser_dir" --no-save --no-package-lock --no-audit --no-fund puppeteer-core@24.43.1
@@ -47,15 +46,37 @@ jobs:
           CHROME_BIN="$(command -v google-chrome)"
           export PUPPETEER_CORE CHROME_BIN
 
-          ./node_modules/.bin/vite --host 127.0.0.1 --port 5183 --strictPort > "$RUNNER_TEMP/reader-vite.log" 2>&1 &
-          vite_pid=$!
-          trap 'kill "$vite_pid" 2>/dev/null || true' EXIT
-          if ! curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 "$READER_URL" -o /dev/null; then
-            cat "$RUNNER_TEMP/reader-vite.log"
+          local_pid=""
+          api_pid=""
+          cleanup() {
+            [ -n "$local_pid" ] && kill "$local_pid" 2>/dev/null || true
+            [ -n "$api_pid" ] && kill "$api_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          # 1. Local backend reader E2E checks
+          VITE_BACKEND=local ./node_modules/.bin/vite --host 127.0.0.1 --port 5183 --strictPort > "$RUNNER_TEMP/reader-vite-local.log" 2>&1 &
+          local_pid=$!
+          if ! curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:5183/?sample=zh&lang=zh-CN" -o /dev/null; then
+            cat "$RUNNER_TEMP/reader-vite-local.log"
             exit 1
           fi
-          node scripts/check-selection-readiness.mjs
-          node scripts/check-judou.mjs
+          READER_URL="http://127.0.0.1:5183/?sample=zh&lang=zh-CN" node scripts/check-selection-readiness.mjs
+          READER_URL="http://127.0.0.1:5183/?sample=zh&lang=zh-CN" node scripts/check-judou.mjs
+          kill "$local_pid" 2>/dev/null || true
+          wait "$local_pid" 2>/dev/null || true
+          local_pid=""
+
+          # 2. API backend shelf E2E checks (mocked API responses)
+          VITE_BACKEND=api ./node_modules/.bin/vite --host 127.0.0.1 --port 5184 --strictPort > "$RUNNER_TEMP/reader-vite-api.log" 2>&1 &
+          api_pid=$!
+          if ! curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:5184/shelf" -o /dev/null; then
+            cat "$RUNNER_TEMP/reader-vite-api.log"
+            exit 1
+          fi
+          READER_URL="http://127.0.0.1:5184/shelf" node scripts/check-shelf-samples.mjs
+          READER_URL="http://127.0.0.1:5184/shelf?lang=en" node scripts/check-shelf-loading.mjs
+          READER_URL="http://127.0.0.1:5184/shelf" node scripts/check-shelf-recent.mjs
 
   worker:
     name: Worker
