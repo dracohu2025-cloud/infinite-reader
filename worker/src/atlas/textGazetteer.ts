@@ -4,9 +4,10 @@ import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
 
-export const TEXT_RESOLVER_VERSION = 8;
+export const TEXT_RESOLVER_VERSION = 9;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
+const HARBOR_BAY_CODES = ['BAY', 'BAYS', 'GULF', 'HBR', 'HBRX', 'COVE', 'INLT', 'SD', 'FJD', 'FJDS', 'LGN', 'LGNS', 'ANCH', 'RDST'];
 const STATE_COUNTRIES = new Set(['US', 'AU', 'DE', 'AT', 'CH', 'BR', 'MX', 'IN', 'MY', 'MM', 'FM', 'NG', 'ET', 'VE', 'RU']);
 const BARE_HAN_NAME = /^\p{Script=Han}{2,}$/u;
 const FORMAL_PLACE_SUFFIX = /[州省市县縣区區道府郡乡鄉镇鎮村岛島群山峰岭嶺河江海港湾灣关關]$/;
@@ -21,7 +22,7 @@ export function reusableTextResult(result: TextAtlasResult, resolverVersion?: nu
 // Alias metadata: language code, historical flag, valid-from, valid-to (source strings).
 export type GeoAlias = [string, boolean, string, string];
 export type GeoRecord = [string, string, number, number, string, string, string, string, string, GeoAlias[]];
-export type PlaceKind = 'pass' | 'city' | 'settlement' | 'admin' | 'island' | 'mountain' | 'mountain_range' | 'river' | 'site' | 'unknown';
+export type PlaceKind = 'pass' | 'city' | 'settlement' | 'admin' | 'island' | 'harbor_bay' | 'mountain' | 'mountain_range' | 'river' | 'site' | 'unknown';
 export interface PlaceQuery { name: string; aliases: string[]; kind: PlaceKind; country: string }
 export const normalizePlace = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const nameVariants = (name: string, query: PlaceQuery) => {
@@ -70,6 +71,7 @@ const compatible = (r: GeoRecord, kind: PlaceKind) => {
     case 'city': case 'settlement': return r[4] === 'P';
     case 'admin': return r[4] === 'A';
     case 'island': return r[4] === 'T' && ISLAND_CODES.includes(r[5]);
+    case 'harbor_bay': return (r[4] === 'H' && HARBOR_BAY_CODES.includes(r[5])) || ((r[4] === 'S' || r[4] === 'L') && r[5] === 'PRT');
     case 'mountain': return MOUNTAIN_CODES.includes(r[5]);
     case 'mountain_range': return r[5] === 'MTS';
     case 'river': return ['STM', 'STMS'].includes(r[5]);
@@ -233,6 +235,11 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
         /^ADM[2-5]$/.test(r[5]) && r[8] === parent[8] && r[6] === parent[6]
         && normalizePlace(r[1]) !== normalizePlace(parent[1])
       ))) rows = [parent];
+    } else if (query.kind === 'harbor_bay') {
+      // Natural/hydrographic harbor & bay features take precedence over artificial port facilities (S/PRT, L/PRT)
+      // when both match the same place query.
+      const hydro = rows.filter(r => r[4] === 'H');
+      if (hydro.length) rows = hydro;
     }
     if (rows.length === 1) add(query, rows[0]!);
     else deferred.push({ query, rows });

@@ -26,6 +26,10 @@
 
 GeoNames 对部分国外州/省/县仅收录带行政后缀的中文名（如「夏威夷州」「冲绳县」），且同名州与下辖同名县（如 `Hawaii` ADM1 与 `Hawaii County` ADM2）会共享英文简称。修订号 8 新增 `island` 类别匹配 `ISL`/`ISLS`/`ATOL`/`ISLX`，对未命中 `ADM` 记录的纯中文行政区/地区名称按国家尝试正式后缀（`州`/`省`/`县`/`府`），在 `admin` 仅含单一 `ADM1` 及其下辖非同名 `ADM2–5` 时定位到 `ADM1`，并在 `unknown` 原文未命中且已匹配别名均非居民点时用正式行政后缀消歧。版本 7 的未定位或部分未定位结果在用户再次确认后刷新一次；完整成功结果继续复用。
 
+## 海港与海湾类别（修订号 9）
+
+GeoNames 中大量海港与海湾归类在水文要素 `H` 下（如 `Pearl Harbor`、`Boston Harbor` 为 `H/BAY`，`Port of Los Angeles`、`悉尼港` 为 `H/HBR`，`Sydney Harbour` 为 `H/HBRX`，`Scapa Flow` 为 `H/SD`，`Persian Gulf` 为 `H/GULF`），且常与同名居民点（`P/PPL`）或监狱、航道等设施同名。修订号 9 新增 `harbor_bay` 类别，匹配 `H` 下的 `BAY`/`BAYS`/`GULF`/`HBR`/`HBRX`/`COVE`/`INLT`/`SD`/`FJD`/`FJDS`/`LGN`/`LGNS`/`ANCH`/`RDST` 及 `S/PRT`、`L/PRT`（不包含广义航道 `CHN`）；同时命中水文 `H` 与 `PRT` 时优先保留 `H`，从而避免误选同名居民点或 `S/PRN` 等设施。多州同名港湾在缺少上下文时不猜测（如「珍珠港」在美国同时存在 TN/AK/HI 三处 `H/BAY`，需依靠 `region` 或同段坐标锚点消歧）；口岸城市本身仍归为 `city`。版本 8 的未定位或部分未定位结果在用户再次确认后刷新一次；完整成功结果继续复用。
+
 ## 构建与发布
 
 源文件来自 book-space-time 本地已有的 `allCountries.zip` 和 `alternateNamesV2.zip`（2026-07-04 数据快照）。原始文件只读，不按人口裁剪，不把大文件提交 Git。GeoNames 遵循 [CC BY 4.0](https://www.geonames.org/export/)，界面保留署名和来源链接。

@@ -48,6 +48,34 @@ const hawaiiIndex: Record<string, geo.GeoRecord[]> = {
   'US:hawaiianislands': [['5855811', 'Hawaiian Islands', -157.00974, 21.13446, 'T', 'ISLS', 'HI', '009', 'US', [['en', false, '', '']]]],
 };
 const lookupHawaii = async (name: string, country: string) => hawaiiIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
+const harborIndex: Record<string, geo.GeoRecord[]> = {
+  ...hawaiiIndex,
+  'US:pearlharbor': [
+    ['4648542', 'Pearl Harbor', -87.8, 36.2, 'H', 'BAY', 'TN', '', 'US', []],
+    ['5556294', 'Pearl Harbor', -131.6, 55.3, 'H', 'BAY', 'AK', '', 'US', []],
+    ['5852289', 'Pearl Harbor', -157.96962, 21.3527, 'H', 'BAY', 'HI', '003', 'US', [['en', false, '', '']]],
+    ['10057006', 'Pearl Harbor', -157.97739, 21.34475, 'P', 'PPL', 'HI', '003', 'US', []],
+  ],
+  'US:honolulu': [['5856195', 'Honolulu', -157.85833, 21.30694, 'P', 'PPLA', 'HI', '003', 'US', []]],
+  'US:bostonharbor': [
+    ['4930983', 'Boston Harbor', -70.95, 42.34, 'H', 'BAY', 'MA', '', 'US', []],
+    ['4930991', 'Boston Inner Harbor', -71.03, 42.35, 'H', 'CHN', 'MA', '', 'US', []],
+  ],
+  'CU:guantanamobay': [
+    ['3557688', 'Guantanamo Bay', -75.15, 19.95, 'H', 'BAY', '10', '', 'CU', []],
+    ['7117116', 'Guantanamo Bay', -75.1, 19.9, 'S', 'PRN', '10', '', 'CU', []],
+    ['13527055', 'Guantanamo Bay Naval Station', -75.14, 19.91, 'P', 'PPL', '10', '', 'CU', []],
+  ],
+  'JP:tokyobay': [['1850143', 'Tōkyō Wan', 139.8, 35.5, 'H', 'BAY', '', '', 'JP', []]],
+  'US:sanfranciscobay': [['5391961', 'San Francisco Bay', -122.3, 37.7, 'H', 'BAY', 'CA', '', 'US', []]],
+  'GB:scapaflow': [['2638425', 'Scapa Flow', -3.05, 58.9, 'H', 'SD', 'SCT', '', 'GB', []]],
+  'IR:persiangulf': [['6915989', 'Persian Gulf', 51.5, 26.5, 'H', 'GULF', '', '', 'IR', []]],
+  'US:portoflosangeles': [['5384364', 'Port of Los Angeles', -118.27, 33.74, 'H', 'HBR', 'CA', '', 'US', []]],
+  'NL:portofrotterdam': [['12196376', 'Port of Rotterdam', 4.3, 51.9, 'H', 'HBR', '', '', 'NL', []]],
+  'AU:悉尼港': [['2162486', 'Port Jackson', 151.24, -33.85, 'H', 'HBR', '02', '', 'AU', [['zh', false, '', '']]]],
+  'AU:sydneyharbour': [['2147710', 'Sydney Harbour', 151.23, -33.85, 'H', 'HBRX', '02', '', 'AU', []]],
+};
+const lookupHarbors = async (name: string, country: string) => harborIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
 const answer = () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ title: '平型关', period: '', region: '', places: [query] }) } }], usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } });
 async function setup() {
   const te = makeEnv(), client = new Client(te);
@@ -372,6 +400,30 @@ describe('confirmed text maps', () => {
     expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
     expect(geo.reusableTextResult(saved.result, 7)).toBe(true);
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['夏威夷'] }, 7)).toBe(false);
+  });
+
+  it('refreshes v8 unresolved harbor after consent once and preserves complete v8 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupHarbors);
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '珍珠港事件', period: '', region: '夏威夷', places: [{ name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US' }],
+    }) } }], usage: { prompt_tokens: 420, completion_tokens: 45 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:珍珠港`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 8,
+      result: { status: 'uncertain', map: null, unresolved: ['珍珠港'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: '珍珠港', confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: '珍珠港', confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({ cached: false, status: 'ready', unresolved: [], map: { places: [{ id: 'geonames:5852289', coordinates: [-157.96962, 21.3527], featureCode: 'BAY' }] } });
+    expect(await (await request({ text: '珍珠港', confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 8)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['珍珠港'] }, 8)).toBe(false);
   });
 
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
@@ -758,6 +810,44 @@ describe('place disambiguation', () => {
     expect((await geo.resolveTextPlaces([{ name: '冲绳', aliases: ['Okinawa'], kind: 'unknown', country: 'JP' }], '', lookup)).unresolved).toEqual(['冲绳']);
     expect((await geo.resolveTextPlaces([{ name: '中途岛', aliases: ['Midway'], kind: 'island', country: 'UM' }], '', lookup)).places[0]?.id).toBe('geonames:5854942');
     expect((await geo.resolveTextPlaces([{ name: '檀香山', aliases: ['Honolulu'], kind: 'city', country: 'US' }], '夏威夷', lookup)).places[0]?.id).toBe('geonames:5856195');
+  });
+
+  it('resolves harbor_bay features without confusing nearby settlements, prisons, channels, or multi-state homonyms', async () => {
+    expect((await geo.resolveTextPlaces([{ name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US' }], '', lookupHarbors)).unresolved).toEqual(['珍珠港']);
+    expect((await geo.resolveTextPlaces([{ name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US' }], '夏威夷', lookupHarbors)).places[0]?.id).toBe('geonames:5852289');
+    expect((await geo.resolveTextPlaces([
+      { name: '檀香山', aliases: ['Honolulu'], kind: 'city', country: 'US' },
+      { name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US' },
+    ], '', lookupHarbors)).places.map(p => p.id)).toEqual(['geonames:5856195', 'geonames:5852289']);
+    expect((await geo.resolveTextPlaces([{ name: '波士顿港', aliases: ['Boston Harbor'], kind: 'harbor_bay', country: 'US' }], '', lookupHarbors)).places[0]?.id).toBe('geonames:4930983');
+    expect((await geo.resolveTextPlaces([{ name: '关塔那摩湾', aliases: ['Guantanamo Bay'], kind: 'harbor_bay', country: 'CU' }], '', lookupHarbors)).places[0]?.id).toBe('geonames:3557688');
+
+    const harborCases: [string, string[], string, string][] = [
+      ['东京湾', ['Tokyo Bay'], 'JP', 'geonames:1850143'],
+      ['旧金山湾', ['San Francisco Bay'], 'US', 'geonames:5391961'],
+      ['斯卡帕湾', ['Scapa Flow'], 'GB', 'geonames:2638425'],
+      ['波斯湾', ['Persian Gulf'], 'IR', 'geonames:6915989'],
+      ['洛杉矶港', ['Port of Los Angeles'], 'US', 'geonames:5384364'],
+      ['鹿特丹港', ['Port of Rotterdam'], 'NL', 'geonames:12196376'],
+      ['悉尼港', [], 'AU', 'geonames:2162486'],
+      ['Sydney Harbour', [], 'AU', 'geonames:2147710'],
+    ];
+    for (const [name, aliases, country, id] of harborCases) {
+      expect((await geo.resolveTextPlaces([{ name, aliases, kind: 'harbor_bay', country }], '', lookupHarbors)).places[0]?.id).toBe(id);
+    }
+
+    const portRows: Record<string, geo.GeoRecord[]> = {
+      'NL:portofrotterdam': [
+        ...harborIndex['NL:portofrotterdam']!,
+        ['9900001', 'Rotterdam Port', 4.4, 51.9, 'S', 'PRT', '', '', 'NL', []],
+      ],
+      'BE:portofantwerp': [
+        ['9900002', 'Port of Antwerp', 4.35, 51.26, 'L', 'PRT', '', '', 'BE', []],
+      ],
+    };
+    const lookupPorts = async (name: string, country: string) => portRows[`${country}:${geo.normalizePlace(name)}`] ?? [];
+    expect((await geo.resolveTextPlaces([{ name: '鹿特丹港', aliases: ['Port of Rotterdam'], kind: 'harbor_bay', country: 'NL' }], '', lookupPorts)).places[0]?.id).toBe('geonames:12196376');
+    expect((await geo.resolveTextPlaces([{ name: '安特卫普港', aliases: ['Port of Antwerp'], kind: 'harbor_bay', country: 'BE' }], '', lookupPorts)).places[0]?.id).toBe('geonames:9900002');
   });
 });
 
