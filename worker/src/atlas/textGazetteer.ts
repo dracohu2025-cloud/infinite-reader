@@ -4,7 +4,7 @@ import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
 
-export const TEXT_RESOLVER_VERSION = 11;
+export const TEXT_RESOLVER_VERSION = 12;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -13,11 +13,14 @@ const ISLAND_POLITY_CODES = ['PCLI', 'PCL', 'ADM1'];
 const EXPLICIT_ISLAND_NAME = /[岛島屿嶼礁]$|\b(?:island|islands|isle|isles|atoll|atolls|archipelago)\b/i;
 const SUBNATIONAL_ADMIN_NAME = /[省州县縣区區市郡府]$/;
 const SUBNATIONAL_ADMIN_ALIAS = /\b(?:province|state|county|district|parish|borough|prefecture|city|municipality|department|commune|canton|region)\b/i;
+const NON_CITY_ADMIN_NAME = /[省州县縣区區道府郡乡鄉镇鎮村]$/;
+const CITY_SEAT_CODE = /^(PPLC|PPLA[2-5]?)$/;
 const ISO_SUBTERRITORY_CODES: Readonly<Record<string, readonly string[]>> = { CN: ['TW', 'HK', 'MO'] };
 const HARBOR_BAY_CODES = ['BAY', 'BAYS', 'GULF', 'HBR', 'HBRX', 'COVE', 'INLT', 'SD', 'FJD', 'FJDS', 'LGN', 'LGNS', 'ANCH', 'RDST'];
 const STATE_COUNTRIES = new Set(['US', 'AU', 'DE', 'AT', 'CH', 'BR', 'MX', 'IN', 'MY', 'MM', 'FM', 'NG', 'ET', 'VE', 'RU']);
 const BARE_HAN_NAME = /^\p{Script=Han}{2,}$/u;
 const FORMAL_PLACE_SUFFIX = /[州省市县縣区區道府郡乡鄉镇鎮村岛島群山峰岭嶺河江海港湾灣关關]$/;
+const FORMAL_CITY_SUFFIX_BLOCK = /[省市县縣区區道府郡乡鄉镇鎮村城岛島群]$/;
 
 /** Refresh affected legacy results only after explicit generation consent. */
 export function reusableTextResult(result: TextAtlasResult, resolverVersion?: number) {
@@ -98,6 +101,10 @@ function adminSuffixes(country: string) {
   return STATE_COUNTRIES.has(country) ? ['州', '省'] : ['省', '州'];
 }
 
+function citySuffixes(country: string) {
+  return country === 'KR' ? ['市', '广域市'] : ['市'];
+}
+
 async function lookupNameGroup(
   names: string[],
   country: string,
@@ -130,6 +137,17 @@ async function lookupAdminSuffixes(name: string, country: string, lookup: PlaceL
   if (!BARE_HAN_NAME.test(base) || FORMAL_PLACE_SUFFIX.test(base)) return null;
   for (const suffix of adminSuffixes(country)) {
     const group = await lookupNameGroup([`${base}${suffix}`], country, lookup, allowHanFallback);
+    if (accept([...group.matches.values()])) return group;
+  }
+  return null;
+}
+
+/** Try formal Han city suffixes (市 / KR 广域市) when GeoNames omits the short Chinese city spelling. */
+async function lookupCitySuffixes(name: string, country: string, lookup: PlaceLookup, allowHanFallback: boolean, accept: (rows: GeoRecord[]) => boolean) {
+  const base = normalizePlace(name);
+  if (!BARE_HAN_NAME.test(base) || FORMAL_CITY_SUFFIX_BLOCK.test(base)) return null;
+  for (const suffix of citySuffixes(country)) {
+    const group = await lookupNameGroup([`${base}${suffix}`], country, lookup, allowHanFallback, r => compatible(r, 'city'));
     if (accept([...group.matches.values()])) return group;
   }
   return null;
@@ -215,6 +233,15 @@ async function resolveSingleCountry(
         for (const [id, row] of fallback.matches) group.matches.set(id, row);
         group.converted ||= fallback.converted;
       }
+    } else if (name === query.name && query.kind === 'city' && query.country !== 'CN'
+      && ![...group.matches.values()].some(r => r[4] === 'P' && CITY_SEAT_CODE.test(r[5]))) {
+      const hasPlainP = [...group.matches.values()].some(r => compatible(r, 'city'));
+      const fallback = await lookupCitySuffixes(name, query.country, lookup, !sourceMatchedExactly,
+        rows => rows.some(r => r[4] === 'P' && (!hasPlainP || CITY_SEAT_CODE.test(r[5]))));
+      if (fallback) {
+        for (const [id, row] of fallback.matches) group.matches.set(id, row);
+        group.converted ||= fallback.converted;
+      }
     }
     const { matches, converted } = group;
     if (!matches.size) continue;
@@ -268,6 +295,18 @@ async function resolveSingleCountry(
         }
       }
     }
+    if (!candidates.size && (query.kind === 'unknown' || query.kind === 'city') && query.country !== 'CN') {
+      const fallback = await lookupCitySuffixes(query.name, query.country, lookup, true,
+        rows => rows.some(r => compatible(r, 'city') && aliasMatchSets.every(set => set.has(r[0]))));
+      if (fallback) {
+        let next = new Map(fallback.matches);
+        for (const set of aliasMatchSets) next = new Map([...next].filter(([id]) => set.has(id)));
+        if (next.size) {
+          candidates = next;
+          usedHanSpelling ||= fallback.converted;
+        }
+      }
+    }
   }
   // When an unqualified Han name has no exact entry (e.g. GeoNames only lists its 州/省/县 form)
   // and non-settlement alias candidates still disagree, intersect with its formal admin name.
@@ -307,6 +346,27 @@ async function resolveSingleCountry(
         || EXPLICIT_ISLAND_NAME.test(polity[1])
         || hasPhysicalIslandCorroboration) {
         rows = [polity];
+      }
+    }
+  } else if (query.kind === 'city' && !rows.length && !NON_CITY_ADMIN_NAME.test(query.name)) {
+    // GeoNames sometimes attaches a short Han city name only to the municipality's ADM1/ADM2
+    // record while its same-name city seat (PPLC/PPLA/PPLA2) carries only a different script or
+    // formal alias (e.g. Yerevan A/ADM1 -> P/PPLC). Bridge only to a unique same-canonical-name
+    // seat inside that exact jurisdiction that also satisfies every exact alias constraint.
+    const candidateAdmins = [...(candidates?.values() ?? [])].filter(r => (!admin1 || r[6] === admin1)
+      && r[4] === 'A' && (r[5] === 'ADM1' || r[5] === 'ADM2'));
+    if (candidateAdmins.length === 1) {
+      const admin = candidateAdmins[0]!;
+      const hasCode = admin[5] === 'ADM1' ? Boolean(admin[6]) : Boolean(admin[6] && admin[7]);
+      if (hasCode) {
+        const canonical = normalizePlace(admin[1]);
+        const bridged = (await lookup(admin[1], query.country)).filter(s => s[8] === admin[8] && s[4] === 'P'
+          && normalizePlace(s[1]) === canonical
+          && (admin[5] === 'ADM1'
+            ? (s[6] === admin[6] && (s[5] === 'PPLC' || s[5] === 'PPLA'))
+            : (s[6] === admin[6] && s[7] === admin[7] && s[5] === 'PPLA2'))
+          && aliasMatchSets.every(set => set.has(s[0])));
+        if (bridged.length === 1) rows = bridged;
       }
     }
   }

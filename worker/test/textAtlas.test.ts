@@ -241,6 +241,114 @@ const polityAndTaiwanIndex: Record<string, geo.GeoRecord[]> = {
 };
 const lookupPolityAndTaiwan = async (name: string, country: string) =>
   polityAndTaiwanIndex[`${country}:${geo.normalizePlace(name)}`] ?? islandTerritoryIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
+// Actual GeoNames rows from the published snapshot for Incheon, Daejeon, Daegu, Suwon, Wonsan, Hamhung, Chongjin, Haiphong, Taoyuan, Davao, Quebec, and Yerevan.
+const formalCityIndex: Record<string, geo.GeoRecord[]> = {
+  'KR:仁川': [['1843561', 'Incheon', 126.70017, 37.46178, 'A', 'ADM1', '12', '', 'KR', [['ja', false, '', '']]]],
+  'KR:仁川广域市': [['1843564', 'Incheon', 126.70515, 37.45646, 'P', 'PPLA', '12', '', 'KR', [['zh-CN', false, '', '']]]],
+  'KR:incheon': [
+    ['1843561', 'Incheon', 126.70017, 37.46178, 'A', 'ADM1', '12', '', 'KR', [['en', false, '', '']]],
+    ['1843564', 'Incheon', 126.70515, 37.45646, 'P', 'PPLA', '12', '', 'KR', [['en', false, '', '']]],
+    ['1843565', 'Incheon', 126.7, 35.07317, 'P', 'PPL', '16', '36040', 'KR', []],
+    ['1897385', 'Incheonyeok', 126.61696, 37.47638, 'S', 'RSTN', '12', '23010', 'KR', []],
+  ],
+  'KR:inchon': [
+    ['1843564', 'Incheon', 126.70515, 37.45646, 'P', 'PPLA', '12', '', 'KR', []],
+    ['1843565', 'Incheon', 126.7, 35.07317, 'P', 'PPL', '16', '36040', 'KR', []],
+    ['1897385', 'Incheonyeok', 126.61696, 37.47638, 'S', 'RSTN', '12', '23010', 'KR', []],
+    ['11982755', 'Inchon', 126.6251, 35.55479, 'P', 'PPL', '03', '35370', 'KR', []],
+  ],
+  'KR:大田': [['1835224', 'Daejeon', 127.41667, 36.33333, 'A', 'ADM1', '19', '', 'KR', [['ko', false, '', '']]]],
+  'KR:大田广域市': [['1835235', 'Daejeon', 127.38493, 36.34913, 'P', 'PPLA', '19', '', 'KR', [['zh-CN', false, '', '']]]],
+  'KR:daejeon': [
+    ['1835219', 'Daejeon', 127.26647, 34.70931, 'P', 'PPL', '16', '36350', 'KR', []],
+    ['1835224', 'Daejeon', 127.41667, 36.33333, 'A', 'ADM1', '19', '', 'KR', [['en', false, '', '']]],
+    ['1835235', 'Daejeon', 127.38493, 36.34913, 'P', 'PPLA', '19', '', 'KR', [['en', false, '', '']]],
+  ],
+  'KR:taejon': [
+    ['1835219', 'Daejeon', 127.26647, 34.70931, 'P', 'PPL', '16', '36350', 'KR', []],
+    ['1835235', 'Daejeon', 127.38493, 36.34913, 'P', 'PPLA', '19', '', 'KR', []],
+  ],
+  'KR:大邱': [['1835327', 'Daegu', 128.65, 35.96667, 'A', 'ADM1', '15', '', 'KR', [['ko', false, '', '']]]],
+  'KR:大邱广域市': [['1835329', 'Daegu', 128.59111, 35.87028, 'P', 'PPLA', '15', '', 'KR', [['wuu', false, '', '']]]],
+  'KR:daegu': [
+    ['1835327', 'Daegu', 128.65, 35.96667, 'A', 'ADM1', '15', '', 'KR', [['en', false, '', '']]],
+    ['1835329', 'Daegu', 128.59111, 35.87028, 'P', 'PPLA', '15', '', 'KR', [['en', false, '', '']]],
+  ],
+  'KR:釜山': [
+    ['1838519', 'Busan', 129.05, 35.13333, 'A', 'ADM1', '10', '', 'KR', [['zh', false, '', '']]],
+    ['1838524', 'Busan', 129.03004, 35.10168, 'P', 'PPLA', '10', '', 'KR', [['zh', false, '', '']]],
+  ],
+  'KR:水原市': [
+    ['1835551', 'Suwon-si', 127.00993, 37.28586, 'A', 'ADM2', '13', '31010', 'KR', [['zh', false, '', '']]],
+    ['1835553', 'Suwon', 127.00889, 37.29111, 'P', 'PPLA', '13', '31010', 'KR', [['zh', false, '', '']]],
+  ],
+  'KR:清州市': [['1845604', 'Cheongju-si', 127.48972, 36.63722, 'P', 'PPLA', '05', '33040', 'KR', [['zh', false, '', '']]]],
+  'KR:cheongju': [['1845604', 'Cheongju-si', 127.48972, 36.63722, 'P', 'PPLA', '05', '33040', 'KR', [['en', false, '', '']]]],
+  'KR:suwon': [
+    ['1835551', 'Suwon-si', 127.00993, 37.28586, 'A', 'ADM2', '13', '31010', 'KR', []],
+    ['1835553', 'Suwon', 127.00889, 37.29111, 'P', 'PPLA', '13', '31010', 'KR', [['en', false, '', '']]],
+    ['11906993', 'Suwon', 126.53487, 35.35881, 'P', 'PPL', '03', '35370', 'KR', []],
+  ],
+  'KP:元山': [['1866922', 'Wŏnsan', 124.55449, 39.91954, 'P', 'PPL', '11', '', 'KP', []]],
+  'KP:元山市': [['1866923', 'Wŏnsan', 127.44361, 39.15278, 'P', 'PPLA', '09', '', 'KP', [['zh', false, '', '']]]],
+  'KP:wonsan': [
+    ['1866905', 'Wŏnsan-si', 127.35417, 39.14, 'A', 'ADM2', '09', '1866905', 'KP', []],
+    ['1866922', 'Wŏnsan', 124.55449, 39.91954, 'P', 'PPL', '11', '', 'KP', []],
+    ['1866923', 'Wŏnsan', 127.44361, 39.15278, 'P', 'PPLA', '09', '', 'KP', [['en', false, '', '']]],
+  ],
+  'KP:咸興市': [['1877449', 'Hamhŭng', 127.53639, 39.91833, 'P', 'PPLA', '03', '', 'KP', [['zh', false, '', '']]]],
+  'KP:hamhung': [
+    ['1877449', 'Hamhŭng', 127.53639, 39.91833, 'P', 'PPLA', '03', '', 'KP', [['en', false, '', '']]],
+    ['6273468', 'Hamhŭng-yŏk', 127.54514, 39.9118, 'S', 'RSTN', '03', '', 'KP', []],
+  ],
+  'KP:清津市': [['2044757', 'Chongjin', 129.77583, 41.79556, 'P', 'PPLA', '17', '', 'KP', [['zh', false, '', '']]]],
+  'KP:chongjin': [
+    ['2044754', 'Ch’ŏngjin-si', 129.83194, 41.88722, 'A', 'ADM2', '17', '2044754', 'KP', []],
+    ['2044757', 'Chongjin', 129.77583, 41.79556, 'P', 'PPLA', '17', '', 'KP', [['en', false, '', '']]],
+  ],
+  'VN:海防': [['1581297', 'Thành Phố Hải Phòng', 106.66667, 20.8, 'A', 'ADM1H', 'x13', '', 'VN', [['zh', false, '', '']]]],
+  'VN:海防市': [
+    ['1581297', 'Thành Phố Hải Phòng', 106.66667, 20.8, 'A', 'ADM1H', 'x13', '', 'VN', [['zh', false, '', '']]],
+    ['1581298', 'Haiphong', 106.68345, 20.86481, 'P', 'PPLA', '31', '', 'VN', [['zh', false, '', '']]],
+  ],
+  'VN:haiphong': [
+    ['1581297', 'Thành Phố Hải Phòng', 106.66667, 20.8, 'A', 'ADM1H', 'x13', '', 'VN', []],
+    ['1581298', 'Haiphong', 106.68345, 20.86481, 'P', 'PPLA', '31', '', 'VN', [['en', false, '', '']]],
+  ],
+  'TW:桃園市': [
+    ['1667900', 'Taoyuan', 121.24611, 24.895, 'A', 'ADM2', '04', 'TAO', 'TW', [['zh', false, '', '']]],
+    ['6696918', 'Taoyuan', 121.29696, 24.99368, 'P', 'PPLA2', '04', 'TAO', 'TW', [['zh', false, '', '']]],
+  ],
+  'TW:taoyuan': [
+    ['1667900', 'Taoyuan', 121.24611, 24.895, 'A', 'ADM2', '04', 'TAO', 'TW', []],
+    ['1667906', 'Taoyuan', 121.25, 24.26667, 'P', 'PPL', '04', 'TXG', 'TW', []],
+    ['6696918', 'Taoyuan', 121.29696, 24.99368, 'P', 'PPLA2', '04', 'TAO', 'TW', [['en', false, '', '']]],
+  ],
+  'PH:达沃市': [['1715348', 'Davao', 125.61278, 7.07306, 'P', 'PPLA', '11', '25', 'PH', [['zh', false, '', '']]]],
+  'PH:davao': [
+    ['1715348', 'Davao', 125.61278, 7.07306, 'P', 'PPLA', '11', '25', 'PH', [['en', false, '', '']]],
+    ['7521309', 'Davao', 125.92499, 7.54734, 'A', 'ADM1', '11', '', 'PH', []],
+  ],
+  'CA:魁北克市': [['6325494', 'Québec', -71.21454, 46.81228, 'P', 'PPLA', '10', '03', 'CA', [['zh', false, '', '']]]],
+  'CA:quebec': [
+    ['6115047', 'Québec', -71.99907, 52.00017, 'A', 'ADM1', '10', '', 'CA', []],
+    ['6325494', 'Québec', -71.21454, 46.81228, 'P', 'PPLA', '10', '03', 'CA', [['en', false, '', '']]],
+  ],
+  'AM:埃里温': [['616051', 'Yerevan', 44.5, 40.16667, 'A', 'ADM1', '11', '', 'AM', [['zh', false, '', '']]]],
+  'AM:埃里温省': [['616051', 'Yerevan', 44.5, 40.16667, 'A', 'ADM1', '11', '', 'AM', [['zh', false, '', '']]]],
+  'AM:yerevan': [
+    ['616051', 'Yerevan', 44.5, 40.16667, 'A', 'ADM1', '11', '', 'AM', [['en', false, '', '']]],
+    ['616052', 'Yerevan', 44.5126, 40.17765, 'P', 'PPLC', '11', '', 'AM', [['en', false, '', '']]],
+  ],
+  'CN:山西': [shanxi],
+  'CN:shanxi': [shanxi],
+  'JP:冲绳': [['1854345', 'Okinawa', 127.93333, 26.5, 'A', 'ADM1', '47', '', 'JP', []]],
+  'JP:okinawa': [
+    ['1854345', 'Okinawa', 127.93333, 26.5, 'A', 'ADM1', '47', '', 'JP', []],
+    ['1894616', 'Okinawa', 127.80139, 26.33583, 'P', 'PPLA2', '47', '1854344', 'JP', []],
+  ],
+};
+const lookupFormalCities = async (name: string, country: string) => formalCityIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
 const answer = () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ title: '平型关', period: '', region: '', places: [query] }) } }], usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } });
 async function setup() {
   const te = makeEnv(), client = new Client(te);
@@ -639,6 +747,30 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['台湾'] }, 10)).toBe(false);
   });
 
+  it('refreshes v11 unresolved Incheon after consent once and preserves complete v11 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupFormalCities);
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '仁川登陆', period: '', region: '', places: [{ name: '仁川', aliases: ['Incheon'], kind: 'city', country: 'KR' }],
+    }) } }], usage: { prompt_tokens: 420, completion_tokens: 42 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:仁川登陆，`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 11,
+      result: { status: 'uncertain', map: null, unresolved: ['仁川'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: '仁川登陆，', confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: '仁川登陆，', confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({ cached: false, status: 'ready', unresolved: [], map: { places: [{ id: 'geonames:1843564', coordinates: [126.70515, 37.45646], featureCode: 'PPLA', countryCode: 'KR' }] } });
+    expect(await (await request({ text: '仁川登陆，', confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 11)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['仁川'] }, 11)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -833,7 +965,7 @@ describe('place disambiguation', () => {
     expect((await geo.resolveTextPlaces([q], '', async name => [...await lookup(name), competing])).unresolved).toEqual(['安阳']);
   });
 
-  it('uses Chinese city name variants generically without rewriting explicit county/town/village names or foreign places', async () => {
+  it('uses city name variants generically without rewriting explicit county/town/village names or non-Han foreign places', async () => {
     const city: geo.GeoRecord = ['city', 'Example', 110, 30, 'P', 'PPLA2', 'a', 'b', 'CN', []];
     const lookup = vi.fn(async (name: string) => name === '示例市' ? [city] : []);
     expect((await geo.resolveTextPlaces([{ name: '示例', aliases: [], kind: 'city', country: 'CN' }], '', lookup)).places[0]?.id).toBe('geonames:city');
@@ -842,7 +974,12 @@ describe('place disambiguation', () => {
       expect(lookup.mock.calls[0][0]).toBe(name);
       expect(lookup.mock.calls.every(([spelling]) => /^示例[县縣区區镇鎮村]$/.test(spelling))).toBe(true);
     }
-    lookup.mockClear(); await geo.resolveTextPlaces([{ name: '示例', aliases: [], kind: 'city', country: 'JP' }], '', lookup);
+    // Foreign country isolation still holds and non-Han/settlement names are never suffixed.
+    lookup.mockClear();
+    expect((await geo.resolveTextPlaces([{ name: '示例', aliases: [], kind: 'city', country: 'JP' }], '', lookup)).places).toEqual([]);
+    lookup.mockClear(); await geo.resolveTextPlaces([{ name: 'Example', aliases: [], kind: 'city', country: 'JP' }], '', lookup);
+    expect(lookup.mock.calls.map(call => call[0])).toEqual(['Example']);
+    lookup.mockClear(); await geo.resolveTextPlaces([{ name: '示例', aliases: [], kind: 'settlement', country: 'JP' }], '', lookup);
     expect(lookup.mock.calls.map(call => call[0])).toEqual(['示例']);
   });
 
@@ -1220,6 +1357,66 @@ describe('place disambiguation', () => {
     expect((await geo.resolveTextPlaces([{ name: '台湾', aliases: ['Taiwan'], kind: 'admin', country: 'CN' }], '四川', lookupPolityAndTaiwan)).unresolved).toEqual(['台湾']);
     expect((await geo.resolveTextPlaces([{ name: '台湾', aliases: ['Taiwan'], kind: 'admin', country: 'CN' }], '不存在省', lookupPolityAndTaiwan)).unresolved).toEqual(['台湾']);
     expect((await geo.resolveTextPlaces([{ name: '墨西哥州', aliases: ['State of Mexico', 'Mexico'], kind: 'admin', country: 'MX' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['墨西哥州']);
+  });
+
+  it('resolves Incheon and global cities across formal Han city suffixes and same-name ADM1/ADM2 seat bridges', async () => {
+    // Incheon (KR): bare 仁川 only hits A/ADM1 while P/PPLA holds 仁川广域市; works across modern/historical aliases and regions.
+    for (const region of ['', '仁川', 'Incheon']) {
+      for (const aliases of [[], ['Incheon'], ['Inchon'], ['Incheon', 'Inchon']]) {
+        const result = await geo.resolveTextPlaces([{ name: '仁川', aliases, kind: 'city', country: 'KR' }], region, lookupFormalCities);
+        expect(result.unresolved, `KR/仁川/city/${region}/${aliases.join(',')}`).toEqual([]);
+        expect(result.places).toMatchObject([{ id: 'geonames:1843564', featureCode: 'PPLA', countryCode: 'KR', coordinates: [126.70515, 37.45646] }]);
+      }
+    }
+    for (const aliases of [['Inchon'], ['Incheon', 'Inchon']]) {
+      const unknownInchon = await geo.resolveTextPlaces([{ name: '仁川', aliases, kind: 'unknown', country: 'KR' }], '', lookupFormalCities);
+      expect(unknownInchon.places).toMatchObject([{ id: 'geonames:1843564', featureCode: 'PPLA', countryCode: 'KR' }]);
+    }
+    expect((await geo.resolveTextPlaces([{ name: '仁川', aliases: ['Incheon'], kind: 'admin', country: 'KR' }], '', lookupFormalCities)).places[0]?.id).toBe('geonames:1843561');
+
+    // Other international cities indexed only under 市 / 广域市 (including Korean War cities and Han script fallback).
+    const formalCityCases: [string, string[], string, string, string][] = [
+      ['大田', ['Daejeon'], 'KR', 'geonames:1835235', 'PPLA'],
+      ['大田', ['Taejon'], 'KR', 'geonames:1835235', 'PPLA'],
+      ['大田', [], 'KR', 'geonames:1835235', 'PPLA'],
+      ['大邱', ['Daegu'], 'KR', 'geonames:1835329', 'PPLA'],
+      ['大邱', [], 'KR', 'geonames:1835329', 'PPLA'],
+      ['水原', ['Suwon'], 'KR', 'geonames:1835553', 'PPLA'],
+      ['水原', [], 'KR', 'geonames:1835553', 'PPLA'],
+      ['清州', ['Cheongju'], 'KR', 'geonames:1845604', 'PPLA'],
+      ['元山', ['Wonsan'], 'KP', 'geonames:1866923', 'PPLA'],
+      ['元山', [], 'KP', 'geonames:1866923', 'PPLA'],
+      ['咸兴', ['Hamhung'], 'KP', 'geonames:1877449', 'PPLA'],
+      ['咸兴', [], 'KP', 'geonames:1877449', 'PPLA'],
+      ['清津', ['Chongjin'], 'KP', 'geonames:2044757', 'PPLA'],
+      ['海防', ['Haiphong'], 'VN', 'geonames:1581298', 'PPLA'],
+      ['桃园', ['Taoyuan'], 'TW', 'geonames:6696918', 'PPLA2'],
+      ['达沃', ['Davao'], 'PH', 'geonames:1715348', 'PPLA'],
+      ['魁北克', ['Quebec'], 'CA', 'geonames:6325494', 'PPLA'],
+      // No 埃里温市 in GeoNames: bridges same-canonical-name Yerevan A/ADM1 -> P/PPLC in adm1=11.
+      ['埃里温', ['Yerevan'], 'AM', 'geonames:616052', 'PPLC'],
+      ['埃里温', [], 'AM', 'geonames:616052', 'PPLC'],
+    ];
+    for (const [name, aliases, country, id, featureCode] of formalCityCases) {
+      const result = await geo.resolveTextPlaces([{ name, aliases, kind: 'city', country }], '', lookupFormalCities);
+      expect(result.unresolved, `${country}/${name}/${aliases.join(',')}`).toEqual([]);
+      expect(result.places).toMatchObject([{ id, featureCode, countryCode: country }]);
+    }
+
+    // Settlement queries are never rewritten into formal municipal cities (Wonsan village stays village; Incheon settlement stays unresolved).
+    expect((await geo.resolveTextPlaces([{ name: '元山', aliases: [], kind: 'settlement', country: 'KP' }], '', lookupFormalCities)).places[0]?.id).toBe('geonames:1866922');
+    expect((await geo.resolveTextPlaces([{ name: '仁川', aliases: ['Incheon'], kind: 'settlement', country: 'KR' }], '', lookupFormalCities)).unresolved).toEqual(['仁川']);
+
+    // Negative / safety boundaries: wrong region, conflicting alias, inland province, ADM1->PPLA2 mismatch, and explicit province suffix.
+    expect((await geo.resolveTextPlaces([{ name: '仁川', aliases: ['Incheon'], kind: 'city', country: 'KR' }], '釜山', lookupFormalCities)).unresolved).toEqual(['仁川']);
+    const conflictLookup = async (name: string, country: string) => name === 'OtherCity'
+      ? [['9999998', 'OtherCity', 127, 37, 'P', 'PPLA', '12', '', country, []] as geo.GeoRecord]
+      : lookupFormalCities(name, country);
+    expect((await geo.resolveTextPlaces([{ name: '仁川', aliases: ['OtherCity'], kind: 'city', country: 'KR' }], '', conflictLookup)).unresolved).toEqual(['仁川']);
+    expect((await geo.resolveTextPlaces([{ name: '埃里温', aliases: ['OtherCity'], kind: 'city', country: 'AM' }], '', conflictLookup)).unresolved).toEqual(['埃里温']);
+    expect((await geo.resolveTextPlaces([{ name: '埃里温省', aliases: ['Yerevan'], kind: 'city', country: 'AM' }], '', lookupFormalCities)).unresolved).toEqual(['埃里温省']);
+    expect((await geo.resolveTextPlaces([{ name: '山西', aliases: ['Shanxi'], kind: 'city', country: 'CN' }], '', lookupFormalCities)).unresolved).toEqual(['山西']);
+    expect((await geo.resolveTextPlaces([{ name: '冲绳', aliases: ['Okinawa'], kind: 'city', country: 'JP' }], '', lookupFormalCities)).unresolved).toEqual(['冲绳']);
   });
 });
 
