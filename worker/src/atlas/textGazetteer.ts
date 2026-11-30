@@ -4,12 +4,16 @@ import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
 
-export const TEXT_RESOLVER_VERSION = 10;
+export const TEXT_RESOLVER_VERSION = 11;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
+const TOP_LEVEL_POLITY_CODES = ['PCLI', 'PCL', ...DEPENDENT_TERRITORY_CODES];
 const ISLAND_POLITY_CODES = ['PCLI', 'PCL', 'ADM1'];
 const EXPLICIT_ISLAND_NAME = /[岛島屿嶼礁]$|\b(?:island|islands|isle|isles|atoll|atolls|archipelago)\b/i;
+const SUBNATIONAL_ADMIN_NAME = /[省州县縣区區市郡府]$/;
+const SUBNATIONAL_ADMIN_ALIAS = /\b(?:province|state|county|district|parish|borough|prefecture|city|municipality|department|commune|canton|region)\b/i;
+const ISO_SUBTERRITORY_CODES: Readonly<Record<string, readonly string[]>> = { CN: ['TW', 'HK', 'MO'] };
 const HARBOR_BAY_CODES = ['BAY', 'BAYS', 'GULF', 'HBR', 'HBRX', 'COVE', 'INLT', 'SD', 'FJD', 'FJDS', 'LGN', 'LGNS', 'ANCH', 'RDST'];
 const STATE_COUNTRIES = new Set(['US', 'AU', 'DE', 'AT', 'CH', 'BR', 'MX', 'IN', 'MY', 'MM', 'FM', 'NG', 'ET', 'VE', 'RU']);
 const BARE_HAN_NAME = /^\p{Script=Han}{2,}$/u;
@@ -131,10 +135,246 @@ async function lookupAdminSuffixes(name: string, country: string, lookup: PlaceL
   return null;
 }
 
+type RegionEntry = { code?: string; converted: boolean; wholePolity?: boolean };
+
+/** Prefer a unique top-level polity over its subordinate ADM1-5/ADM1H divisions in the same country. */
+function preferTopLevelPolity(rows: GeoRecord[]): GeoRecord[] {
+  const polities = rows.filter(r => r[4] === 'A' && TOP_LEVEL_POLITY_CODES.includes(r[5]));
+  if (polities.length !== 1) return rows;
+  const polity = polities[0]!;
+  return rows.every(r => r[0] === polity[0] || (r[4] === 'A' && /^ADM[1-5]H?$/.test(r[5]) && r[8] === polity[8]))
+    ? [polity]
+    : rows;
+}
+
+async function resolveRegion(region: string, country: string, lookup: PlaceLookup, regions: Map<string, RegionEntry>) {
+  if (!region) return undefined;
+  if (!regions.has(country)) {
+    const adminLookup = async (name: string, cc: string) => (await lookup(name, cc))
+      .filter(r => r[4] === 'A' && (r[5] === 'ADM1' || TOP_LEVEL_POLITY_CODES.includes(r[5])));
+    let { matches, converted } = await lookupNameGroup([region], country, adminLookup);
+    if (!matches.size) {
+      const fallback = await lookupAdminSuffixes(region, country, adminLookup, true, rows => rows.length > 0);
+      if (fallback) ({ matches, converted } = fallback);
+    }
+    const rows = [...matches.values()];
+    // If the supplied region names the whole country/territory itself (e.g. region="台湾" in TW or
+    // "Mexico" in MX), do not restrict lookups to a subordinate same-name ADM1.
+    const wholePolity = rows.some(r => TOP_LEVEL_POLITY_CODES.includes(r[5]));
+    const adm1s = rows.filter(r => r[5] === 'ADM1');
+    regions.set(country, { code: !wholePolity && adm1s.length === 1 ? adm1s[0]![6] : undefined, converted: !wholePolity && converted, wholePolity });
+  }
+  return regions.get(country);
+}
+
+async function isPolityIsland(row: GeoRecord, country: string, lookup: PlaceLookup) {
+  const names = [row[1]];
+  const stripped = row[1].replace(/\s+(?:Island|Islands|Isle|Isles)$/i, '');
+  if (stripped && stripped !== row[1]) names.push(stripped);
+  for (const name of names) {
+    for (const hit of await lookup(name, country)) {
+      if (hit[8] === country && hit[4] === 'A' && TOP_LEVEL_POLITY_CODES.includes(hit[5])) return true;
+    }
+  }
+  return false;
+}
+
+async function matchesSubterritoryPolityBase(name: string, country: string, lookup: PlaceLookup) {
+  if (!/[岛島省]$/.test(name)) return false;
+  const base = name.slice(0, -1);
+  if (base.length < 2) return false;
+  const group = await lookupNameGroup([base], country, lookup, true, r => r[4] === 'A' && TOP_LEVEL_POLITY_CODES.includes(r[5]));
+  return [...group.matches.values()].some(r => r[4] === 'A' && TOP_LEVEL_POLITY_CODES.includes(r[5]));
+}
+
+async function resolveSingleCountry(
+  query: PlaceQuery,
+  region: string,
+  lookup: PlaceLookup,
+  regions: Map<string, RegionEntry>,
+) {
+  const matchedRegion = await resolveRegion(region, query.country, lookup, regions);
+  const admin1 = matchedRegion?.code;
+  let candidates: Map<string, GeoRecord> | undefined;
+  const aliasIslands = new Map<string, GeoRecord>();
+  let formalCityRows: GeoRecord[] = [];
+  let usedHanSpelling = matchedRegion?.converted ?? false;
+  let sourceMatchedExactly = false;
+  let exactSourceMissing = false;
+  let sourceMatches: Map<string, GeoRecord> | undefined;
+  const aliasMatchSets: Map<string, GeoRecord>[] = [];
+  for (const name of [...new Set([query.name, ...query.aliases])]) {
+    const variants = nameVariants(name, query);
+    // A model alias may still narrow an exact source name using its own exact
+    // spelling. A speculative conversion of that alias should never overturn it.
+    const group = await lookupNameGroup(variants, query.country, lookup, !sourceMatchedExactly, r => compatible(r, query.kind));
+    if (name === query.name && !group.matches.size) exactSourceMissing = true;
+    if (name === query.name && query.kind === 'admin' && ![...group.matches.values()].some(r => compatible(r, 'admin'))) {
+      const fallback = await lookupAdminSuffixes(name, query.country, lookup, !sourceMatchedExactly, rows => rows.some(r => compatible(r, 'admin')));
+      if (fallback) {
+        for (const [id, row] of fallback.matches) group.matches.set(id, row);
+        group.converted ||= fallback.converted;
+      }
+    }
+    const { matches, converted } = group;
+    if (!matches.size) continue;
+    if (name === query.name) {
+      sourceMatchedExactly = !converted;
+      sourceMatches = matches;
+      if (variants.length === 2) formalCityRows = group.formalCityRows;
+    } else {
+      aliasMatchSets.push(matches);
+    }
+    usedHanSpelling ||= converted;
+    // A translation may narrow an ambiguous name, but never broaden or replace an exact match.
+    if (!candidates) {
+      candidates = matches;
+      if (query.kind === 'island') {
+        for (const row of matches.values()) if (compatible(row, 'island')) aliasIslands.set(row[0], row);
+      }
+    } else {
+      const next = new Map([...candidates].filter(([id]) => matches.has(id)));
+      if (query.kind === 'island' && next.size > 0) {
+        for (const row of matches.values()) if (compatible(row, 'island')) aliasIslands.set(row[0], row);
+      }
+      candidates = next;
+    }
+  }
+  // If an exact source Han spelling matched one feature while its alternate Han spelling
+  // holds the feature agreed on by all exact aliases (e.g. GU:关岛 -> A/PCLD vs GU:關島 + "Guam Island"
+  // -> T/ISL under kind='unknown'), expand the source spelling with Han fallback under strict uniqueness.
+  if (sourceMatchedExactly && sourceMatches && aliasMatchSets.length && candidates && !candidates.size) {
+    const altSpellings = new Set(nameVariants(query.name, query).flatMap(v => alternateHanSpellings(normalizePlace(v))));
+    if (altSpellings.size) {
+      const expanded = new Map(sourceMatches);
+      let added = false;
+      for (const spelling of altSpellings) {
+        for (const row of await lookup(spelling, query.country)) {
+          if (row[8] !== query.country || expanded.has(row[0])) continue;
+          expanded.set(row[0], row);
+          added = true;
+        }
+      }
+      if (added) {
+        let next = expanded;
+        for (const set of aliasMatchSets) next = new Map([...next].filter(([id]) => set.has(id)));
+        if (next.size) {
+          candidates = next;
+          usedHanSpelling = true;
+          if (query.kind === 'island') {
+            for (const row of expanded.values()) if (compatible(row, 'island')) aliasIslands.set(row[0], row);
+            for (const set of aliasMatchSets) for (const row of set.values()) if (compatible(row, 'island')) aliasIslands.set(row[0], row);
+          }
+        }
+      }
+    }
+  }
+  // When an unqualified Han name has no exact entry (e.g. GeoNames only lists its 州/省/县 form)
+  // and non-settlement alias candidates still disagree, intersect with its formal admin name.
+  if (query.kind === 'unknown' && exactSourceMissing && candidates && candidates.size > 1
+    && ![...candidates.values()].some(r => r[4] === 'P')) {
+    const existing = candidates;
+    const fallback = await lookupAdminSuffixes(query.name, query.country, lookup, !usedHanSpelling,
+      rows => rows.some(r => existing.has(r[0])));
+    if (fallback) {
+      candidates = new Map([...existing].filter(([id]) => fallback.matches.has(id)));
+      usedHanSpelling ||= fallback.converted;
+    }
+  }
+  // Intersect names before type/region filtering: a recognized but incompatible alias
+  // is contradictory evidence, not an absent name that can silently be ignored.
+  let rows = [...(candidates?.values() ?? [])].filter(r => compatible(r, query.kind) && (!admin1 || r[6] === admin1)
+    && !(query.country === 'CN' && query.kind === 'admin' && /[县縣]$/.test(query.name) && r[5] !== 'ADM3')
+    && !((query.country === 'CN' || query.country === 'TW') && query.kind === 'admin' && /省$/.test(query.name) && r[5] !== 'ADM1'));
+  if (query.kind === 'island' && !rows.length) {
+    // GeoNames often attaches Chinese names and administering country codes (cc2) only to an
+    // island's territory/polity record (e.g. Guam A/PCLD, Greenland A/PCLD, Wake Atoll A/ADM1,
+    // Cuba A/PCLI, Sicily A/ADM1) rather than its physical T/ISL feature. Fall back only when no
+    // physical island matched and the intersected candidates uniquely identify one top-level
+    // territory or island polity (corroborated by explicit island naming or an intersecting alias's
+    // top-level physical T/ISL* record).
+    const candidateAdmins = [...(candidates?.values() ?? [])].filter(r => (!admin1 || r[6] === admin1) && r[4] === 'A');
+    const collapsed = preferTopLevelPolity(candidateAdmins);
+    const hasIslandName = [query.name, ...query.aliases].some(n => EXPLICIT_ISLAND_NAME.test(n));
+    const islandPolities = collapsed.filter(r => DEPENDENT_TERRITORY_CODES.includes(r[5]) || ISLAND_POLITY_CODES.includes(r[5]));
+    if (islandPolities.length === 1) {
+      const polity = islandPolities[0]!;
+      const hasPhysicalIslandCorroboration = [...aliasIslands.values()].some(isl => isl[8] === polity[8] && !isl[7]
+        && (!admin1 || isl[6] === admin1)
+        && (polity[5] === 'ADM1' ? isl[6] === polity[6] : (isl[6] === '00' || isl[6] === '')));
+      if (DEPENDENT_TERRITORY_CODES.includes(polity[5])
+        || hasIslandName
+        || EXPLICIT_ISLAND_NAME.test(polity[1])
+        || hasPhysicalIslandCorroboration) {
+        rows = [polity];
+      }
+    }
+  }
+  const allowPolityCollapse = (query.kind === 'admin' || query.kind === 'unknown')
+    && !SUBNATIONAL_ADMIN_NAME.test(query.name)
+    && ![query.name, ...query.aliases].some(n => SUBNATIONAL_ADMIN_ALIAS.test(n));
+  if (allowPolityCollapse) rows = preferTopLevelPolity(rows);
+  // A script fallback needs a unique candidate supported by aliases, type and any
+  // supplied province. Administrative prominence and nearby pins cannot break its ties.
+  if (usedHanSpelling && (rows.length > 1 || (region && !admin1 && !matchedRegion?.wholePolity))) rows = [];
+  // Only an explicitly identified city may prefer an administrative seat over
+  // same-name villages. Peer seats remain ambiguous; population never breaks ties.
+  if (query.kind === 'city') {
+    // Some real Chinese cities have only PPL, just like same-name villages.
+    // A formal 市 alias plus a unique ADM2 with matching jurisdiction codes
+    // can identify one such city, but never override alias/region constraints
+    // or rank competing administrative seats.
+    if (query.country === 'CN' && rows.length > 1 && rows.every(r => r[5] === 'PPL')) {
+      const municipalities = formalCityRows.filter(r => r[5] === 'ADM2' && r[6] && r[7] && (!admin1 || r[6] === admin1));
+      if (municipalities.length === 1) {
+        const municipality = municipalities[0]!;
+        const formalIds = new Set(formalCityRows.filter(r => r[4] === 'P').map(r => r[0]));
+        const cities = rows.filter(r => formalIds.has(r[0]) && r[6] === municipality[6] && r[7] === municipality[7]);
+        if (cities.length === 1) rows = cities;
+      }
+    }
+    const seats = rows.filter(r => /^(PPLC|PPLA[2-5]?)$/.test(r[5]));
+    if (seats.length) rows = seats;
+    // For an explicit Chinese city, distinguish municipal/prefecture seats
+    // from same-name county/township seats. Province/alias constraints already
+    // apply; competing cities stay ambiguous, and lower seats remain usable
+    // when there is no matching city (including county-level cities).
+    if (query.country === 'CN') {
+      const cities = rows.filter(r => /^(PPLC|PPLA|PPLA2)$/.test(r[5]));
+      if (cities.length) rows = cities;
+    }
+    // A municipality and its nearby district seat can share the city's alias.
+    // Prefer the parent only with matching jurisdiction codes and proximity;
+    // unrelated cities, peers, and missing hierarchy evidence remain ambiguous.
+    const parents = rows.filter(r => r[5] === 'PPLA2' && r[6] && r[7]);
+    const parent = parents.length === 1 ? parents[0]! : undefined;
+    if (parent && rows.every(r => r[0] === parent[0] || (
+      /^PPLA[3-5]$/.test(r[5]) && r[8] === parent[8] && r[6] === parent[6] && r[7] === parent[7]
+      && distance([parent[2], parent[3]], [r[2], r[3]]) <= 25
+    ))) rows = [parent];
+  } else if (query.kind === 'admin' && rows.length > 1 && !/[县縣区區市郡]$/.test(query.name)
+    && ![query.name, ...query.aliases].some(n => /\b(?:county|district|parish|borough|prefecture|city)\b/i.test(n))) {
+    // A first-level state/province and its subordinate county/district can share an unqualified name.
+    // Prefer the ADM1 only when every remaining candidate is a subordinate division inside it with a distinct canonical name.
+    const parents = rows.filter(r => r[5] === 'ADM1' && r[6]);
+    const parent = parents.length === 1 ? parents[0]! : undefined;
+    if (parent && rows.every(r => r[0] === parent[0] || (
+      /^ADM[2-5]$/.test(r[5]) && r[8] === parent[8] && r[6] === parent[6]
+      && normalizePlace(r[1]) !== normalizePlace(parent[1])
+    ))) rows = [parent];
+  } else if (query.kind === 'harbor_bay') {
+    // Natural/hydrographic harbor & bay features take precedence over artificial port facilities (S/PRT, L/PRT)
+    // when both match the same place query.
+    const hydro = rows.filter(r => r[4] === 'H');
+    if (hydro.length) rows = hydro;
+  }
+  return { rows, admin1, wholePolity: matchedRegion?.wholePolity ?? false, exactSourceMissing };
+}
+
 /** Name/type/region constraints precede proximity. Never invent a coordinate. */
 export async function resolveTextPlaces(queries: PlaceQuery[], region: string, lookup: PlaceLookup) {
   const places: TextAtlasPlace[] = [], unresolved: string[] = [];
-  const regions = new Map<string, { code?: string; converted: boolean }>();
+  const regions = new Map<string, RegionEntry>();
   const deferred: { query: PlaceQuery; rows: GeoRecord[] }[] = [];
   const add = (query: PlaceQuery, r: GeoRecord) => {
     if (places.some(p => p.id === `geonames:${r[0]}`)) return;
@@ -144,126 +384,30 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
     });
   };
   for (const query of queries) {
-    if (region && !regions.has(query.country)) {
-      const adm1Lookup = async (name: string, country: string) => (await lookup(name, country)).filter(r => r[5] === 'ADM1');
-      let { matches, converted } = await lookupNameGroup([region], query.country, adm1Lookup);
-      if (!matches.size) {
-        const fallback = await lookupAdminSuffixes(region, query.country, adm1Lookup, true, rows => rows.length > 0);
-        if (fallback) ({ matches, converted } = fallback);
-      }
-      regions.set(query.country, { code: matches.size === 1 ? matches.values().next().value![6] : undefined, converted });
-    }
-    const matchedRegion = regions.get(query.country);
-    const admin1 = matchedRegion?.code;
-    let candidates: Map<string, GeoRecord> | undefined;
-    let formalCityRows: GeoRecord[] = [];
-    let usedHanSpelling = matchedRegion?.converted ?? false;
-    let sourceMatchedExactly = false;
-    let exactSourceMissing = false;
-    for (const name of [...new Set([query.name, ...query.aliases])]) {
-      const variants = nameVariants(name, query);
-      // A model alias may still narrow an exact source name using its own exact
-      // spelling. A speculative conversion of that alias should never overturn it.
-      const group = await lookupNameGroup(variants, query.country, lookup, !sourceMatchedExactly, r => compatible(r, query.kind));
-      if (name === query.name && !group.matches.size) exactSourceMissing = true;
-      if (name === query.name && query.kind === 'admin' && ![...group.matches.values()].some(r => compatible(r, 'admin'))) {
-        const fallback = await lookupAdminSuffixes(name, query.country, lookup, !sourceMatchedExactly, rows => rows.some(r => compatible(r, 'admin')));
-        if (fallback) {
-          for (const [id, row] of fallback.matches) group.matches.set(id, row);
-          group.converted ||= fallback.converted;
+    const primary = await resolveSingleCountry(query, region, lookup, regions);
+    let { rows } = primary;
+    const subterritories = ISO_SUBTERRITORY_CODES[query.country];
+    if (rows.length !== 1 && subterritories && !primary.admin1
+      && (rows.length === 0 || primary.exactSourceMissing)
+      && (query.kind === 'admin' || query.kind === 'island' || query.kind === 'city' || query.kind === 'unknown')
+      && (!/[县縣区區镇鎮村乡鄉郡]$/.test(query.name) || /(?:特别行政区|特別行政區)$/.test(query.name))) {
+      const subHits: GeoRecord[] = [];
+      for (const sub of subterritories) {
+        const subRes = await resolveSingleCountry({ ...query, country: sub }, region, lookup, regions);
+        if (subRes.rows.length !== 1) continue;
+        if (region && !subRes.admin1 && !subRes.wholePolity) continue;
+        const row = subRes.rows[0]!;
+        const isTopPolity = row[4] === 'A' && TOP_LEVEL_POLITY_CODES.includes(row[5]);
+        const isCapital = query.kind === 'city' && row[4] === 'P' && row[5] === 'PPLC';
+        const isPrimaryIsland = (query.kind === 'island' || query.kind === 'unknown')
+          && row[4] === 'T' && ISLAND_CODES.includes(row[5]) && !row[7] && (row[6] === '00' || row[6] === '')
+          && await isPolityIsland(row, sub, lookup);
+        if (!isTopPolity && !isCapital && !isPrimaryIsland) continue;
+        if (!subRes.exactSourceMissing || await matchesSubterritoryPolityBase(query.name, sub, lookup)) {
+          subHits.push(row);
         }
       }
-      const { matches, converted } = group;
-      if (!matches.size) continue;
-      if (name === query.name) {
-        sourceMatchedExactly = !converted;
-        if (variants.length === 2) formalCityRows = group.formalCityRows;
-      }
-      usedHanSpelling ||= converted;
-      // A translation may narrow an ambiguous name, but never broaden or replace an exact match.
-      candidates = candidates ? new Map([...candidates].filter(([id]) => matches.has(id))) : matches;
-    }
-    // When an unqualified Han name has no exact entry (e.g. GeoNames only lists its 州/省/县 form)
-    // and non-settlement alias candidates still disagree, intersect with its formal admin name.
-    if (query.kind === 'unknown' && exactSourceMissing && candidates && candidates.size > 1
-      && ![...candidates.values()].some(r => r[4] === 'P')) {
-      const existing = candidates;
-      const fallback = await lookupAdminSuffixes(query.name, query.country, lookup, !usedHanSpelling,
-        rows => rows.some(r => existing.has(r[0])));
-      if (fallback) {
-        candidates = new Map([...existing].filter(([id]) => fallback.matches.has(id)));
-        usedHanSpelling ||= fallback.converted;
-      }
-    }
-    // Intersect names before type/region filtering: a recognized but incompatible alias
-    // is contradictory evidence, not an absent name that can silently be ignored.
-    let rows = [...(candidates?.values() ?? [])].filter(r => compatible(r, query.kind) && (!admin1 || r[6] === admin1)
-      && !(query.country === 'CN' && query.kind === 'admin' && /[县縣]$/.test(query.name) && r[5] !== 'ADM3'));
-    if (query.kind === 'island' && !rows.length) {
-      // GeoNames often attaches Chinese names and administering country codes (cc2) only to an
-      // island's territory/polity record (e.g. Guam A/PCLD, Greenland A/PCLD, Wake Atoll A/ADM1)
-      // rather than its physical T/ISL feature. Fall back only when no physical island matched
-      // and the intersected candidates uniquely identify one top-level territory or island polity.
-      const hasIslandName = [query.name, ...query.aliases].some(n => EXPLICIT_ISLAND_NAME.test(n));
-      const territories = [...(candidates?.values() ?? [])].filter(r => (!admin1 || r[6] === admin1) && r[4] === 'A' && (
-        DEPENDENT_TERRITORY_CODES.includes(r[5])
-        || (ISLAND_POLITY_CODES.includes(r[5]) && (hasIslandName || EXPLICIT_ISLAND_NAME.test(r[1])))
-      ));
-      if (territories.length === 1) rows = territories;
-    }
-    // A script fallback needs a unique candidate supported by aliases, type and any
-    // supplied province. Administrative prominence and nearby pins cannot break its ties.
-    if (usedHanSpelling && (rows.length > 1 || (region && !admin1))) rows = [];
-    // Only an explicitly identified city may prefer an administrative seat over
-    // same-name villages. Peer seats remain ambiguous; population never breaks ties.
-    if (query.kind === 'city') {
-      // Some real Chinese cities have only PPL, just like same-name villages.
-      // A formal 市 alias plus a unique ADM2 with matching jurisdiction codes
-      // can identify one such city, but never override alias/region constraints
-      // or rank competing administrative seats.
-      if (query.country === 'CN' && rows.length > 1 && rows.every(r => r[5] === 'PPL')) {
-        const municipalities = formalCityRows.filter(r => r[5] === 'ADM2' && r[6] && r[7] && (!admin1 || r[6] === admin1));
-        if (municipalities.length === 1) {
-          const municipality = municipalities[0]!;
-          const formalIds = new Set(formalCityRows.filter(r => r[4] === 'P').map(r => r[0]));
-          const cities = rows.filter(r => formalIds.has(r[0]) && r[6] === municipality[6] && r[7] === municipality[7]);
-          if (cities.length === 1) rows = cities;
-        }
-      }
-      const seats = rows.filter(r => /^(PPLC|PPLA[2-5]?)$/.test(r[5]));
-      if (seats.length) rows = seats;
-      // For an explicit Chinese city, distinguish municipal/prefecture seats
-      // from same-name county/township seats. Province/alias constraints already
-      // apply; competing cities stay ambiguous, and lower seats remain usable
-      // when there is no matching city (including county-level cities).
-      if (query.country === 'CN') {
-        const cities = rows.filter(r => /^(PPLC|PPLA|PPLA2)$/.test(r[5]));
-        if (cities.length) rows = cities;
-      }
-      // A municipality and its nearby district seat can share the city's alias.
-      // Prefer the parent only with matching jurisdiction codes and proximity;
-      // unrelated cities, peers, and missing hierarchy evidence remain ambiguous.
-      const parents = rows.filter(r => r[5] === 'PPLA2' && r[6] && r[7]);
-      const parent = parents.length === 1 ? parents[0]! : undefined;
-      if (parent && rows.every(r => r[0] === parent[0] || (
-        /^PPLA[3-5]$/.test(r[5]) && r[8] === parent[8] && r[6] === parent[6] && r[7] === parent[7]
-        && distance([parent[2], parent[3]], [r[2], r[3]]) <= 25
-      ))) rows = [parent];
-    } else if (query.kind === 'admin' && !/[县縣区區市郡]$/.test(query.name)
-      && ![query.name, ...query.aliases].some(n => /\b(?:county|district|parish|borough|prefecture|city)\b/i.test(n))) {
-      // A first-level state/province and its subordinate county/district can share an unqualified name.
-      // Prefer the ADM1 only when every remaining candidate is a subordinate division inside it with a distinct canonical name.
-      const parents = rows.filter(r => r[5] === 'ADM1' && r[6]);
-      const parent = parents.length === 1 ? parents[0]! : undefined;
-      if (parent && rows.every(r => r[0] === parent[0] || (
-        /^ADM[2-5]$/.test(r[5]) && r[8] === parent[8] && r[6] === parent[6]
-        && normalizePlace(r[1]) !== normalizePlace(parent[1])
-      ))) rows = [parent];
-    } else if (query.kind === 'harbor_bay') {
-      // Natural/hydrographic harbor & bay features take precedence over artificial port facilities (S/PRT, L/PRT)
-      // when both match the same place query.
-      const hydro = rows.filter(r => r[4] === 'H');
-      if (hydro.length) rows = hydro;
+      if (subHits.length === 1) rows = subHits;
     }
     if (rows.length === 1) add(query, rows[0]!);
     else deferred.push({ query, rows });

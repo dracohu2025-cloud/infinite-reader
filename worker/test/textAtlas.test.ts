@@ -142,6 +142,105 @@ const islandTerritoryIndex: Record<string, geo.GeoRecord[]> = {
   ],
 };
 const lookupIslandTerritories = async (name: string, country: string) => islandTerritoryIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
+// Actual GeoNames rows from the published snapshot for Taiwan, HK, Macau, Cuba, Sicily, Tasmania, Mexico, Luxembourg, Martinique, and Norway.
+const polityAndTaiwanIndex: Record<string, geo.GeoRecord[]> = {
+  'TW:台湾': [
+    ['1668284', 'Taiwan', 121.0, 24.0, 'A', 'PCLI', '00', '', 'TW', [['zh', false, '', '']]],
+    ['7280291', 'Taiwan', 120.70541, 24.15114, 'A', 'ADM1', '04', '', 'TW', [['ja', false, '', '']]],
+  ],
+  'TW:台灣': [
+    ['1668284', 'Taiwan', 121.0, 24.0, 'A', 'PCLI', '00', '', 'TW', [['zh-Hant', false, '', '']]],
+    ['7280291', 'Taiwan', 120.70541, 24.15114, 'A', 'ADM1', '04', '', 'TW', [['zh-TW', false, '', '']]],
+  ],
+  'TW:臺灣': [['1668285', 'Taiwan', 120.96614, 23.83847, 'T', 'ISL', '00', '', 'TW', [['zh', false, '', '']]]],
+  'TW:臺灣省': [['1665148', 'New Taipei City', 121.58175, 24.94702, 'A', 'ADM2', '03', 'TPQ', 'TW', [['zh', false, '', '']]]],
+  'TW:taiwan': [
+    ['1665148', 'New Taipei City', 121.58175, 24.94702, 'A', 'ADM2', '03', 'TPQ', 'TW', []],
+    ['1668284', 'Taiwan', 121.0, 24.0, 'A', 'PCLI', '00', '', 'TW', [['en', false, '', '']]],
+    ['1668285', 'Taiwan', 120.96614, 23.83847, 'T', 'ISL', '00', '', 'TW', [['en', false, '', '']]],
+    ['1668651', 'Dawan', 120.18722, 23.20917, 'P', 'PPL', '04', 'TNN', 'TW', []],
+    ['7280291', 'Taiwan', 120.70541, 24.15114, 'A', 'ADM1', '04', '', 'TW', [['en', false, '', '']]],
+  ],
+  'TW:台北': [['1668341', 'Taipei', 121.52639, 25.05306, 'P', 'PPLC', '04', 'TPE', 'TW', [['zh', false, '', '']]]],
+  'TW:taipei': [['1668341', 'Taipei', 121.52639, 25.05306, 'P', 'PPLC', '04', 'TPE', 'TW', [['en', false, '', '']]]],
+  'TW:高雄': [['1673820', 'Kaohsiung', 120.31333, 22.61626, 'P', 'PPLA', '02', 'KHH', 'TW', [['zh', false, '', '']]]],
+  'TW:kaohsiung': [['1673820', 'Kaohsiung', 120.31333, 22.61626, 'P', 'PPLA', '02', 'KHH', 'TW', [['en', false, '', '']]]],
+  'TW:臺中港': [['1668395', 'Taizhong Gang', 120.5175, 24.28278, 'H', 'HBR', '04', '', 'TW', [['zh', false, '', '']]]],
+  'CN:taiwan': [
+    ['1548994', 'Taiwan', 118.76384, 32.32812, 'P', 'PPL', '04', '3201', 'CN', []],
+    ['1813416', 'Dawan', 111.62993, 22.82107, 'P', 'PPLA4', '30', '4453', 'CN', []],
+  ],
+  'CN:taipei': [['1793705', 'Taibei', 120.4, 32.5, 'P', 'PPL', '04', '', 'CN', []], ['1932713', 'Daibei', 119.3, 26.1, 'P', 'PPL', '07', '', 'CN', []]],
+  'CN:香港': [['1819730', 'Hong Kong Special Administrative Region', 114.16667, 22.25, 'A', 'PCLS', '00', '', 'CN', [['zh', false, '', '']]]],
+  'CN:hongkong': [['1819730', 'Hong Kong Special Administrative Region', 114.16667, 22.25, 'A', 'PCLS', '00', '', 'CN', [['en', false, '', '']]]],
+  'CN:澳门': [['1821275', 'Macau Special Administrative Region', 113.55972, 22.15778, 'A', 'PCLS', '00', '', 'CN', [['zh', false, '', '']]]],
+  'CN:macau': [['1821275', 'Macau Special Administrative Region', 113.55972, 22.15778, 'A', 'PCLS', '00', '', 'CN', [['en', false, '', '']]]],
+  'CN:macao': [['1801600', 'Macao', 117.10056, 31.31083, 'P', 'PPL', '01', '3401', 'CN', []], ['6412372', 'Macao', 111.05025, 25.17766, 'P', 'PPL', '11', '4311', 'CN', []]],
+  'CN:四川': [['1794299', 'Sichuan', 102.5, 30.5, 'A', 'ADM1', '32', '', 'CN', [['zh', false, '', '']]]],
+  'HK:香港': [
+    ['1819729', 'Hong Kong', 114.17469, 22.27832, 'P', 'PPLC', '', '', 'HK', [['zh', false, '', '']]],
+    ['1819730', 'Hong Kong Special Administrative Region', 114.16667, 22.25, 'A', 'PCLS', '00', '', 'HK', [['zh', false, '', '']]],
+  ],
+  'HK:香港島': [['1819727', 'Hong Kong Island', 114.17885, 22.26686, 'T', 'ISL', '00', '', 'HK', [['zh', false, '', '']]]],
+  'HK:hongkong': [
+    ['1819727', 'Hong Kong Island', 114.17885, 22.26686, 'T', 'ISL', '00', '', 'HK', [['en', false, '', '']]],
+    ['1819729', 'Hong Kong', 114.17469, 22.27832, 'P', 'PPLC', '', '', 'HK', [['en', false, '', '']]],
+    ['1819730', 'Hong Kong Special Administrative Region', 114.16667, 22.25, 'A', 'PCLS', '00', '', 'HK', [['en', false, '', '']]],
+  ],
+  'HK:hongkongisland': [['1819727', 'Hong Kong Island', 114.17885, 22.26686, 'T', 'ISL', '00', '', 'HK', [['en', false, '', '']]]],
+  'HK:大利': [['1818707', 'Tai Lei', 114.03304, 22.28942, 'T', 'ISL', '00', '', 'HK', [['zh', false, '', '']]]],
+  'MO:澳门': [
+    ['1821274', 'Macau', 113.54611, 22.20056, 'P', 'PPLC', '02', '', 'MO', [['zh', false, '', '']]],
+    ['1821275', 'Macau Special Administrative Region', 113.55972, 22.15778, 'A', 'PCLS', '00', '', 'MO', [['zh', false, '', '']]],
+  ],
+  'MO:macau': [
+    ['1821273', 'Concelho de Macau', 113.54694, 22.20028, 'A', 'ADM1H', '02', '', 'MO', [['en', false, '', '']]],
+    ['1821274', 'Macau', 113.54611, 22.20056, 'P', 'PPLC', '02', '', 'MO', [['en', false, '', '']]],
+    ['1821275', 'Macau Special Administrative Region', 113.55972, 22.15778, 'A', 'PCLS', '00', '', 'MO', [['en', false, '', '']]],
+  ],
+  'MO:macao': [
+    ['1821274', 'Macau', 113.54611, 22.20056, 'P', 'PPLC', '02', '', 'MO', [['en', false, '', '']]],
+    ['1821275', 'Macau Special Administrative Region', 113.55972, 22.15778, 'A', 'PCLS', '00', '', 'MO', [['en', false, '', '']]],
+  ],
+  'CU:古巴': [['3562981', 'Republic of Cuba', -79.5, 22.0, 'A', 'PCLI', '00', '', 'CU', [['zh', false, '', '']]]],
+  'CU:cuba': [
+    ['3562981', 'Republic of Cuba', -79.5, 22.0, 'A', 'PCLI', '00', '', 'CU', [['en', false, '', '']]],
+    ['3562993', 'Cuba', -78.75425, 21.93384, 'T', 'ISL', '00', '', 'CU', [['en', false, '', '']]],
+  ],
+  'IT:西西里': [['2523119', 'Sicilia', 14.25, 37.75, 'A', 'ADM1', '15', '', 'IT', [['zh', false, '', '']]]],
+  'AU:塔斯马尼亚': [['2147291', 'State of Tasmania', 147.0, -42.0, 'A', 'ADM1', '06', '', 'AU', [['zh', false, '', '']]]],
+  'AU:tasmania': [
+    ['2147291', 'State of Tasmania', 147.0, -42.0, 'A', 'ADM1', '06', '', 'AU', [['en', false, '', '']]],
+    ['2147292', 'Tasmania', 147.0, -42.0, 'T', 'ISL', '06', '', 'AU', [['en', false, '', '']]],
+    ['8179281', 'Tasmania', 146.75, -42.0, 'T', 'ISL', '06', '', 'AU', [['en', false, '', '']]],
+  ],
+  'MX:墨西哥': [
+    ['3996063', 'Mexico', -102.0, 23.0, 'A', 'PCLI', '00', '', 'MX', [['zh', false, '', '']]],
+    ['3523272', 'Estado de México', -99.66667, 19.36667, 'A', 'ADM1', '15', '', 'MX', []],
+    ['3527646', 'Ciudad de México', -99.13333, 19.28333, 'A', 'ADM1', '09', '', 'MX', []],
+  ],
+  'MX:mexico': [
+    ['3996063', 'Mexico', -102.0, 23.0, 'A', 'PCLI', '00', '', 'MX', [['en', false, '', '']]],
+    ['3523272', 'Estado de México', -99.66667, 19.36667, 'A', 'ADM1', '15', '', 'MX', []],
+    ['3527646', 'Ciudad de México', -99.13333, 19.28333, 'A', 'ADM1', '09', '', 'MX', []],
+  ],
+  'LU:luxembourg': [
+    ['2960313', 'Grand Duchy of Luxembourg', 6.16667, 49.75, 'A', 'PCLI', '00', '', 'LU', [['en', false, '', '']]],
+    ['2960314', 'District de Luxembourg', 6.09, 49.6278, 'A', 'ADM1H', '03', '', 'LU', []],
+    ['2960315', 'Luxembourg', 6.17289, 49.61427, 'A', 'ADM1', 'LU', '', 'LU', []],
+  ],
+  'MQ:martinique': [
+    ['3570311', 'Martinique', -61.0, 14.66667, 'A', 'PCLD', '00', '', 'MQ', [['en', false, '', '']]],
+    ['6690603', 'Martinique', -60.99961, 14.66655, 'A', 'ADM1', 'MQ', '', 'MQ', []],
+  ],
+  'NO:挪威': [['3144096', 'Kingdom of Norway', 10.0, 62.0, 'A', 'PCLI', '00', '', 'NO', [['zh', false, '', '']]]],
+  'NO:norge': [
+    ['3144096', 'Kingdom of Norway', 10.0, 62.0, 'A', 'PCLI', '00', '', 'NO', []],
+    ['9151180', 'Norge', 10.75072, 60.38049, 'T', 'ISL', '34', '3446', 'NO', []],
+  ],
+};
+const lookupPolityAndTaiwan = async (name: string, country: string) =>
+  polityAndTaiwanIndex[`${country}:${geo.normalizePlace(name)}`] ?? islandTerritoryIndex[`${country}:${geo.normalizePlace(name)}`] ?? [];
 const answer = () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ title: '平型关', period: '', region: '', places: [query] }) } }], usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 } });
 async function setup() {
   const te = makeEnv(), client = new Client(te);
@@ -516,6 +615,30 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['关岛'] }, 9)).toBe(false);
   });
 
+  it('refreshes v10 unresolved Taiwan after consent once and preserves complete v10 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupPolityAndTaiwan);
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '台湾', period: '', region: '', places: [{ name: '台湾', aliases: ['Taiwan'], kind: 'admin', country: 'TW' }],
+    }) } }], usage: { prompt_tokens: 420, completion_tokens: 42 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:台湾`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 10,
+      result: { status: 'uncertain', map: null, unresolved: ['台湾'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: '台湾', confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: '台湾', confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({ cached: false, status: 'ready', unresolved: [], map: { places: [{ id: 'geonames:1668284', coordinates: [121, 24], featureCode: 'PCLI', countryCode: 'TW' }] } });
+    expect(await (await request({ text: '台湾', confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 10)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['台湾'] }, 10)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -798,7 +921,7 @@ describe('place disambiguation', () => {
       expect(result.places).toEqual([]); expect(result.unresolved).toEqual(['五台山']);
     }
     // A pass name that exists only as a village cannot be replaced by an unrelated translated pass.
-    expect((await geo.resolveTextPlaces([{ ...query, kind: 'pass' }], '', async name => name === '五台山' ? [town] : [pass])).places).toEqual([]);
+    expect((await geo.resolveTextPlaces([{ ...query, kind: 'pass' }], '', async name => name === '五台山' ? [town] : name === 'another-name' ? [pass] : [])).places).toEqual([]);
   });
   it('matches multilingual names globally and intersects aliases without widening matches', async () => {
     const paris: geo.GeoRecord = ['2988507', 'Paris', 2.3488, 48.8534, 'P', 'PPLC', '11', '75', 'FR', [['zh', false, '', '']]];
@@ -941,22 +1064,36 @@ describe('place disambiguation', () => {
   });
 
   it('resolves Guam and island territories across Han script splits and top-level polity records while blocking non-island admin fallbacks', async () => {
-    // GU:关岛 only hits A/PCLD while GU:關島 holds T/ISL; kind-aware Han fallback finds the physical island.
-    for (const aliases of [[], ['Guam'], ['Guam Island']]) {
-      const result = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'island', country: 'GU' }], '', lookupIslandTerritories);
-      expect(result.unresolved).toEqual([]);
-      expect(result.places).toMatchObject([{ id: 'geonames:4043542', featureCode: 'ISL', countryCode: 'GU' }]);
+    // GU:关岛 only hits A/PCLD while GU:關島 holds T/ISL; kind-aware Han fallback finds the physical island,
+    // including when the model supplies whole-territory region="关岛"/"Guam" or narrows unknown with "Guam Island".
+    for (const region of ['', '关岛', 'Guam']) {
+      for (const aliases of [[], ['Guam'], ['Guam Island'], ['Guam', 'Guam Island']]) {
+        const result = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'island', country: 'GU' }], region, lookupIslandTerritories);
+        expect(result.unresolved, `GU/island/${region}/${aliases.join(',')}`).toEqual([]);
+        expect(result.places).toMatchObject([{ id: 'geonames:4043542', featureCode: 'ISL', countryCode: 'GU' }]);
+      }
+    }
+    for (const aliases of [['Guam Island'], ['Guam', 'Guam Island']]) {
+      const unknownIsland = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'unknown', country: 'GU' }], '', lookupIslandTerritories);
+      expect(unknownIsland.unresolved).toEqual([]);
+      expect(unknownIsland.places).toMatchObject([{ id: 'geonames:4043542', featureCode: 'ISL', countryCode: 'GU' }]);
+      // Explicit admin contradicts a physical-island-only alias and must stay unresolved.
+      expect((await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'admin', country: 'GU' }], '', lookupIslandTerritories)).unresolved).toEqual(['关岛']);
     }
     // Under administering country code US (from cc2), no T/ISL exists; fall back to the unique A/PCLD record.
-    for (const aliases of [[], ['Guam'], ['Guam Island']]) {
-      const result = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'island', country: 'US' }], '', lookupIslandTerritories);
-      expect(result.unresolved).toEqual([]);
-      expect(result.places).toMatchObject([{ id: 'geonames:4043988', featureCode: 'PCLD', countryCode: 'US' }]);
+    for (const region of ['', '关岛', 'Guam']) {
+      for (const aliases of [[], ['Guam'], ['Guam Island'], ['Guam', 'Guam Island']]) {
+        const result = await geo.resolveTextPlaces([{ name: '关岛', aliases, kind: 'island', country: 'US' }], region, lookupIslandTerritories);
+        expect(result.unresolved, `US/island/${region}/${aliases.join(',')}`).toEqual([]);
+        expect(result.places).toMatchObject([{ id: 'geonames:4043988', featureCode: 'PCLD', countryCode: 'US' }]);
+      }
     }
     for (const country of ['GU', 'US']) {
       for (const kind of ['admin', 'unknown'] as const) {
-        const result = await geo.resolveTextPlaces([{ name: '关岛', aliases: ['Guam'], kind, country }], '', lookupIslandTerritories);
-        expect(result.places[0]?.id).toBe('geonames:4043988');
+        for (const region of ['', '关岛', 'Guam']) {
+          const result = await geo.resolveTextPlaces([{ name: '关岛', aliases: ['Guam'], kind, country }], region, lookupIslandTerritories);
+          expect(result.places[0]?.id).toBe('geonames:4043988');
+        }
       }
     }
 
@@ -1025,6 +1162,64 @@ describe('place disambiguation', () => {
     const crossLookup = async (name: string, country: string) => crossScriptCity[`${country}:${geo.normalizePlace(name)}`] ?? [];
     expect((await geo.resolveTextPlaces([{ name: '关城', aliases: [], kind: 'city', country: 'VN' }], '', crossLookup)).places[0]?.id).toBe('geonames:city-hit');
     expect((await geo.resolveTextPlaces([{ name: '双关', aliases: [], kind: 'city', country: 'VN' }], '', crossLookup)).unresolved).toEqual(['双关']);
+  });
+
+  it('resolves Taiwan, top-level polities, toponym 台/臺 variants, corroborated islands, and guarded CN sub-territories', async () => {
+    // Taiwan across TW and CN, admin/island/unknown, with/without aliases, with/without whole-polity region="台湾", and all Han variants.
+    for (const country of ['TW', 'CN']) {
+      for (const name of ['台湾', '台灣', '臺灣']) {
+        for (const aliases of [[], ['Taiwan']]) {
+          for (const region of ['', '台湾']) {
+            for (const kind of ['admin', 'unknown'] as const) {
+              const result = await geo.resolveTextPlaces([{ name, aliases, kind, country }], region, lookupPolityAndTaiwan);
+              expect(result.unresolved, `${country}/${name}/${kind}/${region}`).toEqual([]);
+              // Exact TW:臺灣 matches physical T/ISL (1668285) directly when kind='unknown'; admin and 台湾/台灣 resolve to A/PCLI (1668284).
+              const expected = name === '臺灣' && kind === 'unknown'
+                ? { id: 'geonames:1668285', featureCode: 'ISL', countryCode: 'TW' }
+                : { id: 'geonames:1668284', featureCode: 'PCLI', countryCode: 'TW' };
+              expect(result.places).toMatchObject([expected]);
+            }
+            const island = await geo.resolveTextPlaces([{ name, aliases, kind: 'island', country }], region, lookupPolityAndTaiwan);
+            expect(island.unresolved, `${country}/${name}/island/${region}`).toEqual([]);
+            expect(island.places).toMatchObject([{ id: 'geonames:1668285', featureCode: 'ISL', countryCode: 'TW' }]);
+          }
+        }
+      }
+    }
+    // Whole-polity region="台湾" must not exclude Kaohsiung (adm1='02'), and 台→臺 resolves Taichung Port directly.
+    expect((await geo.resolveTextPlaces([{ name: '高雄', aliases: ['Kaohsiung'], kind: 'city', country: 'TW' }], '台湾', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1673820');
+    expect((await geo.resolveTextPlaces([{ name: '台中港', aliases: [], kind: 'harbor_bay', country: 'TW' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1668395');
+    for (const country of ['TW', 'CN']) {
+      expect((await geo.resolveTextPlaces([{ name: '台湾岛', aliases: ['Taiwan'], kind: 'island', country }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1668285');
+    }
+
+    // Guarded CN -> TW/HK/MO fallback handles capitals and polity islands when model emits country='CN'.
+    expect((await geo.resolveTextPlaces([{ name: '台北', aliases: ['Taipei'], kind: 'city', country: 'CN' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1668341');
+    expect((await geo.resolveTextPlaces([{ name: '香港', aliases: ['Hong Kong'], kind: 'city', country: 'CN' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1819729');
+    expect((await geo.resolveTextPlaces([{ name: '香港岛', aliases: ['Hong Kong Island'], kind: 'island', country: 'CN' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1819727');
+    expect((await geo.resolveTextPlaces([{ name: '澳门', aliases: ['Macau'], kind: 'city', country: 'CN' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1821274');
+
+    // Top-level polities sharing names with subordinate ADM1/ADM1H resolve to the top-level polity.
+    expect((await geo.resolveTextPlaces([{ name: '墨西哥', aliases: ['Mexico'], kind: 'admin', country: 'MX' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:3996063');
+    expect((await geo.resolveTextPlaces([{ name: 'Luxembourg', aliases: [], kind: 'admin', country: 'LU' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:2960313');
+    expect((await geo.resolveTextPlaces([{ name: 'Macau', aliases: [], kind: 'admin', country: 'MO' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:1821275');
+    expect((await geo.resolveTextPlaces([{ name: 'Martinique', aliases: [], kind: 'admin', country: 'MQ' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:3570311');
+    expect((await geo.resolveTextPlaces([{ name: 'Martinique', aliases: [], kind: 'island', country: 'MQ' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:3570311');
+
+    // Island polities without "岛/Island" in their name resolve when an intersecting alias corroborates a top-level T/ISL*.
+    expect((await geo.resolveTextPlaces([{ name: '古巴', aliases: ['Cuba'], kind: 'island', country: 'CU' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:3562981');
+    expect((await geo.resolveTextPlaces([{ name: '西西里', aliases: ['Sicily'], kind: 'island', country: 'IT' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:2523119');
+    expect((await geo.resolveTextPlaces([{ name: '塔斯马尼亚', aliases: ['Tasmania'], kind: 'island', country: 'AU' }], '', lookupPolityAndTaiwan)).places[0]?.id).toBe('geonames:2147291');
+
+    // Negative / safety boundaries: no ADM2 mis-pins, no local-islet corroboration, no mainland/alias bleed into TW/HK/MO, and no collapsing explicit subnational admin queries.
+    expect((await geo.resolveTextPlaces([{ name: '台湾省', aliases: ['Taiwan'], kind: 'admin', country: 'TW' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['台湾省']);
+    expect((await geo.resolveTextPlaces([{ name: '挪威', aliases: ['Norge'], kind: 'island', country: 'NO' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['挪威']);
+    expect((await geo.resolveTextPlaces([{ name: '马槽', aliases: ['Macao'], kind: 'city', country: 'CN' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['马槽']);
+    expect((await geo.resolveTextPlaces([{ name: '马槽', aliases: ['Macao'], kind: 'settlement', country: 'CN' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['马槽']);
+    expect((await geo.resolveTextPlaces([{ name: '大利', aliases: [], kind: 'island', country: 'CN' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['大利']);
+    expect((await geo.resolveTextPlaces([{ name: '台湾', aliases: ['Taiwan'], kind: 'admin', country: 'CN' }], '四川', lookupPolityAndTaiwan)).unresolved).toEqual(['台湾']);
+    expect((await geo.resolveTextPlaces([{ name: '台湾', aliases: ['Taiwan'], kind: 'admin', country: 'CN' }], '不存在省', lookupPolityAndTaiwan)).unresolved).toEqual(['台湾']);
+    expect((await geo.resolveTextPlaces([{ name: '墨西哥州', aliases: ['State of Mexico', 'Mexico'], kind: 'admin', country: 'MX' }], '', lookupPolityAndTaiwan)).unresolved).toEqual(['墨西哥州']);
   });
 });
 
