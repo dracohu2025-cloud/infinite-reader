@@ -7,7 +7,7 @@ import anyangFixtureRaw from './fixtures/anyang-geonames.json';
 import kaifengFixtureRaw from './fixtures/kaifeng-geonames.json';
 import hanFixtureRaw from './fixtures/han-geonames.json';
 import { atlasPrefix } from '../src/atlas/cache';
-import { textMapExtent } from '../src/atlas/textRecognition';
+import { parseTextPlacesResponse, textMapExtent } from '../src/atlas/textRecognition';
 import { gzipSync, strToU8 } from 'fflate';
 import { sha256Hex } from '../src/lib/util';
 import { excludeTextPlaces, mergeTextMaps, type TextAtlasResult } from '../../shared/textAtlas';
@@ -771,6 +771,34 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['仁川'] }, 11)).toBe(false);
   });
 
+  it('refreshes v12 unresolved Pearl Harbor using per-place region and tolerates minor LLM formatting slips', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupHarbors);
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '```json\n' + JSON.stringify({
+      title: '日军偷袭珍珠港', period: null, region: null,
+      places: [
+        { name: '太平洋', aliases: [], kind: 'ocean', country: '' },
+        { name: '珍珠港', aliases: ['Pearl Harbor', '', 'Pearl Harbour', 'Extra'], kind: 'harbor', country: 'us', region: 'Hawaii' },
+      ],
+    }) + '\n```' } }], usage: { prompt_tokens: 420, completion_tokens: 55 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:珍珠港`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 12,
+      result: { status: 'uncertain', map: null, unresolved: ['珍珠港'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: '珍珠港', confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: '珍珠港', confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({ cached: false, status: 'ready', unresolved: [], map: { places: [{ id: 'geonames:5852289', coordinates: [-157.96962, 21.3527], featureCode: 'BAY', countryCode: 'US' }] } });
+    expect(await (await request({ text: '珍珠港', confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 12)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['珍珠港'] }, 12)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -1417,6 +1445,37 @@ describe('place disambiguation', () => {
     expect((await geo.resolveTextPlaces([{ name: '埃里温省', aliases: ['Yerevan'], kind: 'city', country: 'AM' }], '', lookupFormalCities)).unresolved).toEqual(['埃里温省']);
     expect((await geo.resolveTextPlaces([{ name: '山西', aliases: ['Shanxi'], kind: 'city', country: 'CN' }], '', lookupFormalCities)).unresolved).toEqual(['山西']);
     expect((await geo.resolveTextPlaces([{ name: '冲绳', aliases: ['Okinawa'], kind: 'city', country: 'JP' }], '', lookupFormalCities)).unresolved).toEqual(['冲绳']);
+  });
+
+  it('disambiguates per-place regions independently within the same country and normalizes minor LLM output slips', async () => {
+    const multiStateLookup = async (name: string, country: string) => {
+      const hit = await lookupHarbors(name, country);
+      return hit.length ? hit : lookupIslandTerritories(name, country);
+    };
+    // Pearl Harbor (HI) + San Francisco Bay (CA) in one multi-state US passage with empty top-level region.
+    const multi = await geo.resolveTextPlaces([
+      { name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US', region: 'Hawaii' },
+      { name: '旧金山湾', aliases: ['San Francisco Bay'], kind: 'harbor_bay', country: 'US', region: 'California' },
+    ], '', multiStateLookup);
+    expect(multi.unresolved).toEqual([]);
+    expect(multi.places.map(p => p.id)).toEqual(['geonames:5852289', 'geonames:5391961']);
+
+    // Per-place Chinese state name ("夏威夷") also resolves via ADM1 suffix fallback, while missing region stays unresolved.
+    expect((await geo.resolveTextPlaces([{ name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US', region: '夏威夷' }], '', multiStateLookup)).places[0]?.id).toBe('geonames:5852289');
+    expect((await geo.resolveTextPlaces([{ name: '珍珠港', aliases: ['Pearl Harbor'], kind: 'harbor_bay', country: 'US' }], '', multiStateLookup)).unresolved).toEqual(['珍珠港']);
+
+    // Parser tolerates code fences, null optionals, synonym/unknown kinds, >2 aliases, and invalid-country entries, while failing closed on malformed payloads.
+    const parsed = parseTextPlacesResponse('```json\n{"title":"日军偷袭珍珠港","period":null,"region":null,"places":[{"name":"太平洋","aliases":[],"kind":"ocean","country":""},{"name":"珍珠港","aliases":["Pearl Harbor","","Puuloa","Third"],"kind":"naval_harbor","country":"us","region":"Hawaii"},{"name":"某基地","aliases":[],"kind":"military_base","country":"US"}]}\n```');
+    expect(parsed).toEqual({
+      title: '日军偷袭珍珠港', period: '', region: '',
+      places: [
+        { name: '珍珠港', aliases: ['Pearl Harbor', 'Puuloa'], kind: 'harbor_bay', country: 'US', region: 'Hawaii' },
+        { name: '某基地', aliases: [], kind: 'unknown', country: 'US' },
+      ],
+    });
+    expect(() => parseTextPlacesResponse('not json')).toThrow();
+    expect(() => parseTextPlacesResponse('{"title":"x"}')).toThrow();
+    expect(() => parseTextPlacesResponse('[]')).toThrow();
   });
 });
 

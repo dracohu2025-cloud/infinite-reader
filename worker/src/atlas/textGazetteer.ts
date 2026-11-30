@@ -4,7 +4,7 @@ import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
 
-export const TEXT_RESOLVER_VERSION = 12;
+export const TEXT_RESOLVER_VERSION = 13;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -33,7 +33,7 @@ export function reusableTextResult(result: TextAtlasResult, resolverVersion?: nu
 export type GeoAlias = [string, boolean, string, string];
 export type GeoRecord = [string, string, number, number, string, string, string, string, string, GeoAlias[]];
 export type PlaceKind = 'pass' | 'city' | 'settlement' | 'admin' | 'island' | 'harbor_bay' | 'mountain' | 'mountain_range' | 'river' | 'site' | 'unknown';
-export interface PlaceQuery { name: string; aliases: string[]; kind: PlaceKind; country: string }
+export interface PlaceQuery { name: string; aliases: string[]; kind: PlaceKind; country: string; region?: string }
 export const normalizePlace = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const nameVariants = (name: string, query: PlaceQuery) => {
   // GeoNames may list only the formal 市 name for a Chinese city. Treat its
@@ -167,7 +167,8 @@ function preferTopLevelPolity(rows: GeoRecord[]): GeoRecord[] {
 
 async function resolveRegion(region: string, country: string, lookup: PlaceLookup, regions: Map<string, RegionEntry>) {
   if (!region) return undefined;
-  if (!regions.has(country)) {
+  const cacheKey = `${country}:${normalizePlace(region) || region}`;
+  if (!regions.has(cacheKey)) {
     const adminLookup = async (name: string, cc: string) => (await lookup(name, cc))
       .filter(r => r[4] === 'A' && (r[5] === 'ADM1' || TOP_LEVEL_POLITY_CODES.includes(r[5])));
     let { matches, converted } = await lookupNameGroup([region], country, adminLookup);
@@ -180,9 +181,9 @@ async function resolveRegion(region: string, country: string, lookup: PlaceLooku
     // "Mexico" in MX), do not restrict lookups to a subordinate same-name ADM1.
     const wholePolity = rows.some(r => TOP_LEVEL_POLITY_CODES.includes(r[5]));
     const adm1s = rows.filter(r => r[5] === 'ADM1');
-    regions.set(country, { code: !wholePolity && adm1s.length === 1 ? adm1s[0]![6] : undefined, converted: !wholePolity && converted, wholePolity });
+    regions.set(cacheKey, { code: !wholePolity && adm1s.length === 1 ? adm1s[0]![6] : undefined, converted: !wholePolity && converted, wholePolity });
   }
-  return regions.get(country);
+  return regions.get(cacheKey);
 }
 
 async function isPolityIsland(row: GeoRecord, country: string, lookup: PlaceLookup) {
@@ -444,7 +445,8 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
     });
   };
   for (const query of queries) {
-    const primary = await resolveSingleCountry(query, region, lookup, regions);
+    const effectiveRegion = query.region?.trim() || region;
+    const primary = await resolveSingleCountry(query, effectiveRegion, lookup, regions);
     let { rows } = primary;
     const subterritories = ISO_SUBTERRITORY_CODES[query.country];
     if (rows.length !== 1 && subterritories && !primary.admin1
@@ -453,9 +455,9 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
       && (!/[县縣区區镇鎮村乡鄉郡]$/.test(query.name) || /(?:特别行政区|特別行政區)$/.test(query.name))) {
       const subHits: GeoRecord[] = [];
       for (const sub of subterritories) {
-        const subRes = await resolveSingleCountry({ ...query, country: sub }, region, lookup, regions);
+        const subRes = await resolveSingleCountry({ ...query, country: sub }, effectiveRegion, lookup, regions);
         if (subRes.rows.length !== 1) continue;
-        if (region && !subRes.admin1 && !subRes.wholePolity) continue;
+        if (effectiveRegion && !subRes.admin1 && !subRes.wholePolity) continue;
         const row = subRes.rows[0]!;
         const isTopPolity = row[4] === 'A' && TOP_LEVEL_POLITY_CODES.includes(row[5]);
         const isCapital = query.kind === 'city' && row[4] === 'P' && row[5] === 'PPLC';
