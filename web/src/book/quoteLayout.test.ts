@@ -127,3 +127,28 @@ test('separate consecutive quote wrappers do not stack outer margins', async () 
   }
   assert.equal(JSON.stringify(book), source)
 })
+
+test('multi-paragraph quotes within one container keep paragraph spacing while verse lines stay tight', async () => {
+  const { book } = fixture()
+  let start = 0
+  const mk = (text: string, kind: Block['kind'], literary?: Block['literary']): Block => {
+    const b: Block = { kind, text, runs: [{ text }], start, literary }
+    start += text.length + 1
+    return b
+  }
+  const blocks: Block[] = [
+    mk('前文。', 'p'),
+    mk('第一段引文。', 'quote', { role: 'quote', group: 1, first: true, last: false }),
+    mk('第二段引文。', 'quote', { role: 'quote', group: 1, first: false, last: true }),
+    mk('诗行一。', 'p', { role: 'verse', group: 2, first: true, last: false }),
+    mk('诗行二。', 'p', { role: 'verse', group: 2, first: false, last: true }),
+  ]
+  book.chapters[0] = { ...book.chapters[0], blocks, textLength: start - 1 }
+  const pag = await paginate(book, { ...cfg, fontSize: 20, pageW: 800, pageH: 900 })
+  const lines = pag.pages.flatMap(p => p.lines)
+  assert.equal(lines.length, blocks.length)
+  const quoteGap = lines[2].y - lines[1].y - lines[1].h
+  const verseGap = lines[4].y - lines[3].y - lines[3].h
+  assert.ok(quoteGap > 0 && quoteGap <= 20 * 0.17, 'paragraphs inside one quote group retain small separation')
+  assert.ok(Math.abs(verseGap) < 1e-9, 'verse lines inside one group remain tight')
+})

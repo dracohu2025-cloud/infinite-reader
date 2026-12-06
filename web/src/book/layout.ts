@@ -263,7 +263,7 @@ function styleFor(kind: BlockKind, b: Block, cfg: LayoutConfig, prevKind: BlockK
     return {
       size: fs * (attribution ? 0.84 : role === 'quote' ? 0.9 : 0.95),
       align: attribution ? 'right' : b.align ?? 'left',
-      before: attribution ? fs * 0.45 : first ? fs * 0.7 : 0,
+      before: attribution ? fs * 0.45 : first ? fs * 0.7 : role === 'quote' ? fs * 0.16 : 0,
       after: last ? fs * 1.2 : 0,
       indentFirst: 0, leftPad: fs * 1.5, rightPad: fs * 1.5,
       lineH: lh * (attribution ? 0.88 : role === 'quote' ? 0.84 : 0.98),

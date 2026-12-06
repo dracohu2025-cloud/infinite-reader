@@ -15,11 +15,18 @@ export function isSourceQuote(b: Block): boolean {
   return b.literary?.role === 'quote' || (b.kind === 'quote' && (!b.literary || b.literary.role === 'attribution'))
 }
 
+const QUOTE_CLASSES = new Set([
+  'blockquote', 'doc-blockquote', 'block-quote',
+  'quotation', 'quoteblock', 'quote-block', 'quote',
+  'yinyong', 'yinwen',
+])
+
 export function literaryRole(tag: string, type: string, role: string, classes: string): LiteraryStyle['role'] | undefined {
-  const tokens = new Set(`${type} ${role} ${classes}`.toLowerCase().split(/\s+/))
+  const tokens = new Set(`${type} ${role} ${classes}`.toLowerCase().split(/\s+/).filter(Boolean))
   if (tokens.has('epigraph') || tokens.has('doc-epigraph')) return 'epigraph'
   if (['poem', 'poetry', 'verse', 'stanza'].some((t) => tokens.has(t))) return 'verse'
   if (tag === 'blockquote') return 'quote'
+  if (['div', 'aside', 'p', 'section'].includes(tag) && [...QUOTE_CLASSES].some((t) => tokens.has(t))) return 'quote'
 }
 
 const signature = (text: string) => /^(?:——|—|--)[^。！？!?\n]{1,48}$/u.test(text.trim())

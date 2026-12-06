@@ -29,6 +29,11 @@ test('explicit semantics take priority and recognize a final signature', () => {
   assert.equal(literaryRole('div', '', '', 'calibre2'), undefined)
   assert.equal(literaryRole('div', '', '', 'poetry'), 'verse')
   assert.equal(literaryRole('blockquote', '', '', ''), 'quote')
+  assert.equal(literaryRole('div', '', '', 'quote'), 'quote')
+  assert.equal(literaryRole('p', '', '', 'yinyong'), 'quote')
+  assert.equal(literaryRole('aside', 'doc-blockquote', '', ''), 'quote')
+  assert.equal(literaryRole('div', 'epigraph', '', 'quote'), 'epigraph')
+  assert.equal(literaryRole('h1', '', '', 'quote'), undefined)
   const b = make(['题辞', '短段', '——作者', prose])
   b[1].literary = { role: 'quote', group: 1 }; b[2].literary = { role: 'quote', group: 1 }
   annotateLiteraryBlocks(b)

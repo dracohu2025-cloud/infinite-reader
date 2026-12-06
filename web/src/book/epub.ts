@@ -52,6 +52,14 @@ interface CssProps {
   bold?: boolean
   smallcaps?: boolean
   noIndent?: boolean
+  marginLeftInset?: boolean
+  marginRightInset?: boolean
+  paddingLeftInset?: boolean
+  paddingRightInset?: boolean
+  borderLeft?: boolean
+  borderTopBottom?: boolean
+  quoteFont?: boolean
+  smallerFont?: boolean
 }
 
 interface CssRule {
@@ -60,10 +68,55 @@ interface CssRule {
   props: CssProps
 }
 
+const QUOTE_FONT_RE =
+  /(?:^|[\s,"'])(?:st)?(?:kaiti|fangsong|wenkai)(?:sc|tc|jp|kr)?(?:_gb2312)?(?:$|[\s,"'])|dfkai|biaukai|fzkai|fzfangsong|lxgw\s*wenkai|楷体|楷书|标楷|仿宋/i
+
+function isPositiveInset(token: string) {
+  const m = token.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))(em|rem|ex|ch|pt|pc|px|mm|cm|in|%)?$/i)
+  if (!m || !m[2]) return false
+  const n = parseFloat(m[1])
+  if (!(n > 0)) return false
+  switch (m[2].toLowerCase()) {
+    case 'em':
+    case 'rem': return n >= 0.5
+    case 'ex':
+    case 'ch': return n >= 0.8
+    case 'pt': return n >= 5
+    case 'pc': return n >= 0.4
+    case 'px': return n >= 6
+    case 'mm': return n >= 2
+    case 'cm': return n >= 0.2
+    case 'in': return n >= 0.08
+    case '%': return n >= 2
+    default: return false
+  }
+}
+
+function isPositiveBorderWidth(token: string) {
+  const m = token.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))(px|pt|pc|em|rem|mm|cm|in)?$/i)
+  return Boolean(m && parseFloat(m[1]) > 0)
+}
+
+function isBorderVisible(value: string) {
+  const tokens = value.split(/\s+/).filter(Boolean)
+  if (!tokens.length || tokens.some((t) => t === 'none' || t === 'hidden')) return false
+  return tokens.some((t) => /^(solid|dashed|dotted|double|groove|ridge|inset|outset|thin|medium|thick)$/i.test(t) || isPositiveBorderWidth(t))
+}
+
+function boxSides(value: string) {
+  const parts = value.split(/\s+/).filter(Boolean)
+  if (!parts.length || parts.length > 4) return null
+  const [a, b = a, c = a, d = b] = parts
+  return { top: a, right: b, bottom: c, left: d }
+}
+
 function parseDecls(body: string): CssProps {
   const props: CssProps = {}
   for (const decl of body.split(';')) {
-    const [k, v] = decl.split(':').map((s) => s?.trim().toLowerCase())
+    const colon = decl.indexOf(':')
+    if (colon < 0) continue
+    const k = decl.slice(0, colon).trim().toLowerCase()
+    const v = decl.slice(colon + 1).replace(/\s*!important\s*$/i, '').trim().toLowerCase()
     if (!k || !v) continue
     if (k === 'text-align') {
       if (v === 'center' || v === 'right' || v === 'left' || v === 'justify') props.align = v
@@ -71,6 +124,52 @@ function parseDecls(body: string): CssProps {
     else if (k === 'font-weight') props.bold = v === 'bold' || parseInt(v, 10) >= 600
     else if (k === 'font-variant') props.smallcaps = v.includes('small-caps')
     else if (k === 'text-indent') props.noIndent = /^0/.test(v)
+    else if (k === 'font-family') props.quoteFont = QUOTE_FONT_RE.test(v)
+    else if (k === 'font-size') {
+      if (v === 'smaller') props.smallerFont = true
+      else {
+        const m = v.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(em|rem|%)$/)
+        if (m) {
+          const n = parseFloat(m[1])
+          props.smallerFont = m[2] === '%' ? n >= 70 && n <= 96 : n >= 0.7 && n <= 0.96
+        } else props.smallerFont = false
+      }
+    } else if (k === 'margin') {
+      const sides = boxSides(v)
+      if (sides) {
+        props.marginLeftInset = isPositiveInset(sides.left)
+        props.marginRightInset = isPositiveInset(sides.right)
+      }
+    } else if (k === 'margin-left') props.marginLeftInset = isPositiveInset(v)
+    else if (k === 'margin-right') props.marginRightInset = isPositiveInset(v)
+    else if (k === 'padding') {
+      const sides = boxSides(v)
+      if (sides) {
+        props.paddingLeftInset = isPositiveInset(sides.left)
+        props.paddingRightInset = isPositiveInset(sides.right)
+      }
+    } else if (k === 'padding-left') props.paddingLeftInset = isPositiveInset(v)
+    else if (k === 'padding-right') props.paddingRightInset = isPositiveInset(v)
+    else if (k === 'border') {
+      const vis = isBorderVisible(v)
+      props.borderLeft = vis
+      props.borderTopBottom = vis
+    } else if (k === 'border-top' || k === 'border-bottom') {
+      if (isBorderVisible(v)) props.borderTopBottom = true
+    } else if (k === 'border-left' || k === 'border-left-style') {
+      props.borderLeft = isBorderVisible(v)
+    } else if (k === 'border-left-width') {
+      props.borderLeft = isPositiveBorderWidth(v) || /^(thin|medium|thick)$/.test(v)
+    } else if (k === 'border-width') {
+      const sides = boxSides(v)
+      if (sides) {
+        const left = isPositiveBorderWidth(sides.left) || /^(thin|medium|thick)$/.test(sides.left)
+        const tb = isPositiveBorderWidth(sides.top) || isPositiveBorderWidth(sides.bottom) ||
+          /^(thin|medium|thick)$/.test(sides.top) || /^(thin|medium|thick)$/.test(sides.bottom)
+        props.borderLeft = left
+        if (tb) props.borderTopBottom = true
+      }
+    }
   }
   return props
 }
@@ -164,6 +263,25 @@ function squeezeCjkSpaces(b: Block) {
   }
 }
 
+const EXCLUDED_SEMANTIC_ROLES = /\b(?:toc|landmarks|page-list|footnotes?|endnotes?|rearnote|note|copyright-page|cover|titlepage|colophon|index|glossary|bibliography)\b/i
+const EXCLUDED_QUOTE_CLASSES = /\b(?:toc|landmarks|page-list|footnotes?|endnotes?|rearnote|copyright-page|cover|titlepage|colophon|index|glossary|bibliography)\b/i
+const NON_QUOTE_DESCENDANTS = new Set([
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'img', 'image', 'svg', 'table', 'ul', 'ol', 'nav', 'blockquote', 'figure', 'pre',
+])
+
+function elementSemantics(el: Element) {
+  return {
+    type: el.getAttribute('epub:type') || el.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '',
+    role: el.getAttribute('role') || '',
+    cls: el.getAttribute('class') || '',
+  }
+}
+
+function isExcludedFromCssQuote(el: Element) {
+  const { type, role, cls } = elementSemantics(el)
+  return EXCLUDED_SEMANTIC_ROLES.test(`${type} ${role}`) || EXCLUDED_QUOTE_CLASSES.test(cls)
+}
+
 function convertChapter(doc: Document, ctx: Ctx): Block[] {
   const blocks: Block[] = []
   let cur: Block | null = null
@@ -173,6 +291,51 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
   let nextGroup = 0
   let activeFlow: number | undefined
   let nextFlow = 0
+
+  const body = descendants(doc, 'body')[0] || doc.documentElement
+  const bodyCss = styleFor(body, ctx.rules)
+  const baseParagraphCss = ctx.rules.reduce<CssProps>(
+    (acc, r) => (r.tag === 'p' && !r.cls ? Object.assign(acc, r.props) : acc),
+    {},
+  )
+  const bodyUsesQuoteFont = Boolean(baseParagraphCss.quoteFont ?? bodyCss.quoteFont)
+  const hasStyledQuoteText = (css: CssProps) => Boolean((css.quoteFont && !bodyUsesQuoteFont) || css.smallerFont || css.italic)
+
+  const isCssQuoteBlock = (el: Element, css: CssProps): boolean => {
+    const tag = local(el)
+    if (tag !== 'div' && tag !== 'aside' && tag !== 'p') return false
+    if (isExcludedFromCssQuote(el)) return false
+    if (!el.textContent?.trim()) return false
+
+    const hasLeftBorder = Boolean(css.borderLeft && !css.borderTopBottom)
+    const insetLeft = Boolean(css.marginLeftInset || css.paddingLeftInset)
+    const insetRight = Boolean(css.marginRightInset || css.paddingRightInset)
+
+    if (tag === 'p') {
+      if (hasLeftBorder) return true
+      if (!insetLeft || !hasStyledQuoteText(css)) return false
+      return css.align !== 'center' || Boolean(css.quoteFont && !bodyUsesQuoteFont)
+    }
+
+    for (const d of Array.from(el.getElementsByTagName('*'))) {
+      const dt = local(d)
+      if (NON_QUOTE_DESCENDANTS.has(dt) || ctx.definitions?.has(d) || isExcludedFromCssQuote(d)) return false
+      const ds = elementSemantics(d)
+      if (literaryRole(dt, ds.type, ds.role, ds.cls)) return false
+    }
+    if (hasLeftBorder) return true
+    if (!insetLeft) return false
+    if (hasStyledQuoteText(css)) return true
+    if (!insetRight) return false
+
+    const pEls = Array.from(el.getElementsByTagName('*')).filter((d) => local(d) === 'p' && d.textContent?.trim())
+    if (!pEls.length) return false
+    const pCssList = pEls.map((p) => styleFor(p, ctx.rules))
+    if (!pCssList.some(hasStyledQuoteText)) return false
+    let trailingRight = pCssList.length
+    while (trailingRight > 0 && pCssList[trailingRight - 1].align === 'right') trailingRight--
+    return trailingRight > 0 && pCssList.slice(0, trailingRight).every(hasStyledQuoteText)
+  }
 
   const begin = (kind: BlockKind, extra: Partial<Block> = {}) => {
     flush()
@@ -319,7 +482,9 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     if (BLOCK_TAGS.has(tag)) {
       flush()
       const inherited = activeLiterary
-      const semanticRole = literaryRole(tag, el.getAttribute('epub:type') || el.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '', el.getAttribute('role') || '', el.getAttribute('class') || '')
+      const { type, role, cls } = elementSemantics(el)
+      const semanticRole = literaryRole(tag, type, role, cls)
+        ?? (!inherited && !activeDefinition && isCssQuoteBlock(el, css) ? 'quote' : undefined)
       if (semanticRole) activeLiterary = { role: semanticRole, group: inherited?.group ?? ++nextGroup }
       else if (tag === 'footer' && inherited) activeLiterary = { ...inherited, role: 'attribution' }
       let k: BlockKind = kind
@@ -331,7 +496,7 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
       } else if (/^h[4-6]$/.test(tag)) {
         k = 'h3'
         al = css.align ?? 'center'
-      } else if (tag === 'blockquote') k = 'quote'
+      } else if (tag === 'blockquote' || semanticRole === 'quote') k = 'quote'
       else if (tag === 'pre') k = 'pre'
       else if (tag === 'ul' || tag === 'ol') {
         counter = { n: 0, ordered: tag === 'ol' }
@@ -356,7 +521,6 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     for (const c of Array.from(el.childNodes)) walk(c, nextSt, kind, css.align ?? align, noIndent, listCounter)
   }
 
-  const body = descendants(doc, 'body')[0] || doc.documentElement
   walk(body, {}, 'p', undefined, undefined, null)
   flush()
 
