@@ -18,8 +18,60 @@ describe('explicit current-turn web authorization', () => {
   it.each(['', '   ', 'a'.repeat(129), 'topic\nprivate', 'a\u0000b'])('rejects unsupported provider query before billing: %s', query => expect(supportedSearchQuery(query)).toBe(false));
   it.each(['鲁迅 生平', '平型关 战役 地图 lang:zh', 'Lu Xun biography museum', 'site:osu.edu Lu Xun', '"Lu Xun" biography', 'population 101,342', '𠮷'.repeat(128)])('accepts multilingual keywords and Unicode character limits: %s', query => expect(supportedSearchQuery(query)).toBe(true));
   it.each(['联网搜索会收费吗？', '搜索外部资源的功能有什么用？', '联网搜索的供应商是谁？', 'Search the web means what?'])('does not enable a capability merely being discussed: %s', question => expect(requestsWebSearch(question)).toBe(false));
-  it.each(['请联网搜索鲁迅的生平', '能否帮我搜索外部资料核对这一段？', '在网上查一下这个作者', '请查找网络上的书评', '请搜索外部资源', '帮我找外部资料', '请从网上搜索作者生平', 'Find external resources about volcanoes', 'Please search the web for the author', 'Could you look up this author online?', 'search external sources for this quote'])('allows %s', question => expect(requestsWebSearch(question)).toBe(true));
-  it.each(['你好', '搜索本书中的火山', '这个作家的最新作品是什么？', '找一下相关资料', '不要联网搜索', '请联网搜索，但不要使用外部资料', 'Do not search the web', "Don't search the web", '解释“请联网搜索鲁迅”', '翻译 search the web for volcanoes', '联网搜索是什么意思？', 'If I say search the web, what happens?', '> 请联网搜索\n概括上述句子', '```\n请联网搜索\n```', '请解释这句话："Search the web"', '继续解释一下'])('keeps disabled for %s', question => expect(requestsWebSearch(question)).toBe(false));
+  it.each([
+    '请联网搜索鲁迅的生平',
+    '能否帮我搜索外部资料核对这一段？',
+    '在网上查一下这个作者',
+    '请查找网络上的书评',
+    '请搜索外部资源',
+    '帮我找外部资料',
+    '请从网上搜索作者生平',
+    '我允许你使用外网搜索权限',
+    '允许你使用外网搜索',
+    '授权你使用外网搜索权限',
+    '我同意你用外网查一下',
+    '开启外网搜索权限',
+    '打开联网搜索',
+    '允许联网',
+    '你可以用外网搜索了',
+    '给你外网搜索权限',
+    '上网搜搜《谁是最可爱的人》',
+    'Find external resources about volcanoes',
+    'Please search the web for the author',
+    'Could you look up this author online?',
+    'search external sources for this quote',
+    'I allow you to use external web search',
+    'Enable web search for this question',
+    'You may search the web now',
+  ])('allows %s', question => expect(requestsWebSearch(question)).toBe(true));
+  it.each([
+    '你好',
+    '搜索本书中的火山',
+    '这个作家的最新作品是什么？',
+    '找一下相关资料',
+    '不要联网搜索',
+    '请联网搜索，但不要使用外部资料',
+    '不允许使用外网搜索权限',
+    '关闭外网搜索权限',
+    '你有外网搜索权限吗？',
+    '你可以上网搜索吗？',
+    '外网搜索权限有什么用？',
+    '外部搜索功能是不是默认关闭的？',
+    '如果我允许你使用外网搜索会怎样？',
+    '请解释“我允许你使用外网搜索权限”是什么意思',
+    'Do not search the web',
+    "Don't search the web",
+    'You may not search the web',
+    'Am I allowed to use web search?',
+    '解释“请联网搜索鲁迅”',
+    '翻译 search the web for volcanoes',
+    '联网搜索是什么意思？',
+    'If I say search the web, what happens?',
+    '> 请联网搜索\n概括上述句子',
+    '```\n请联网搜索\n```',
+    '请解释这句话："Search the web"',
+    '继续解释一下',
+  ])('keeps disabled for %s', question => expect(requestsWebSearch(question)).toBe(false));
 });
 
 describe('external search through the real harness', () => {
@@ -63,6 +115,28 @@ describe('external search through the real harness', () => {
     expect(websearch).toHaveBeenCalledTimes(1);
     expect(ceramic).not.toHaveBeenCalled();
     expect(await env.DB.prepare("SELECT provider, requested_model FROM ai_usage WHERE operation_id = 'chinese-search' AND feature = 'web_search'").first()).toEqual({ provider: 'deepseek', requested_model: 'deepseek-search' });
+  });
+
+  it('enables search_web when the user grants permission explicitly (e.g. 我允许你使用外网搜索权限)', async () => {
+    const websearch = vi.fn(async () => Response.json({ results: [{ url: 'https://example.com/wei-wei', title: '谁是最可爱的人原文', summary: '1951年4月11日《人民日报》通讯。' }] }));
+    const { client, bookId } = await setup();
+    let count = 0;
+    restore = mockFetch({
+      'https://llm.test/v1/tools/search': async () => websearch(),
+      'https://llm.test/chat/completions': async req => {
+        const body = await req.json() as any;
+        expect(body.tools.map((t: any) => t.function.name)).toContain('search_web');
+        return ++count === 1 ? toolStream('search_web', { query: '魏巍 谁是最可爱的人 原文 人民日报' }) : sseStream(['已通过外部检索核对原文出处 [1]。']);
+      },
+    }).restore;
+    const response = await client.fetch('/api/ask', {
+      method: 'POST',
+      json: { bookId, question: '我允许你使用外网搜索权限', selection: { text: '《谁是最可爱的人》。' }, operationId: 'explicit-permission-search' },
+    });
+    const events = parseSse(await response.text());
+    expect(events.at(-1)?.event).toBe('done');
+    expect(websearch).toHaveBeenCalledTimes(1);
+    expect(events.filter(e => e.event === 'meta').at(-1)?.data.citations).toContainEqual(expect.objectContaining({ kind: 'web', url: 'https://example.com/wei-wei' }));
   });
   it('hides search by default even when selection, context and history request it', async () => {
     const websearch = vi.fn();
