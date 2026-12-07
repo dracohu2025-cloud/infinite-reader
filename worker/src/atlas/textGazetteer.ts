@@ -3,8 +3,9 @@ import type { TextAtlasPlace, TextAtlasResult } from '../../../shared/textAtlas'
 import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
+import { groupKoreanAliases, hangulLookupVariants, hasHangul, isKoreanCountry, koreanLatinFallbacks } from './koreanPlace';
 
-export const TEXT_RESOLVER_VERSION = 13;
+export const TEXT_RESOLVER_VERSION = 14;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -36,6 +37,9 @@ export type PlaceKind = 'pass' | 'city' | 'settlement' | 'admin' | 'island' | 'h
 export interface PlaceQuery { name: string; aliases: string[]; kind: PlaceKind; country: string; region?: string }
 export const normalizePlace = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const nameVariants = (name: string, query: PlaceQuery) => {
+  if (isKoreanCountry(query.country) && hasHangul(name)) {
+    return hangulLookupVariants(normalizePlace(name));
+  }
   // GeoNames may list only the formal 市 name for a Chinese city. Treat its
   // short/formal spelling as one name group, not contradictory alias evidence.
   if (query.country !== 'CN' || query.kind !== 'city' || !/^\p{Script=Han}{2,}$/u.test(name) || /[县縣区區省乡鄉镇鎮村]$/.test(name)) return [name];
@@ -105,6 +109,9 @@ function citySuffixes(country: string) {
   return country === 'KR' ? ['市', '广域市'] : ['市'];
 }
 
+const isKoreanSettlementFallback = (r: GeoRecord) =>
+  (r[4] === 'A' && (r[5] === 'ADM3' || r[5] === 'ADM4')) || (r[4] === 'L' && r[5] === 'LCTY');
+
 async function lookupNameGroup(
   names: string[],
   country: string,
@@ -122,9 +129,37 @@ async function lookupNameGroup(
       }
     }
   };
-  await collect(names);
-  const exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
-  if (exactSatisfied || !allowHanFallback) return { matches, formalCityRows, converted: false };
+  const seen = new Set<string>();
+  const uniqueNames: string[] = [];
+  for (const name of names) {
+    const norm = normalizePlace(name);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    uniqueNames.push(name);
+  }
+  await collect(uniqueNames.length ? uniqueNames : names);
+  let exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
+  if (exactSatisfied) return { matches, formalCityRows, converted: false };
+  // For KP/KR Latin names whose exact spelling is absent or lacks compatible features
+  // (e.g. RR Yongwon-ri vs MR Yongwon-ni, or ADM3-only Gachang-ri vs PPL Kachang-ni),
+  // query compact Korean Romanization fallbacks without treating them as uncertain Han variants.
+  if (isKoreanCountry(country)) {
+    const latinFallbacks: string[] = [];
+    for (const norm of seen) {
+      for (const alt of koreanLatinFallbacks(norm)) {
+        if (!seen.has(alt)) {
+          seen.add(alt);
+          latinFallbacks.push(alt);
+        }
+      }
+    }
+    if (latinFallbacks.length) {
+      await collect(latinFallbacks);
+      exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
+      if (exactSatisfied) return { matches, formalCityRows, converted: false };
+    }
+  }
+  if (!allowHanFallback) return { matches, formalCityRows, converted: false };
   const exactIds = new Set(matches.keys());
   await collect(new Set(names.flatMap(name => alternateHanSpellings(normalizePlace(name)))));
   const converted = [...matches.keys()].some(id => !exactIds.has(id));
@@ -171,7 +206,10 @@ async function resolveRegion(region: string, country: string, lookup: PlaceLooku
   if (!regions.has(cacheKey)) {
     const adminLookup = async (name: string, cc: string) => (await lookup(name, cc))
       .filter(r => r[4] === 'A' && (r[5] === 'ADM1' || TOP_LEVEL_POLITY_CODES.includes(r[5])));
-    let { matches, converted } = await lookupNameGroup([region], country, adminLookup);
+    const regionNames = isKoreanCountry(country) && hasHangul(region)
+      ? hangulLookupVariants(normalizePlace(region))
+      : [region];
+    let { matches, converted } = await lookupNameGroup(regionNames, country, adminLookup);
     if (!matches.size) {
       const fallback = await lookupAdminSuffixes(region, country, adminLookup, true, rows => rows.length > 0);
       if (fallback) ({ matches, converted } = fallback);
@@ -222,22 +260,29 @@ async function resolveSingleCountry(
   let exactSourceMissing = false;
   let sourceMatches: Map<string, GeoRecord> | undefined;
   const aliasMatchSets: Map<string, GeoRecord>[] = [];
-  for (const name of [...new Set([query.name, ...query.aliases])]) {
-    const variants = nameVariants(name, query);
+  const uniqueAliases = [...new Set(query.aliases)].filter(a => a !== query.name);
+  const aliasGroups = isKoreanCountry(query.country)
+    ? groupKoreanAliases(uniqueAliases, normalizePlace)
+    : uniqueAliases.map(a => [a]);
+  const queryGroups = [[query.name], ...aliasGroups];
+  for (let groupIndex = 0; groupIndex < queryGroups.length; groupIndex++) {
+    const groupNames = queryGroups[groupIndex]!;
+    const isSource = groupIndex === 0;
+    const variants = groupNames.flatMap(item => nameVariants(item, query));
     // A model alias may still narrow an exact source name using its own exact
     // spelling. A speculative conversion of that alias should never overturn it.
     const group = await lookupNameGroup(variants, query.country, lookup, !sourceMatchedExactly, r => compatible(r, query.kind));
-    if (name === query.name && !group.matches.size) exactSourceMissing = true;
-    if (name === query.name && query.kind === 'admin' && ![...group.matches.values()].some(r => compatible(r, 'admin'))) {
-      const fallback = await lookupAdminSuffixes(name, query.country, lookup, !sourceMatchedExactly, rows => rows.some(r => compatible(r, 'admin')));
+    if (isSource && !group.matches.size) exactSourceMissing = true;
+    if (isSource && query.kind === 'admin' && ![...group.matches.values()].some(r => compatible(r, 'admin'))) {
+      const fallback = await lookupAdminSuffixes(query.name, query.country, lookup, !sourceMatchedExactly, rows => rows.some(r => compatible(r, 'admin')));
       if (fallback) {
         for (const [id, row] of fallback.matches) group.matches.set(id, row);
         group.converted ||= fallback.converted;
       }
-    } else if (name === query.name && query.kind === 'city' && query.country !== 'CN'
+    } else if (isSource && query.kind === 'city' && query.country !== 'CN'
       && ![...group.matches.values()].some(r => r[4] === 'P' && CITY_SEAT_CODE.test(r[5]))) {
       const hasPlainP = [...group.matches.values()].some(r => compatible(r, 'city'));
-      const fallback = await lookupCitySuffixes(name, query.country, lookup, !sourceMatchedExactly,
+      const fallback = await lookupCitySuffixes(query.name, query.country, lookup, !sourceMatchedExactly,
         rows => rows.some(r => r[4] === 'P' && (!hasPlainP || CITY_SEAT_CODE.test(r[5]))));
       if (fallback) {
         for (const [id, row] of fallback.matches) group.matches.set(id, row);
@@ -246,10 +291,10 @@ async function resolveSingleCountry(
     }
     const { matches, converted } = group;
     if (!matches.size) continue;
-    if (name === query.name) {
+    if (isSource) {
       sourceMatchedExactly = !converted;
       sourceMatches = matches;
-      if (variants.length === 2) formalCityRows = group.formalCityRows;
+      if (query.country === 'CN' && variants.length === 2) formalCityRows = group.formalCityRows;
     } else {
       aliasMatchSets.push(matches);
     }
@@ -326,6 +371,13 @@ async function resolveSingleCountry(
   let rows = [...(candidates?.values() ?? [])].filter(r => compatible(r, query.kind) && (!admin1 || r[6] === admin1)
     && !(query.country === 'CN' && query.kind === 'admin' && /[县縣]$/.test(query.name) && r[5] !== 'ADM3')
     && !((query.country === 'CN' || query.country === 'TW') && query.kind === 'admin' && /省$/.test(query.name) && r[5] !== 'ADM1'));
+  if (!rows.length && isKoreanCountry(query.country) && query.kind === 'settlement') {
+    // Some Korean ri/dong/myeon settlements appear in GeoNames only as ADM3/ADM4 divisions
+    // or L/LCTY localities without a duplicate P/PPL row; prefer ADM3/ADM4 over L/LCTY.
+    const fallback = [...(candidates?.values() ?? [])].filter(r => isKoreanSettlementFallback(r) && (!admin1 || r[6] === admin1));
+    const adminDivisions = fallback.filter(r => r[4] === 'A');
+    rows = adminDivisions.length ? adminDivisions : fallback;
+  }
   if (query.kind === 'island' && !rows.length) {
     // GeoNames often attaches Chinese names and administering country codes (cc2) only to an
     // island's territory/polity record (e.g. Guam A/PCLD, Greenland A/PCLD, Wake Atoll A/ADM1,
@@ -474,14 +526,66 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
     if (rows.length === 1) add(query, rows[0]!);
     else deferred.push({ query, rows });
   }
-  // Only unambiguous first-pass matches in the same country are anchors.
-  const anchors = [...places];
-  for (const { query, rows } of deferred) {
-    const nearby = anchors.filter(p => p.countryCode === query.country);
-    const ranked = nearby.length ? rows.map(r => ({ r, d: Math.min(...nearby.map(a => distance(a.coordinates, [r[2], r[3]]))) })).sort((a, b) => a.d - b.d) : [];
-    const nearest = ranked[0];
-    if (nearest && nearest.d <= 50 && ranked[1] && ranked[1].d - nearest.d >= 25) add(query, nearest.r);
-    else unresolved.push(query.name);
+  // First-pass unambiguous matches in the same country anchor nearby deferred candidates.
+  const resolvedDeferred = new Set<number>();
+  const resolveAnchored = (anchors: TextAtlasPlace[]) => {
+    for (let i = 0; i < deferred.length; i++) {
+      if (resolvedDeferred.has(i)) continue;
+      const { query, rows } = deferred[i]!;
+      const nearby = anchors.filter(p => p.countryCode === query.country);
+      const ranked = nearby.length ? rows.map(r => ({ r, d: Math.min(...nearby.map(a => distance(a.coordinates, [r[2], r[3]]))) })).sort((a, b) => a.d - b.d) : [];
+      const nearest = ranked[0];
+      if (nearest && nearest.d <= 50 && ranked[1] && ranked[1].d - nearest.d >= 25) {
+        add(query, nearest.r);
+        resolvedDeferred.add(i);
+      }
+    }
+  };
+  resolveAnchored([...places]);
+
+  // When no singleton anchor exists, resolve mutually co-located homonymous pairs in the same
+  // country if one candidate pair sits <= 40 km apart and every alternative pair is >= 25 km farther.
+  const remaining = deferred.map((entry, idx) => ({ ...entry, idx }))
+    .filter(e => !resolvedDeferred.has(e.idx) && e.rows.length >= 2);
+  const mutualChoices = new Map<number, Map<string, GeoRecord>>();
+  const pairs: [number, number, GeoRecord, GeoRecord][] = [];
+  for (let i = 0; i < remaining.length; i++) {
+    for (let j = i + 1; j < remaining.length; j++) {
+      const a = remaining[i]!, b = remaining[j]!;
+      if (a.query.country !== b.query.country) continue;
+      let bestD = Infinity, secondD = Infinity;
+      let bestA: GeoRecord | undefined, bestB: GeoRecord | undefined;
+      for (const ra of a.rows) {
+        for (const rb of b.rows) {
+          if (ra[0] === rb[0]) continue;
+          const d = distance([ra[2], ra[3]], [rb[2], rb[3]]);
+          if (d < bestD) {
+            if (bestA && bestB) secondD = bestD;
+            bestD = d; bestA = ra; bestB = rb;
+          } else if (d < secondD) {
+            secondD = d;
+          }
+        }
+      }
+      if (bestA && bestB && bestD <= 40 && secondD - bestD >= 25) {
+        pairs.push([a.idx, b.idx, bestA, bestB]);
+        if (!mutualChoices.has(a.idx)) mutualChoices.set(a.idx, new Map());
+        if (!mutualChoices.has(b.idx)) mutualChoices.set(b.idx, new Map());
+        mutualChoices.get(a.idx)!.set(bestA[0], bestA);
+        mutualChoices.get(b.idx)!.set(bestB[0], bestB);
+      }
+    }
+  }
+  let promotedMutual = false;
+  for (const [idxA, idxB, rowA, rowB] of pairs) {
+    if (mutualChoices.get(idxA)?.size !== 1 || mutualChoices.get(idxB)?.size !== 1) continue;
+    if (!resolvedDeferred.has(idxA)) { add(deferred[idxA]!.query, rowA); resolvedDeferred.add(idxA); promotedMutual = true; }
+    if (!resolvedDeferred.has(idxB)) { add(deferred[idxB]!.query, rowB); resolvedDeferred.add(idxB); promotedMutual = true; }
+  }
+  if (promotedMutual) resolveAnchored([...places]);
+
+  for (let i = 0; i < deferred.length; i++) {
+    if (!resolvedDeferred.has(i)) unresolved.push(deferred[i]!.query.name);
   }
   return { places, unresolved: [...new Set(unresolved)] };
 }

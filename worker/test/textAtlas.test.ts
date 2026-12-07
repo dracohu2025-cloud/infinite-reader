@@ -6,6 +6,8 @@ import manifest from '../src/atlas/data/text-gazetteer.json';
 import anyangFixtureRaw from './fixtures/anyang-geonames.json';
 import kaifengFixtureRaw from './fixtures/kaifeng-geonames.json';
 import hanFixtureRaw from './fixtures/han-geonames.json';
+import koreanFixtureRaw from './fixtures/korean-geonames.json';
+import * as korean from '../src/atlas/koreanPlace';
 import { atlasPrefix } from '../src/atlas/cache';
 import { parseTextPlacesResponse, textMapExtent } from '../src/atlas/textRecognition';
 import { gzipSync, strToU8 } from 'fflate';
@@ -34,6 +36,8 @@ const anyangRows = anyangFixtureRaw as unknown as Record<string, geo.GeoRecord[]
 // GeoNames records and alias metadata from the same source snapshot as the published index.
 const hanRows = hanFixtureRaw as unknown as Record<string, geo.GeoRecord[]>;
 const lookupHan = async (name: string, country: string) => hanRows[`${country}:${geo.normalizePlace(name)}`] ?? [];
+const koreanRows = koreanFixtureRaw as unknown as Record<string, geo.GeoRecord[]>;
+const lookupKorean = async (name: string, country: string) => koreanRows[`${country}:${geo.normalizePlace(name)}`] ?? [];
 const hanoi: geo.PlaceQuery = { name: '河内', aliases: [], kind: 'city', country: 'VN' };
 // Actual US:夏威夷州 / US:hawaii / US:hawaiianislands / UM:midway / JP:冲绳县 rows from the published GeoNames packs.
 const hawaiiIndex: Record<string, geo.GeoRecord[]> = {
@@ -799,6 +803,41 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['珍珠港'] }, 12)).toBe(false);
   });
 
+  it('refreshes v13 unresolved Samso-ri and Yongwon-ni after consent once and preserves complete v13 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupKorean);
+    const passage = '中国军队对三所里和龙源里的占领，震动了联合国军的整个战线。';
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '三十八军穿插三所里与龙源里', period: '', region: '',
+      places: [
+        { name: '三所里', aliases: ['삼소리', 'Samso-ri'], kind: 'settlement', country: 'KP' },
+        { name: '龙源里', aliases: ['룡원리', 'Yongwon-ni'], kind: 'settlement', country: 'KP' },
+      ],
+    }) } }], usage: { prompt_tokens: 420, completion_tokens: 68 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:${passage}`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 13,
+      result: { status: 'uncertain', map: null, unresolved: ['三所里', '龙源里'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: passage, confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: passage, confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({
+      cached: false, status: 'ready', unresolved: [],
+      map: { places: [
+        { id: 'geonames:1868786', name: '三所里', featureCode: 'PPL', countryCode: 'KP' },
+        { id: 'geonames:1866045', name: '龙源里', featureCode: 'PPL', countryCode: 'KP' },
+      ] },
+    });
+    expect(await (await request({ text: passage, confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 13)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['三所里', '龙源里'] }, 13)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -1476,6 +1515,115 @@ describe('place disambiguation', () => {
     expect(() => parseTextPlacesResponse('not json')).toThrow();
     expect(() => parseTextPlacesResponse('{"title":"x"}')).toThrow();
     expect(() => parseTextPlacesResponse('[]')).toThrow();
+  });
+
+  it('resolves KP/KR places across Hangul dueum, RR/MR Romanization, cross-script alias unions, ADM4 fallbacks, and mutual co-location', async () => {
+    // Handles both NFC and NFKD Hangul inputs (matching normalizePlace output) and Korean Romanization rules.
+    expect(korean.hangulLookupVariants(geo.normalizePlace('삼소리'))).toContain('samsori');
+    expect(korean.hangulLookupVariants(geo.normalizePlace('룡원리'))).toEqual(
+      expect.arrayContaining(['용원리', '룡원리', 'yongwonni', 'yongwolli', 'yongwonri', 'ryongwonni']),
+    );
+    expect(korean.koreanLatinFallbacks('yongwonri')).toContain('yongwonni');
+    expect(korean.koreanLatinFallbacks('ryongwonni')).toContain('yongwonni');
+    expect(korean.koreanLatinFallbacks('gachangri')).toContain('kachangni');
+    expect(korean.koreanLatinFallbacks('hoengseong')).toContain('hoengsong');
+    expect(korean.koreanLatinFallbacks('pyeonggang')).toContain('pyonggang');
+    expect(korean.areCrossScriptKoreanEquivalents('삼소리', 'Samso-ri', geo.normalizePlace)).toBe(true);
+    expect(korean.areCrossScriptKoreanEquivalents('룡원리', 'Yongwon-ni', geo.normalizePlace)).toBe(true);
+    expect(korean.areCrossScriptKoreanEquivalents('용원리', 'Pyongyang', geo.normalizePlace)).toBe(false);
+
+    // Samso-ri + Yongwon-ni mutually disambiguate across Hangul+Latin, NK dueum Hangul, Hangul-only, and RR-only aliases.
+    for (const [samAliases, yongAliases] of [
+      [['삼소리', 'Samso-ri'], ['용원리', 'Yongwon-ni']],
+      [['삼소리', 'Samso-ri'], ['룡원리', 'Ryongwon-ni']],
+      [['삼소리'], ['룡원리']],
+      [['Samsori'], ['Yongwon-ri']],
+      [['Samsori'], ['Ryongwon-ni']],
+    ] as [string[], string[]][]) {
+      const pair = await geo.resolveTextPlaces([
+        { name: '三所里', aliases: samAliases, kind: 'settlement', country: 'KP' },
+        { name: '龙源里', aliases: yongAliases, kind: 'settlement', country: 'KP' },
+      ], '', lookupKorean);
+      expect(pair.unresolved, `${samAliases.join('/')} + ${yongAliases.join('/')}`).toEqual([]);
+      expect(pair.places.map(p => p.id)).toEqual(['geonames:1868786', 'geonames:1866045']);
+    }
+
+    // Korean settlement & city cases from the verified GeoNames snapshot.
+    const directCases: [geo.PlaceQuery, string, string][] = [
+      [{ name: '军隅里', aliases: ['군우리', 'Kunuri'], kind: 'settlement', country: 'KP' }, 'geonames:1875175', 'PPL'],
+      [{ name: '军隅里', aliases: ['Gunuri'], kind: 'settlement', country: 'KP' }, 'geonames:1875175', 'PPL'],
+      [{ name: '下碣隅里', aliases: ['하갈우리', 'Hagaru-ri'], kind: 'settlement', country: 'KP' }, 'geonames:2044294', 'PPL'],
+      [{ name: '柳潭里', aliases: ['류담리', 'Yudam-ni'], kind: 'settlement', country: 'KP' }, 'geonames:2044460', 'PPL'],
+      [{ name: '古土里', aliases: ['고토리', 'Koto-ri'], kind: 'settlement', country: 'KP' }, 'geonames:2043297', 'PPL'],
+      [{ name: '苏民里', aliases: ['소민리', 'Somin-ri'], kind: 'settlement', country: 'KP' }, 'geonames:1869780', 'PPL'],
+      [{ name: '平康郡', aliases: ['Pyeonggang'], kind: 'admin', country: 'KP' }, 'geonames:1871928', 'ADM2'],
+      [{ name: '横城', aliases: ['Hoengseong'], kind: 'settlement', country: 'KR' }, 'geonames:1844240', 'PPL'],
+      [{ name: '砥平里', aliases: ['지평리', 'Jipyeong-ni'], kind: 'settlement', country: 'KR' }, 'geonames:1845998', 'PPL'],
+      [{ name: '下珍富里', aliases: ['하진부리', 'Hajinbu-ri'], kind: 'settlement', country: 'KR' }, 'geonames:1844641', 'PPL'],
+      [{ name: '长津湖', aliases: ['장진호', 'Changjin-ho'], kind: 'unknown', country: 'KP' }, 'geonames:2045124', 'RSV'],
+      // ADM4 fallback when no P/PPL row exists for a Korean -ri settlement (진부리).
+      [{ name: '珍富里', aliases: ['Jinbu-ri'], kind: 'settlement', country: 'KR' }, 'geonames:9640537', 'ADM4'],
+    ];
+    for (const [q, expectedId, expectedCode] of directCases) {
+      const res = await geo.resolveTextPlaces([q], '', lookupKorean);
+      expect(res.unresolved, q.name).toEqual([]);
+      expect(res.places).toMatchObject([{ id: expectedId, featureCode: expectedCode }]);
+    }
+
+    // Hangul 진흥리 expands to chinhungni so 古土里 anchors the Chosin Chinhung-ni PPL (2044476) instead of locking wrongly on Kumya-gun;
+    // when only Kumya-gun P/PPL (1878799) and ADM3 (13133952) are present, P/PPL still wins over ADM3.
+    const chosinChinhung = await geo.resolveTextPlaces([
+      { name: '古土里', aliases: ['고토리', 'Koto-ri'], kind: 'settlement', country: 'KP' },
+      { name: '振兴里', aliases: ['진흥리'], kind: 'settlement', country: 'KP' },
+    ], '', lookupKorean);
+    expect(chosinChinhung.unresolved).toEqual([]);
+    expect(chosinChinhung.places.map(p => p.id)).toEqual(['geonames:2043297', 'geonames:2044476']);
+
+    const preferPplOverAdm3 = await geo.resolveTextPlaces(
+      [{ name: '振兴里', aliases: ['진흥리'], kind: 'settlement', country: 'KP' }],
+      '',
+      async (name, cc) => (await lookupKorean(name, cc)).filter(r => r[0] === '1878799' || r[0] === '13133952'),
+    );
+    expect(preferPplOverAdm3.places.map(p => p.id)).toEqual(['geonames:1878799']);
+
+    // ADM3-only Gachang-ri RR lookup expands to PPL Kachang-ni and disambiguates with an anchor in ADM1='07'.
+    const hwanghaeAnchor: geo.GeoRecord = ['hw-anchor', 'Sariwon', 125.76, 38.5, 'P', 'PPLA2', '07', '', 'KP', []];
+    const gachangRes = await geo.resolveTextPlaces([
+      { name: '沙里院', aliases: [], kind: 'city', country: 'KP' },
+      { name: '假仓里', aliases: ['Gachang-ri'], kind: 'settlement', country: 'KP' },
+    ], '', async (name, cc) => cc === 'KP' && geo.normalizePlace(name) === '沙里院' ? [hwanghaeAnchor] : lookupKorean(name, cc));
+    expect(gachangRes.unresolved).toEqual([]);
+    expect(gachangRes.places.map(p => p.id)).toEqual(['geonames:hw-anchor', 'geonames:1876437']);
+
+    // When only ADM3 and LCTY exist for a Korean settlement (no surviving P), ADM3 wins over duplicate LCTY.
+    const onlyAdminLcty = await geo.resolveTextPlaces(
+      [{ name: '新兴里', aliases: ['Sinheung-ri'], kind: 'settlement', country: 'KP' }],
+      '',
+      async (name, cc) => (await lookupKorean(name, cc)).filter(r => r[0] === '13573348' || r[0] === '6366517'),
+    );
+    expect(onlyAdminLcty.places.map(p => p.id)).toEqual(['geonames:13573348']);
+
+    // Negative & safety boundaries:
+    // 1. Single ambiguous Samso-ri alone (without Yongwon-ni, anchor, or region) must stay unresolved.
+    expect((await geo.resolveTextPlaces([{ name: '三所里', aliases: ['삼소리', 'Samso-ri'], kind: 'settlement', country: 'KP' }], '', lookupKorean)).unresolved).toEqual(['三所里']);
+    // 2. Contradictory alias alongside Korean name stops resolution.
+    expect((await geo.resolveTextPlaces([{ name: '龙源里', aliases: ['용원리', 'Samso-ri'], kind: 'settlement', country: 'KP' }], '', lookupKorean)).unresolved).toEqual(['龙源里']);
+    // 3. Competing mutually close pairs with < 25 km margin remain unresolved.
+    const competingLookup = async (n: string) => n === 'A'
+      ? [['a1', 'A', 126.0, 39.5, 'P', 'PPL', '01', '', 'KP', []], ['a2', 'A', 128.0, 41.0, 'P', 'PPL', '02', '', 'KP', []]] as geo.GeoRecord[]
+      : [['b1', 'B', 126.08, 39.5, 'P', 'PPL', '01', '', 'KP', []], ['b2', 'B', 128.12, 41.0, 'P', 'PPL', '02', '', 'KP', []]] as geo.GeoRecord[];
+    expect((await geo.resolveTextPlaces([
+      { name: 'A', aliases: [], kind: 'settlement', country: 'KP' },
+      { name: 'B', aliases: [], kind: 'settlement', country: 'KP' },
+    ], '', competingLookup)).unresolved).toEqual(['A', 'B']);
+    // 4. Cross-country deferred pairs must not mutually disambiguate.
+    const crossBorderLookup = async (n: string, cc: string) => cc === 'KP'
+      ? [['k1', 'BorderA', 127.0, 38.3, 'P', 'PPL', '01', '', 'KP', []], ['k2', 'BorderA', 126.0, 40.0, 'P', 'PPL', '02', '', 'KP', []]] as geo.GeoRecord[]
+      : [['r1', 'BorderB', 127.05, 38.28, 'P', 'PPL', '06', '', 'KR', []], ['r2', 'BorderB', 128.5, 35.5, 'P', 'PPL', '10', '', 'KR', []]] as geo.GeoRecord[];
+    expect((await geo.resolveTextPlaces([
+      { name: 'BorderA', aliases: [], kind: 'settlement', country: 'KP' },
+      { name: 'BorderB', aliases: [], kind: 'settlement', country: 'KR' },
+    ], '', crossBorderLookup)).unresolved).toEqual(['BorderA', 'BorderB']);
   });
 });
 
