@@ -838,6 +838,35 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['三所里', '龙源里'] }, 13)).toBe(false);
   });
 
+  it('refreshes v14 unresolved Kaechon after consent once and preserves complete v14 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupKorean);
+    const passage = '在以价川为中心的方圆十几公里的范围之内，中国军队分成无数支部队将美军分割开来，使价川地域成为世界战争史上规模巨大的血流之地。';
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '价川包围战', period: '', region: '',
+      places: [{ name: '价川', aliases: ['개천', 'Kaechon'], kind: 'city', country: 'KP' }],
+    }) } }], usage: { prompt_tokens: 420, completion_tokens: 55 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:${passage}`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 14,
+      result: { status: 'uncertain', map: null, unresolved: ['价川'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: passage, confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: passage, confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({
+      cached: false, status: 'ready', unresolved: [],
+      map: { places: [{ id: 'geonames:1876401', name: '价川', featureCode: 'PPL', countryCode: 'KP' }] },
+    });
+    expect(await (await request({ text: passage, confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 14)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['价川'] }, 14)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -1556,7 +1585,19 @@ describe('place disambiguation', () => {
       [{ name: '柳潭里', aliases: ['류담리', 'Yudam-ni'], kind: 'settlement', country: 'KP' }, 'geonames:2044460', 'PPL'],
       [{ name: '古土里', aliases: ['고토리', 'Koto-ri'], kind: 'settlement', country: 'KP' }, 'geonames:2043297', 'PPL'],
       [{ name: '苏民里', aliases: ['소민리', 'Somin-ri'], kind: 'settlement', country: 'KP' }, 'geonames:1869780', 'PPL'],
+      [{ name: '平康', aliases: ['Pyeonggang'], kind: 'city', country: 'KP' }, 'geonames:1871927', 'PPL'],
       [{ name: '平康郡', aliases: ['Pyeonggang'], kind: 'admin', country: 'KP' }, 'geonames:1871928', 'ADM2'],
+      [{ name: '价川', aliases: ['개천', 'Kaechon'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['Kaechon'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['Gaecheon'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천시', 'Kaechon'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천', 'Kaechon-si'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천시'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['Kaechon-si'], kind: 'city', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천', 'Kaechon'], kind: 'settlement', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천', 'Kaechon'], kind: 'unknown', country: 'KP' }, 'geonames:1876401', 'PPL'],
+      [{ name: '价川', aliases: ['개천', 'Kaechon'], kind: 'admin', country: 'KP' }, 'geonames:1876403', 'ADM2'],
       [{ name: '横城', aliases: ['Hoengseong'], kind: 'settlement', country: 'KR' }, 'geonames:1844240', 'PPL'],
       [{ name: '砥平里', aliases: ['지평리', 'Jipyeong-ni'], kind: 'settlement', country: 'KR' }, 'geonames:1845998', 'PPL'],
       [{ name: '下珍富里', aliases: ['하진부리', 'Hajinbu-ri'], kind: 'settlement', country: 'KR' }, 'geonames:1844641', 'PPL'],
@@ -1606,6 +1647,10 @@ describe('place disambiguation', () => {
     // Negative & safety boundaries:
     // 1. Single ambiguous Samso-ri alone (without Yongwon-ni, anchor, or region) must stay unresolved.
     expect((await geo.resolveTextPlaces([{ name: '三所里', aliases: ['삼소리', 'Samso-ri'], kind: 'settlement', country: 'KP' }], '', lookupKorean)).unresolved).toEqual(['三所里']);
+    // Explicit station/facility mentions under kind='unknown' must not silently collapse onto the nearby town PPL.
+    expect((await geo.resolveTextPlaces([{ name: '开川站', aliases: ['개천', 'Kaechon'], kind: 'unknown', country: 'KP' }], '', lookupKorean)).unresolved).toEqual(['开川站']);
+    // Conflicting alias alongside Korean -si/-gun city still fails closed.
+    expect((await geo.resolveTextPlaces([{ name: '价川', aliases: ['개천시', 'Hagaru-ri'], kind: 'city', country: 'KP' }], '', lookupKorean)).unresolved).toEqual(['价川']);
     // 2. Contradictory alias alongside Korean name stops resolution.
     expect((await geo.resolveTextPlaces([{ name: '龙源里', aliases: ['용원리', 'Samso-ri'], kind: 'settlement', country: 'KP' }], '', lookupKorean)).unresolved).toEqual(['龙源里']);
     // 3. Competing mutually close pairs with < 25 km margin remain unresolved.

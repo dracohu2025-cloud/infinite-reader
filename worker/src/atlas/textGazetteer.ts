@@ -3,9 +3,19 @@ import type { TextAtlasPlace, TextAtlasResult } from '../../../shared/textAtlas'
 import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
 import { alternateHanSpellings } from './hanSpellings';
-import { groupKoreanAliases, hangulLookupVariants, hasHangul, isKoreanCountry, koreanLatinFallbacks } from './koreanPlace';
+import {
+  groupKoreanAliases,
+  hangulLookupVariants,
+  hasHangul,
+  isKoreanCountry,
+  koreanAdminSuffixFallbacks,
+  koreanCanonicalStems,
+  koreanCityBareFallbacks,
+  koreanLatinFallbacks,
+} from './koreanPlace';
 
-export const TEXT_RESOLVER_VERSION = 14;
+// Bumping clears previously cached empty/unresolved text-atlas outputs after user confirmation.
+export const TEXT_RESOLVER_VERSION = 15;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -112,12 +122,44 @@ function citySuffixes(country: string) {
 const isKoreanSettlementFallback = (r: GeoRecord) =>
   (r[4] === 'A' && (r[5] === 'ADM3' || r[5] === 'ADM4')) || (r[4] === 'L' && r[5] === 'LCTY');
 
+function collapseKoreanLocalDuplicates(rows: GeoRecord[], query: PlaceQuery): GeoRecord[] {
+  if (!isKoreanCountry(query.country) || rows.length <= 1) return rows;
+  const explicitFacility = /[站场場]$|[역공항]$|\b(?:station|airfield|airport)\b/i;
+  let current = rows;
+  // Under kind='unknown', incidental co-located RSTN/AIRF rows (<= 25 km from a matching P settlement)
+  // must not block town resolution unless a station or airfield was explicitly named.
+  if (query.kind === 'unknown' && ![query.name, ...query.aliases].some(n => explicitFacility.test(n))) {
+    const settlements = current.filter(r => r[4] === 'P');
+    const allIncidental = settlements.length > 0 && current.every(r =>
+      r[4] === 'P' || (r[4] === 'S' && (r[5] === 'RSTN' || r[5] === 'AIRF')
+        && settlements.some(p => distance([p[2], p[3]], [r[2], r[3]]) <= 25)));
+    if (allIncidental) current = settlements;
+  }
+  // Inside a single <= 25 km locality, suppress secondary-alias or adm1='00' hamlets
+  // when a unique candidate has a real ADM1 code and matches the query's canonical primary name.
+  if (current.length > 1 && current.every(r => r[4] === 'P')) {
+    const stems = koreanCanonicalStems([query.name, ...query.aliases], normalizePlace, query.kind === 'city');
+    const canonical = current.filter(r => r[6] && r[6] !== '00' && stems.has(normalizePlace(r[1])));
+    if (canonical.length === 1) {
+      const primary = canonical[0]!;
+      const allLocalAliases = current.every(r => r[0] === primary[0] || (
+        !stems.has(normalizePlace(r[1]))
+        && (!r[6] || r[6] === '00' || r[6] === primary[6])
+        && distance([primary[2], primary[3]], [r[2], r[3]]) <= 25
+      ));
+      if (allLocalAliases) current = [primary];
+    }
+  }
+  return current;
+}
+
 async function lookupNameGroup(
   names: string[],
   country: string,
   lookup: PlaceLookup,
   allowHanFallback = true,
   accept?: (row: GeoRecord) => boolean,
+  koreanKind?: PlaceKind,
 ) {
   const matches = new Map<string, GeoRecord>(), formalCityRows: GeoRecord[] = [];
   const collect = async (spellings: Iterable<string>) => {
@@ -140,9 +182,9 @@ async function lookupNameGroup(
   await collect(uniqueNames.length ? uniqueNames : names);
   let exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
   if (exactSatisfied) return { matches, formalCityRows, converted: false };
-  // For KP/KR Latin names whose exact spelling is absent or lacks compatible features
-  // (e.g. RR Yongwon-ri vs MR Yongwon-ni, or ADM3-only Gachang-ri vs PPL Kachang-ni),
-  // query compact Korean Romanization fallbacks without treating them as uncertain Han variants.
+  // For KP/KR names whose exact spelling is absent or lacks compatible features
+  // (e.g. RR Yongwon-ri vs MR Yongwon-ni, Kaechon-si ADM2 vs Kaechon PPL, or admin suffixes),
+  // query compact Korean fallbacks without treating them as uncertain Han variants.
   if (isKoreanCountry(country)) {
     const latinFallbacks: string[] = [];
     for (const norm of seen) {
@@ -157,6 +199,26 @@ async function lookupNameGroup(
       await collect(latinFallbacks);
       exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
       if (exactSatisfied) return { matches, formalCityRows, converted: false };
+    }
+    if (koreanKind === 'city' || koreanKind === 'admin') {
+      const suffixFallbacks: string[] = [];
+      for (const name of names) {
+        const candidates = koreanKind === 'city'
+          ? koreanCityBareFallbacks(name, normalizePlace)
+          : koreanAdminSuffixFallbacks(name, normalizePlace);
+        for (const alt of candidates) {
+          const norm = normalizePlace(alt);
+          if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            suffixFallbacks.push(alt);
+          }
+        }
+      }
+      if (suffixFallbacks.length) {
+        await collect(suffixFallbacks);
+        exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
+        if (exactSatisfied) return { matches, formalCityRows, converted: false };
+      }
     }
   }
   if (!allowHanFallback) return { matches, formalCityRows, converted: false };
@@ -262,7 +324,7 @@ async function resolveSingleCountry(
   const aliasMatchSets: Map<string, GeoRecord>[] = [];
   const uniqueAliases = [...new Set(query.aliases)].filter(a => a !== query.name);
   const aliasGroups = isKoreanCountry(query.country)
-    ? groupKoreanAliases(uniqueAliases, normalizePlace)
+    ? groupKoreanAliases(uniqueAliases, normalizePlace, query.kind === 'city')
     : uniqueAliases.map(a => [a]);
   const queryGroups = [[query.name], ...aliasGroups];
   for (let groupIndex = 0; groupIndex < queryGroups.length; groupIndex++) {
@@ -271,7 +333,14 @@ async function resolveSingleCountry(
     const variants = groupNames.flatMap(item => nameVariants(item, query));
     // A model alias may still narrow an exact source name using its own exact
     // spelling. A speculative conversion of that alias should never overturn it.
-    const group = await lookupNameGroup(variants, query.country, lookup, !sourceMatchedExactly, r => compatible(r, query.kind));
+    const group = await lookupNameGroup(
+      variants,
+      query.country,
+      lookup,
+      !sourceMatchedExactly,
+      r => compatible(r, query.kind),
+      query.kind,
+    );
     if (isSource && !group.matches.size) exactSourceMissing = true;
     if (isSource && query.kind === 'admin' && ![...group.matches.values()].some(r => compatible(r, 'admin'))) {
       const fallback = await lookupAdminSuffixes(query.name, query.country, lookup, !sourceMatchedExactly, rows => rows.some(r => compatible(r, 'admin')));
@@ -412,12 +481,22 @@ async function resolveSingleCountry(
       const admin = candidateAdmins[0]!;
       const hasCode = admin[5] === 'ADM1' ? Boolean(admin[6]) : Boolean(admin[6] && admin[7]);
       if (hasCode) {
-        const canonical = normalizePlace(admin[1]);
-        const bridged = (await lookup(admin[1], query.country)).filter(s => s[8] === admin[8] && s[4] === 'P'
+        const adminBase = isKoreanCountry(query.country) && admin[5] === 'ADM2'
+          ? admin[1].replace(/[-\s]+(?:si|gun|do|dong|eup|myeon)$/i, '')
+          : admin[1];
+        const canonical = normalizePlace(adminBase);
+        const bridgeNames = adminBase !== admin[1] ? [admin[1], adminBase] : [admin[1]];
+        const seenBridge = new Map<string, GeoRecord>();
+        for (const name of bridgeNames) {
+          for (const row of await lookup(name, query.country)) seenBridge.set(row[0], row);
+        }
+        const bridged = [...seenBridge.values()].filter(s => s[8] === admin[8] && s[4] === 'P'
           && normalizePlace(s[1]) === canonical
           && (admin[5] === 'ADM1'
             ? (s[6] === admin[6] && (s[5] === 'PPLC' || s[5] === 'PPLA'))
-            : (s[6] === admin[6] && s[7] === admin[7] && s[5] === 'PPLA2'))
+            : (s[6] === admin[6] && (s[7] === admin[7]
+              ? s[5] === 'PPLA2'
+              : (isKoreanCountry(query.country) && !s[7] && distance([admin[2], admin[3]], [s[2], s[3]]) <= 25))))
           && aliasMatchSets.every(set => set.has(s[0])));
         if (bridged.length === 1) rows = bridged;
       }
@@ -427,6 +506,7 @@ async function resolveSingleCountry(
     && !SUBNATIONAL_ADMIN_NAME.test(query.name)
     && ![query.name, ...query.aliases].some(n => SUBNATIONAL_ADMIN_ALIAS.test(n));
   if (allowPolityCollapse) rows = preferTopLevelPolity(rows);
+  rows = collapseKoreanLocalDuplicates(rows, query);
   // A script fallback needs a unique candidate supported by aliases, type and any
   // supplied province. Administrative prominence and nearby pins cannot break its ties.
   if (usedHanSpelling && (rows.length > 1 || (region && !admin1 && !matchedRegion?.wholePolity))) rows = [];

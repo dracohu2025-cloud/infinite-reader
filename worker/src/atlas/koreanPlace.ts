@@ -200,26 +200,93 @@ export function koreanLatinFallbacks(normalized: string): string[] {
   return out;
 }
 
-function koreanPhoneticSignatures(raw: string, normalize: (s: string) => string): Set<string> {
+function koreanPhoneticSignatures(raw: string, normalize: (s: string) => string, stripCitySuffix = false): Set<string> {
   const norm = normalize(raw);
   const sigs = new Set<string>();
   if (!norm) return sigs;
+  const addStems = (s: string) => {
+    sigs.add(s);
+    sigs.add(latinToMcCune(s));
+    if (stripCitySuffix && /^[a-z]{4,}si$/.test(s)) {
+      const bare = s.slice(0, -2);
+      sigs.add(bare);
+      sigs.add(latinToMcCune(bare));
+    }
+  };
   if (hasHangul(norm)) {
-    for (const h of [norm, dueumHangulVariant(norm)]) {
+    const nfc = norm.normalize('NFC');
+    const hangulForms = [nfc, dueumHangulVariant(nfc)];
+    if (stripCitySuffix && nfc.length >= 3 && nfc.endsWith('시')) {
+      const bare = nfc.slice(0, -1);
+      hangulForms.push(bare, dueumHangulVariant(bare));
+    }
+    for (const h of hangulForms) {
       if (!h) continue;
-      for (const l of hangulToLatinVariants(h)) {
-        sigs.add(l);
-        sigs.add(latinToMcCune(l));
-      }
+      for (const l of hangulToLatinVariants(h)) addStems(l);
     }
     return sigs;
   }
   if (LATIN_ONLY_RE.test(norm)) {
-    sigs.add(norm);
-    sigs.add(latinToMcCune(norm));
-    for (const alt of koreanLatinFallbacks(norm)) sigs.add(alt);
+    addStems(norm);
+    for (const alt of koreanLatinFallbacks(norm)) addStems(alt);
   }
   return sigs;
+}
+
+/** Bare settlement stems for a Korean city/county -si/-시/-gun/-군 spelling (used only when compatible features miss). */
+export function koreanCityBareFallbacks(raw: string, normalize: (s: string) => string): string[] {
+  const norm = normalize(raw);
+  if (!norm) return [];
+  if (hasHangul(norm)) {
+    const nfc = norm.normalize('NFC');
+    if (nfc.length >= 3 && nfc.endsWith('시')) return hangulLookupVariants(nfc.slice(0, -1));
+    return [];
+  }
+  if (/^[a-z]{4,}si$/.test(norm)) {
+    const bare = norm.slice(0, -2);
+    return [bare, ...koreanLatinFallbacks(bare)];
+  }
+  return [];
+}
+
+/** Korean municipal/county admin suffix fallbacks (-시/-군, -si/-gun) when admin lookup finds 0 A records. */
+export function koreanAdminSuffixFallbacks(raw: string, normalize: (s: string) => string): string[] {
+  const norm = normalize(raw);
+  if (!norm) return [];
+  const out: string[] = [];
+  const push = (s: string) => { if (s && s !== norm && !out.includes(s)) out.push(s); };
+  if (hasHangul(norm)) {
+    const nfc = norm.normalize('NFC');
+    if (/[시군도]$/.test(nfc)) return [];
+    for (const suffix of ['시', '군']) {
+      for (const v of hangulLookupVariants(nfc + suffix)) push(v);
+    }
+    return out;
+  }
+  if (LATIN_ONLY_RE.test(norm) && !/(?:si|gun|do)$/.test(norm)) {
+    const mr = latinToMcCune(norm);
+    for (const base of new Set([norm, mr])) {
+      push(base + 'si');
+      push(base + 'gun');
+    }
+  }
+  return out;
+}
+
+/** Collect all canonical Hangul and Latin stems for a Korean query (used to collapse nearby non-canonical hamlet aliases). */
+export function koreanCanonicalStems(names: string[], normalize: (s: string) => string, stripCitySuffix = false): Set<string> {
+  const stems = new Set<string>();
+  for (const name of names) {
+    const norm = normalize(name);
+    if (!norm) continue;
+    stems.add(norm);
+    for (const s of koreanPhoneticSignatures(name, normalize, stripCitySuffix)) stems.add(s);
+    if (stripCitySuffix && hasHangul(norm)) {
+      const nfc = norm.normalize('NFC');
+      if (nfc.length >= 3 && nfc.endsWith('시')) stems.add(normalize(nfc.slice(0, -1)));
+    }
+  }
+  return stems;
 }
 
 /**
@@ -227,20 +294,25 @@ function koreanPhoneticSignatures(raw: string, normalize: (s: string) => string)
  * (or dueum-paired variants across scripts), so GeoNames' missing Hangul alternate names
  * do not cause the Latin and Hangul aliases to cancel out valid PPL matches.
  */
-export function areCrossScriptKoreanEquivalents(a: string, b: string, normalize: (s: string) => string): boolean {
+export function areCrossScriptKoreanEquivalents(
+  a: string,
+  b: string,
+  normalize: (s: string) => string,
+  stripCitySuffix = false,
+): boolean {
   if (hasHangul(a) === hasHangul(b)) return false;
-  const sigA = koreanPhoneticSignatures(a, normalize);
-  const sigB = koreanPhoneticSignatures(b, normalize);
+  const sigA = koreanPhoneticSignatures(a, normalize, stripCitySuffix);
+  const sigB = koreanPhoneticSignatures(b, normalize, stripCitySuffix);
   if (!sigA.size || !sigB.size) return false;
   for (const s of sigA) if (sigB.has(s)) return true;
   return false;
 }
 
 /** Partition KP/KR aliases so cross-script Hangul+Latin equivalents form one group rather than narrowing away PPL hits. */
-export function groupKoreanAliases(aliases: string[], normalize: (s: string) => string): string[][] {
+export function groupKoreanAliases(aliases: string[], normalize: (s: string) => string, stripCitySuffix = false): string[][] {
   const groups: string[][] = [];
   for (const alias of aliases) {
-    const target = groups.find(g => g.some(existing => areCrossScriptKoreanEquivalents(existing, alias, normalize)));
+    const target = groups.find(g => g.some(existing => areCrossScriptKoreanEquivalents(existing, alias, normalize, stripCitySuffix)));
     if (target) target.push(alias);
     else groups.push([alias]);
   }
