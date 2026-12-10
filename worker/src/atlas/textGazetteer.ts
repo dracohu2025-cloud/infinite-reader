@@ -15,7 +15,7 @@ import {
 } from './koreanPlace';
 
 // Bumping clears previously cached empty/unresolved text-atlas outputs after user confirmation.
-export const TEXT_RESOLVER_VERSION = 15;
+export const TEXT_RESOLVER_VERSION = 16;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -122,6 +122,16 @@ function citySuffixes(country: string) {
 const isKoreanSettlementFallback = (r: GeoRecord) =>
   (r[4] === 'A' && (r[5] === 'ADM3' || r[5] === 'ADM4')) || (r[4] === 'L' && r[5] === 'LCTY');
 
+/** Keep Korean P settlements while preserving non-co-located ADM3/4 (then LCTY) villages across other counties. */
+function selectKoreanSettlementCandidates(pool: GeoRecord[]): GeoRecord[] {
+  const ppls = pool.filter(r => r[4] === 'P');
+  const admins = pool.filter(r => r[4] === 'A').filter(a => !ppls.some(p => distance([p[2], p[3]], [a[2], a[3]]) <= 5));
+  const lctys = pool.filter(r => r[4] === 'L').filter(l =>
+    !ppls.some(p => distance([p[2], p[3]], [l[2], l[3]]) <= 5)
+    && !admins.some(a => distance([a[2], a[3]], [l[2], l[3]]) <= 5));
+  return [...ppls, ...admins, ...lctys];
+}
+
 function collapseKoreanLocalDuplicates(rows: GeoRecord[], query: PlaceQuery): GeoRecord[] {
   if (!isKoreanCountry(query.country) || rows.length <= 1) return rows;
   const explicitFacility = /[站场場]$|[역공항]$|\b(?:station|airfield|airport)\b/i;
@@ -180,7 +190,9 @@ async function lookupNameGroup(
     uniqueNames.push(name);
   }
   await collect(uniqueNames.length ? uniqueNames : names);
-  let exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept));
+  const needsKoreanSettlementFallback = isKoreanCountry(country) && koreanKind === 'unknown'
+    && matches.size > 0 && [...matches.values()].every(isKoreanSettlementFallback);
+  let exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept)) && !needsKoreanSettlementFallback;
   if (exactSatisfied) return { matches, formalCityRows, converted: false };
   // For KP/KR names whose exact spelling is absent or lacks compatible features
   // (e.g. RR Yongwon-ri vs MR Yongwon-ni, Kaechon-si ADM2 vs Kaechon PPL, or admin suffixes),
@@ -440,12 +452,10 @@ async function resolveSingleCountry(
   let rows = [...(candidates?.values() ?? [])].filter(r => compatible(r, query.kind) && (!admin1 || r[6] === admin1)
     && !(query.country === 'CN' && query.kind === 'admin' && /[县縣]$/.test(query.name) && r[5] !== 'ADM3')
     && !((query.country === 'CN' || query.country === 'TW') && query.kind === 'admin' && /省$/.test(query.name) && r[5] !== 'ADM1'));
-  if (!rows.length && isKoreanCountry(query.country) && query.kind === 'settlement') {
-    // Some Korean ri/dong/myeon settlements appear in GeoNames only as ADM3/ADM4 divisions
-    // or L/LCTY localities without a duplicate P/PPL row; prefer ADM3/ADM4 over L/LCTY.
-    const fallback = [...(candidates?.values() ?? [])].filter(r => isKoreanSettlementFallback(r) && (!admin1 || r[6] === admin1));
-    const adminDivisions = fallback.filter(r => r[4] === 'A');
-    rows = adminDivisions.length ? adminDivisions : fallback;
+  if (isKoreanCountry(query.country) && query.kind === 'settlement') {
+    const pool = [...(candidates?.values() ?? [])].filter(r => (r[4] === 'P' || isKoreanSettlementFallback(r))
+      && (!admin1 || r[6] === admin1));
+    rows = selectKoreanSettlementCandidates(pool);
   }
   if (query.kind === 'island' && !rows.length) {
     // GeoNames often attaches Chinese names and administering country codes (cc2) only to an
@@ -613,9 +623,17 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
       if (resolvedDeferred.has(i)) continue;
       const { query, rows } = deferred[i]!;
       const nearby = anchors.filter(p => p.countryCode === query.country);
-      const ranked = nearby.length ? rows.map(r => ({ r, d: Math.min(...nearby.map(a => distance(a.coordinates, [r[2], r[3]]))) })).sort((a, b) => a.d - b.d) : [];
+      const localized = nearby.filter(p => p.featureCode !== 'STM' && p.featureCode !== 'STMS');
+      const effectiveAnchors = localized.length ? localized : nearby;
+      const ranked = effectiveAnchors.length
+        ? rows.map(r => ({ r, d: Math.min(...effectiveAnchors.map(a => distance(a.coordinates, [r[2], r[3]]))) })).sort((a, b) => a.d - b.d)
+        : [];
       const nearest = ranked[0];
-      if (nearest && nearest.d <= 50 && ranked[1] && ranked[1].d - nearest.d >= 25) {
+      const clearMargin = Boolean(nearest && nearest.d <= 50 && ranked[1] && ranked[1].d - nearest.d >= 25);
+      // In KP/KR, a settlement lying right beside a localized anchor (<= 10 km) beats a homonym in another county >= 20 km and >= 3x farther away.
+      const clearKoreanMicroPerimeter = Boolean(isKoreanCountry(query.country) && nearest && nearest.d <= 10 && ranked[1]
+        && ranked[1].d >= Math.max(20, nearest.d * 3) && nearest.r[7] && ranked[1].r[7] && nearest.r[7] !== ranked[1].r[7]);
+      if (nearest && (clearMargin || clearKoreanMicroPerimeter)) {
         add(query, nearest.r);
         resolvedDeferred.add(i);
       }

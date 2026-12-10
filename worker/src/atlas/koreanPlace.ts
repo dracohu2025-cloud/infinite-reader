@@ -161,8 +161,11 @@ export function latinToMcCune(norm: string): string {
   else if (out.startsWith('j')) out = 'ch' + out.slice(1);
   // Distinct RR vowel digraphs -> MR without breves.
   out = out.replace(/yeo/g, 'yo').replace(/eo/g, 'o').replace(/eu/g, 'u');
-  // Post-nasal/stop village suffix -ri -> -ni (e.g. yongwonri -> yongwonni, kachangri -> kachangni).
-  out = out.replace(/([bcdfghjklmnpqrstvwxyz])ri$/, '$1ni');
+  // Stop-nasalization + suffix -ri -> -ni (e.g. bugokri -> pugongni, gapri -> kamni, yongwonri -> yongwonni).
+  if (/([aeiou])k(?:ri|ni)$/.test(out)) out = out.replace(/([aeiou])k(?:ri|ni)$/, '$1ngni');
+  else if (/([aeiou])p(?:ri|ni)$/.test(out)) out = out.replace(/([aeiou])p(?:ri|ni)$/, '$1mni');
+  else if (/([aeiou])t(?:ri|ni)$/.test(out)) out = out.replace(/([aeiou])t(?:ri|ni)$/, '$1nni');
+  else out = out.replace(/([bcdfghjklmnpqrstvwxyz])ri$/, '$1ni');
   return out;
 }
 

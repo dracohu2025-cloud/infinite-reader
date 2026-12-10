@@ -888,6 +888,45 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['价川'] }, 14)).toBe(false);
   });
 
+  it('refreshes v15 unresolved Bugok-ri after consent once and preserves complete v15 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupKorean);
+    const passage = '中国第三十九军突破临津江之后，其先头部队于回龙寺遭遇美军，随后又在议政府以西的釜谷里围住英军。釜谷里是一个十分显眼的朝鲜地名。';
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '釜谷里战斗', period: '', region: '',
+      places: [
+        { name: '临津江', aliases: ['임진강', 'Imjin River'], kind: 'river', country: 'KR' },
+        { name: '回龙寺', aliases: ['회룡사', 'Hoeryongsa'], kind: 'site', country: 'KR' },
+        { name: '议政府', aliases: ['의정부', 'Uijeongbu'], kind: 'city', country: 'KR' },
+        { name: '釜谷里', aliases: ['부곡리', 'Bugok-ri'], kind: 'settlement', country: 'KR' },
+      ],
+    }) } }], usage: { prompt_tokens: 460, completion_tokens: 95 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:${passage}`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 15,
+      result: { status: 'uncertain', map: null, unresolved: ['釜谷里'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: passage, confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: passage, confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({
+      cached: false, status: 'ready', unresolved: [],
+      map: { places: [
+        { id: 'geonames:1843607', name: '临津江', featureCode: 'STM', countryCode: 'KR' },
+        { id: 'geonames:6801870', name: '回龙寺', featureCode: 'TMPL', countryCode: 'KR' },
+        { id: 'geonames:1833788', name: '议政府', featureCode: 'PPL', countryCode: 'KR' },
+        { id: 'geonames:6801895', name: '釜谷里', featureCode: 'LCTY', countryCode: 'KR', coordinates: [126.9845, 37.7279] },
+      ] },
+    });
+    expect(await (await request({ text: passage, confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 15)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['釜谷里'] }, 15)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -1578,6 +1617,8 @@ describe('place disambiguation', () => {
     expect(korean.koreanLatinFallbacks('gachangri')).toContain('kachangni');
     expect(korean.koreanLatinFallbacks('hoengseong')).toContain('hoengsong');
     expect(korean.koreanLatinFallbacks('pyeonggang')).toContain('pyonggang');
+    expect(korean.koreanLatinFallbacks('bugokri')).toContain('pugongni');
+    expect(korean.latinToMcCune('gapri')).toBe('kamni');
     expect(korean.areCrossScriptKoreanEquivalents('삼소리', 'Samso-ri', geo.normalizePlace)).toBe(true);
     expect(korean.areCrossScriptKoreanEquivalents('룡원리', 'Yongwon-ni', geo.normalizePlace)).toBe(true);
     expect(korean.areCrossScriptKoreanEquivalents('용원리', 'Pyongyang', geo.normalizePlace)).toBe(false);
@@ -1664,6 +1705,44 @@ describe('place disambiguation', () => {
       async (name, cc) => (await lookupKorean(name, cc)).filter(r => r[0] === '13573348' || r[0] === '6366517'),
     );
     expect(onlyAdminLcty.places.map(p => p.id)).toEqual(['geonames:13573348']);
+
+    // Bugok-ri (KR L/LCTY right beside Hoeryongsa & Uijeongbu) beats distant P/PPLs and linear river-mouth bias across kinds and alias scripts.
+    const uijeongbuAnchors: geo.PlaceQuery[] = [
+      { name: '临津江', aliases: ['임진강', 'Imjin River'], kind: 'river', country: 'KR' },
+      { name: '回龙寺', aliases: ['회룡사', 'Hoeryongsa'], kind: 'site', country: 'KR' },
+      { name: '议政府', aliases: ['의정부', 'Uijeongbu'], kind: 'city', country: 'KR' },
+    ];
+    for (const kind of ['settlement', 'unknown'] as const) {
+      for (const aliases of [['부곡리', 'Bugok-ri'], ['부곡리'], ['Bugok-ri'], ['Pugong-ni']]) {
+        const res = await geo.resolveTextPlaces(
+          [...uijeongbuAnchors, { name: '釜谷里', aliases, kind, country: 'KR' }],
+          '',
+          lookupKorean,
+        );
+        expect(res.unresolved, `KR/釜谷里/${kind}/${aliases.join(',')}`).toEqual([]);
+        expect(res.places.find(p => p.name === '釜谷里')).toMatchObject({
+          id: 'geonames:6801895', featureCode: 'LCTY', coordinates: [126.9845, 37.7279],
+        });
+      }
+    }
+    const uijeongbuOnlyRes = await geo.resolveTextPlaces(
+      [uijeongbuAnchors[2]!, { name: '釜谷里', aliases: ['부곡리', 'Bugok-ri'], kind: 'settlement', country: 'KR' }],
+      '',
+      lookupKorean,
+    );
+    expect(uijeongbuOnlyRes.places.find(p => p.name === '釜谷里')?.id).toBe('geonames:6801895');
+    // Negative boundaries for Bugok-ri: unanchored alone, linear river-mouth anchor alone, or same-ADM2 close competitor stay unresolved.
+    expect((await geo.resolveTextPlaces([{ name: '釜谷里', aliases: ['부곡리'], kind: 'settlement', country: 'KR' }], '', lookupKorean)).unresolved).toEqual(['釜谷里']);
+    expect((await geo.resolveTextPlaces([uijeongbuAnchors[0]!, { name: '釜谷里', aliases: ['부곡리'], kind: 'settlement', country: 'KR' }], '', lookupKorean)).unresolved).toEqual(['釜谷里']);
+    const sameAdm2Competitor: geo.GeoRecord = ['9999901', 'Bugok-ri', 127.0, 37.9, 'L', 'LCTY', '13', '31260', 'KR', []];
+    expect((await geo.resolveTextPlaces(
+      [uijeongbuAnchors[2]!, { name: '釜谷里', aliases: ['부곡리'], kind: 'settlement', country: 'KR' }],
+      '',
+      async (name, cc) => {
+        const base = await lookupKorean(name, cc);
+        return cc === 'KR' && geo.normalizePlace(name) === geo.normalizePlace('부곡리') ? [...base, sameAdm2Competitor] : base;
+      },
+    )).unresolved).toEqual(['釜谷里']);
 
     // Negative & safety boundaries:
     // 1. Single ambiguous Samso-ri alone (without Yongwon-ni, anchor, or region) must stay unresolved.
