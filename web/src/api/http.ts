@@ -3,14 +3,23 @@ export class ApiError extends Error {
   status: number
   code: string
   retryAfter?: number
+  extra?: Record<string, unknown>
 
-  constructor(status: number, code: string, message: string, retryAfter?: number) {
+  constructor(status: number, code: string, message: string, retryAfter?: number, extra?: Record<string, unknown>) {
     super(message)
     this.status = status
     this.code = code
     this.retryAfter = retryAfter
+    this.extra = extra
   }
 }
+
+const billingErrorListeners = new Set<(err: ApiError) => void>()
+export function onBillingError(listener: (err: ApiError) => void): () => void {
+  billingErrorListeners.add(listener)
+  return () => { billingErrorListeners.delete(listener) }
+}
+const BILLING_ERROR_CODES = new Set(['insufficient_credits', 'book_limit_reached', 'storage_limit_reached'])
 
 const BASE = '/api'
 
@@ -19,18 +28,26 @@ export async function toApiError(res: Response): Promise<ApiError> {
   let code = 'http_' + res.status
   let message = t("Request failed ({0})", res.status)
   let retryAfter: number | undefined
+  let extra: Record<string, unknown> | undefined
   try {
     const body = await res.json()
     if (body?.error) {
       code = body.error.code ?? code
       message = body.error.message ?? message
       retryAfter = body.error.retryAfter
+      extra = body.error
     }
   } catch {
     /* non-JSON body */
   }
   const fallback = res.status === 401 ? 'Your session expired. Please sign in again.' : res.status === 429 ? 'Too many requests, slow down' : res.status >= 500 ? 'The service is temporarily unavailable. Please try again later.' : 'Invalid request. Please check your input.'
-  return new ApiError(res.status, code, errorText(message, fallback), retryAfter)
+  const err = new ApiError(res.status, code, errorText(message, fallback), retryAfter, extra)
+  if (res.status === 402 || BILLING_ERROR_CODES.has(code)) {
+    for (const listener of billingErrorListeners) {
+      try { listener(err) } catch { /* ignore listener failure */ }
+    }
+  }
+  return err
 }
 
 /**

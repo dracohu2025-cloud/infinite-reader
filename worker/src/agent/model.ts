@@ -86,7 +86,7 @@ export function readerModels(host: ModelHost, storage: DurableObjectStorage) {
         if (!terminal) throw new Error("llm_stream_incomplete");
       } catch (error) {
         const reason = error instanceof HttpError ? error.code : error instanceof Error ? error.message : "";
-        code = /^(agent_budget_exhausted|agent_cancelled|book_unavailable|ai_usage_unavailable|llm_stream_incomplete|history_summary_incomplete)$/.test(reason) ? reason : signal?.aborted ? "agent_cancelled" : code;
+        code = /^(agent_budget_exhausted|insufficient_credits|agent_cancelled|book_unavailable|ai_usage_unavailable|llm_stream_incomplete|history_summary_incomplete)$/.test(reason) ? reason : signal?.aborted ? "agent_cancelled" : code;
         try { await call?.finish({ status: signal?.aborted ? "aborted" : "failed", errorCode: code }); }
         catch { code = "ai_usage_unavailable"; }
         await host.modelFailure(code).catch(() => undefined);

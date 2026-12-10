@@ -3,6 +3,7 @@ import type { SlidesState } from '../../../shared/slides'
 import { api, jsonBody } from '../api/http'
 import type { ReaderScene } from '../engine/scene'
 import { t } from '../i18n'
+import { useReader } from '../store/useReader'
 import { Icon } from './icons'
 import './slides.css'
 const pending = new Map<string, Promise<SlidesState>>()
@@ -18,6 +19,8 @@ function start(path: string, target: string, retry: boolean) {
 export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }: {
   bookId: string; target: string; title: string; scene: ReaderScene | null; onClose: () => void; onReady: () => void
 }) {
+  const closeRef = useRef(onClose)
+  useLayoutEffect(() => { closeRef.current = onClose }, [onClose])
   const dialog = useRef<HTMLDialogElement>(null)
   const readyCallback = useRef(onReady)
   useLayoutEffect(() => { readyCallback.current = onReady }, [onReady])
@@ -42,10 +45,19 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       try {
         let next = await api<SlidesState>(`${path}?target=${encodeURIComponent(target)}`)
         if (cancelled) return
-        if (first && (next.status === 'missing' || next.status === 'failed' && attempt.retry)) next = await start(path, target, attempt.retry)
+        if (first && (next.status === 'missing' || next.status === 'failed' && attempt.retry)) {
+          const st = useReader.getState()
+          if (st.billing?.mode === 'enforce' && !st.billing.canUseAi) {
+            closeRef.current()
+            st.openBilling({ tab: 'plans', notice: t('Chapter slides require a Pro subscription or Credits.') })
+            return
+          }
+          next = await start(path, target, attempt.retry)
+        }
         if (cancelled) return
         setState(next); setError('')
-        if (next.status === 'ready') readyCallback.current()
+        if (next.status === 'ready') { readyCallback.current(); void useReader.getState().refreshBilling() }
+        if (next.status === 'failed' && next.errorCode === 'insufficient_credits') void useReader.getState().refreshBilling()
         if (next.status === 'running') timer = setTimeout(() => void check(false), 3000)
       } catch (e) { if (!cancelled) setError(e instanceof Error ? e.message : t('无法读取幻灯片，请稍后重试。')) }
     }
@@ -97,7 +109,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       {state.status === 'running' && !error && <><p>{t('根据章节内容生成 1–10 页，完成后自动保存。可以关闭窗口，稍后回来查看。')}</p>
         {!!state.total && <><progress value={state.completed ?? 0} max={state.total} /><small>{t('已完成 {0} / {1} 个步骤', state.completed ?? 0, state.total)}</small></>}</>}
       {error && <p role="alert">{error}</p>}
-      {state.status === 'failed' && <p>{state.errorCode === 'slides_not_chapter' ? t('此目录项不是章，暂不提供幻灯片。') : t('生成未完成。已完成的步骤会保留，手动重试可能产生新的费用。')}</p>}
+      {state.status === 'failed' && <p>{state.errorCode === 'slides_not_chapter' ? t('此目录项不是章，暂不提供幻灯片。') : state.errorCode === 'insufficient_credits' ? t('Credits balance is insufficient. Please subscribe or purchase a credit pack.') : t('生成未完成。已完成的步骤会保留，手动重试可能产生新的费用。')}</p>}
       {state.status === 'interrupted' && <p>{t('生成状态待确认，为避免重复生成，请稍后检查保存状态。')}</p>}
       {(error || state.status === 'interrupted') && <button className="btn" onClick={() => { setError(''); setAttempt(a => ({ n: a.n + 1, retry: false })) }}>{t('检查保存状态')}</button>}
       {state.status === 'failed' && state.errorCode !== 'slides_not_chapter' && <button className="btn" onClick={() => { setError(''); setState({ status: 'running' }); setAttempt(a => ({ n: a.n + 1, retry: true })) }}>{t('重试未完成的步骤')}</button>}

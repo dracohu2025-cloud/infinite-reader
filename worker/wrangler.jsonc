@@ -47,6 +47,14 @@
   },
   "vars": {
     "APP_NAME": "Infinite Reader",
+    "BILLING_MODE": "off",
+    "STRIPE_WALLET_ENABLED": "true",
+    "STRIPE_PRICE_MONTHLY": "",
+    "STRIPE_PRICE_QUARTERLY": "",
+    "STRIPE_PRICE_ANNUAL": "",
+    "STRIPE_PRICE_TOPUP_SMALL": "",
+    "STRIPE_PRICE_TOPUP_LARGE": "",
+    "STRIPE_PORTAL_CONFIGURATION": "",
     // Disabled to prevent full-book extraction costs; saved results remain intact.
     "BOOKLIST_ENABLED": "false",
     "CONTACT_EMAIL": "support@example.test",

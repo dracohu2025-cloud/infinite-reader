@@ -1,4 +1,5 @@
 import { HttpError, newId, now } from "./util";
+import { settleAiUsageCredits } from "./billing";
 
 export interface AiUsageContext {
   operationId: string;
@@ -54,7 +55,10 @@ export function normalizeUsage(raw: ObjectValue) {
 }
 
 /** Start durably before making a paid request; a storage outage must not create untracked calls. */
-export async function startAiCall(env: Pick<Env, "DB" | "BOOKS">, context: AiCallContext) {
+export async function startAiCall(
+  env: Pick<Env, "DB" | "BOOKS"> & Partial<Pick<Env, "BILLING_MODE" | "BILLING_BYPASS_EMAILS">>,
+  context: AiCallContext,
+) {
   const id = newId(), startedAt = now();
   try {
     await env.DB.prepare(`INSERT INTO ai_usage
@@ -97,7 +101,33 @@ export async function startAiCall(env: Pick<Env, "DB" | "BOOKS">, context: AiCal
           try {
             const result = await env.DB.prepare(`UPDATE ai_usage SET ${Object.keys(values).map((key) => `${key} = ?`).join(", ")} WHERE id = ?`)
               .bind(...Object.values(values), id).run();
-            if (result.meta.changes === 1) return;
+            if (result.meta.changes === 1) {
+              try {
+                await settleAiUsageCredits(env as Pick<Env, "DB" | "BILLING_MODE" | "BILLING_BYPASS_EMAILS">, {
+                  id,
+                  operation_id: context.operationId,
+                  user_id: context.userId,
+                  book_id: context.bookId,
+                  feature: context.feature,
+                  provider: context.provider,
+                  requested_model: context.model,
+                  response_model: values.response_model,
+                  status: values.status,
+                  started_at: startedAt,
+                  input_tokens: values.input_tokens,
+                  output_tokens: values.output_tokens,
+                  cached_input_tokens: values.cached_input_tokens,
+                  input_characters: context.inputCharacters ?? null,
+                  raw_usage: values.raw_usage,
+                  http_status: values.http_status,
+                  provider_request_id: values.provider_request_id,
+                  error_code: values.error_code,
+                });
+              } catch (err) {
+                console.error(JSON.stringify({ message: "Credit settlement failed", usageId: id, error: err instanceof Error ? err.message : String(err) }));
+              }
+              return;
+            }
           } catch { /* Retry only persistence, never the paid inference. */ }
         }
         // Preserve the exact metering result if D1 is temporarily unavailable after inference.

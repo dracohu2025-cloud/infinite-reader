@@ -3,6 +3,8 @@ import { z } from "zod";
 import { type AppEnv, requireAuth } from "../auth";
 import { HttpError, enforceRateLimit, parseBody } from "../lib/util";
 import { ownedBook } from "./books";
+import { billingMode, requireCredits } from "../lib/billing";
+import { enqueueUnindexedBooks } from "../pipeline";
 import { askSchema } from "../agent/protocol";
 import { agentRequest } from "../agent/client";
 
@@ -14,8 +16,18 @@ ask.post("/", async c => {
   const book = await ownedBook(c, body.bookId);
   c.set("costBookId", book.id);
   if (!c.env.DEEPSEEK_API_KEY) throw new HttpError(503, "llm_not_configured", "DEEPSEEK_API_KEY is not set");
-  await enforceRateLimit(c.env.DB, `ask:${c.get("user").id}`, 30, 60);
-  const scope = { userId: c.get("user").id, bookId: book.id, threadId: body.threadId };
+  const user = c.get("user");
+  if (billingMode(c.env) === "enforce") {
+    const existingOp = await c.env.DB.prepare("SELECT 1 AS x FROM ai_usage WHERE operation_id = ?1 AND user_id = ?2 LIMIT 1")
+      .bind(body.operationId, user.id)
+      .first();
+    if (!existingOp) await requireCredits(c.env, user, "ask");
+  }
+  if (book.status === "ready" && book.chunk_count > 0 && book.indexed_chunks < book.chunk_count) {
+    c.executionCtx.waitUntil(enqueueUnindexedBooks(c.env, c.executionCtx, user.id, book.id).catch(() => undefined));
+  }
+  await enforceRateLimit(c.env.DB, `ask:${user.id}`, 30, 60);
+  const scope = { userId: user.id, bookId: book.id, threadId: body.threadId };
   return agentRequest(c.env, scope, "/start", { scope, input: body });
 });
 

@@ -52,6 +52,8 @@ export function MindmapDialog({ bookId, target, title, scene, onClose }: {
   bookId: string; target: string; title: string; scene: ReaderScene | null; onClose: () => void
 }) {
   const canSeeCosts = useReader(s => s.session.status === 'user' && s.session.user.can_view_cost_debug)
+  const closeRef = useRef(onClose)
+  useLayoutEffect(() => { closeRef.current = onClose }, [onClose])
   const dialog = useRef<HTMLDialogElement>(null)
   const { theme, setTheme } = useMindmapTheme()
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(() => new Set())
@@ -75,7 +77,14 @@ export function MindmapDialog({ bookId, target, title, scene, onClose }: {
         let value = await api<MindmapState>(path + '?target=' + encodeURIComponent(target))
         if (cancelled) return
         if (first && (value.status === 'missing' || value.status === 'failed' && attempt.retry)) {
+          const st = useReader.getState()
+          if (st.billing?.mode === 'enforce' && !st.billing.canUseAi) {
+            closeRef.current()
+            st.openBilling({ tab: 'plans', notice: t('Mind maps require a Pro subscription or Credits.') })
+            return
+          }
           value = await generate(path, bookId, target, attempt.retry)
+          void st.refreshBilling()
         }
         if (cancelled) return
         setState(value)

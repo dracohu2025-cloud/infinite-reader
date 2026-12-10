@@ -7,6 +7,7 @@ import { extractAtlasImage } from "../atlas/image";
 import { atlasPrefix, reusableAtlasResult } from "../atlas/cache";
 import { ATLAS_VERSION, recognizeMap } from "../atlas/recognition";
 import { enforceRateLimit, HttpError, newId, parseBody, sha256Hex } from "../lib/util";
+import { requireCredits } from "../lib/billing";
 import { ownedBook } from "./books";
 import { excludeTextPlaces, mergeTextLocators, TEXT_ATLAS_MAX_CHARS, type TextAtlasResult } from '../../../shared/textAtlas';
 import { excludedTextPlaces, textExclusionPrefix } from '../atlas/textExclusions';
@@ -63,6 +64,7 @@ atlas.post('/:id/text-atlas', async c => {
   if (previous?.status === 'running' && Date.now() - previous.startedAt < 120_000) throw new HttpError(409, 'text_atlas_running', '地图正在生成，请稍后重新打开。');
   if (previous && previous.status !== 'ready' && previous.status !== 'rate_limited' && !retry) throw new HttpError(409, 'text_atlas_retry', '上次生成未完成，请再次确认后重试。');
   if (!c.env.DEEPSEEK_API_KEY) throw new HttpError(503, 'llm_not_configured', '地图生成服务尚未配置。');
+  await requireCredits(c.env, c.get('user'), 'text_atlas');
   if (!await c.env.BOOKS.head(gazetteer.key)) throw new HttpError(503, 'gazetteer_unavailable', '地名库暂不可用，请稍后重试。');
   const startedAt = Date.now();
   // A conditional write is an atomic claim across isolates, not just a UI debounce.
@@ -181,6 +183,7 @@ atlas.post("/:id/atlas", async (c) => {
     }
   }
   if (!c.env.DEEPSEEK_API_KEY) throw new HttpError(503, "llm_not_configured", "地图识别服务尚未配置。");
+  await requireCredits(c.env, c.get("user"), "atlas_primary");
   let work = pending.get(key);
   if (!work) {
     work = (async () => {

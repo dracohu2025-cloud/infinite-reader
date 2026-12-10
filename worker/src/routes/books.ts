@@ -4,6 +4,8 @@ import { deleteMindmaps } from './mindmaps';
 import { Hono } from "hono";
 import { z } from "zod";
 import { type AppEnv, requireAuth } from "../auth";
+import { assertShelfQuota, getShelfQuotaLimits } from "../lib/billing";
+import { primaryDatabase } from "../lib/readReplication";
 import { deleteBookIndex, enqueue, requestBibliography } from "../pipeline";
 import { deleteAtlasCache } from "../atlas/cache";
 import { clearBookAgents } from "../agent/client";
@@ -132,6 +134,8 @@ books.post("/", async (c) => {
   if (data.byteLength > max) throw new HttpError(413, "too_large", `File exceeds ${c.env.MAX_UPLOAD_MB} MB`);
   const head = new Uint8Array(data, 0, 4);
   if (!EPUB_MAGIC.every((b, i) => head[i] === b)) throw new HttpError(415, "not_epub", "File is not a valid EPUB (zip) archive");
+  await assertShelfQuota(c.env, user, data.byteLength);
+  const quota = await getShelfQuotaLimits(c.env, user);
 
   const id = newId();
   const fileKey = `users/${user.id}/books/${id}.epub`;
@@ -139,14 +143,34 @@ books.post("/", async (c) => {
   await c.env.BOOKS.put(fileKey, data, { httpMetadata: { contentType: "application/epub+zip" } });
   const t = now();
   const fallbackTitle = title ?? (filename.replace(/\.epub$/i, "").trim() || "Untitled");
-  await c.env.DB.prepare(
-    `INSERT INTO books (id, user_id, title, filename, size_bytes, file_key, status, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'uploaded', ?7, ?7)`,
-  )
-    .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t)
-    .run();
+  const primary = primaryDatabase(c.env.DB);
+  const inserted = quota.enforced
+    ? await primary
+        .prepare(
+          `INSERT INTO books (id, user_id, title, filename, size_bytes, file_key, status, created_at, updated_at)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'uploaded', ?7, ?7
+           WHERE (SELECT COUNT(*) FROM books WHERE user_id = ?2 AND status != 'deleting') + 1 <= ?8
+             AND (SELECT COALESCE(SUM(size_bytes), 0) FROM books WHERE user_id = ?2 AND status != 'deleting') + ?5 <= ?9`,
+        )
+        .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t, quota.maxBooks, quota.maxStorageBytes)
+        .run()
+    : await primary
+        .prepare(
+          `INSERT INTO books (id, user_id, title, filename, size_bytes, file_key, status, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'uploaded', ?7, ?7)`,
+        )
+        .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t)
+        .run();
+
+  if (quota.enforced && inserted.meta.changes !== 1) {
+    c.executionCtx.waitUntil(c.env.BOOKS.delete(fileKey).catch(() => undefined));
+    await assertShelfQuota(c.env, user, data.byteLength);
+    throw new HttpError(403, 'book_limit_reached', 'You have reached your bookshelf limit. Subscribe to Pro for more space.');
+  }
+
   enqueue(c.env, c.executionCtx, [{ type: "parse", bookId: id, fileKey }]);
-  const row = await ownedBook(c, id);
+  const row = await primary.prepare("SELECT * FROM books WHERE id = ?1 AND user_id = ?2").bind(id, user.id).first<BookRow>();
+  if (!row) throw new HttpError(500, "internal_error", "Internal server error");
   c.set("costBookId", id);
   return c.json({ book: summary(row) }, 202);
 });

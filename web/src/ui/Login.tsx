@@ -1,6 +1,7 @@
 import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { t, localeUrl, errorText } from '../i18n'
 import { TERMS_VERSION, TERMS_URL } from '../../../shared/terms'
+import { formatCredits } from '../../../shared/billing'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { authApi } from '../api/auth'
 import { ApiError } from '../api/http'
@@ -190,7 +191,7 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
   onOpenChange?: (open: boolean) => void
   onOpenCosts?: () => void
 }) {
-  const { session, logout, setShowLogin } = useReader()
+  const { session, billing, logout, setShowLogin, openBilling } = useReader()
   const [localOpen, setLocalOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -263,7 +264,18 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
       {menuOpen && (
         <div className="menu" id={menuId}>
           <div className="em">{u.email}</div>
+          {billing && billing.mode !== 'off' && (
+            <div className="account-credits-row">
+              <span>{billing.plan === 'pro' ? t('Pro') : t('Free')}</span>
+              <strong>{formatCredits(billing.credits.total)} {t('Credits')}</strong>
+            </div>
+          )}
           {!embedded && <div className="account-language"><LanguageSwitch /></div>}
+          {billing && billing.mode !== 'off' && (
+            <button type="button" onClick={() => { changeMenu(false); openBilling() }}>
+              {t('Subscription & Credits')}
+            </button>
+          )}
           {u.can_view_cost_debug && onOpenCosts && <button type="button" onClick={() => { changeMenu(false); onOpenCosts() }}>{t("费用 · DEBUG")}</button>}
           <button
             type="button"

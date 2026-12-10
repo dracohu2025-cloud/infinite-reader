@@ -60,6 +60,10 @@ export function makeEnv(extra: Record<string, unknown> = {}) {
   const vectorize = new FakeVectorize();
   const env = {
     ...baseEnv,
+    BILLING_MODE: "off",
+    STRIPE_SECRET_KEY: "",
+    STRIPE_WEBHOOK_SECRET: "",
+    BILLING_BYPASS_EMAILS: "",
     SESSION_SECRET: "test-secret-test-secret-test-secret",
     GOOGLE_CLIENT_ID: "gid",
     GOOGLE_CLIENT_SECRET: "gsecret",
@@ -126,7 +130,7 @@ export class Client {
 }
 
 export async function resetDb() {
-  const tables = ["cost_events", "terms_acceptances", "ai_usage", "chat_messages", "notes", "annotations", "chunks", "books", "login_codes", "sessions", "rate_limits", "users"];
+  const tables = ["invoice_payments", "stripe_events", "credit_ledger", "credit_grants", "subscriptions", "billing_customers", "cost_events", "terms_acceptances", "ai_usage", "chat_messages", "notes", "annotations", "chunks", "books", "login_codes", "sessions", "rate_limits", "users"];
   for (const t of tables) await baseEnv.DB.prepare(`DELETE FROM ${t}`).run();
   const list = await baseEnv.BOOKS.list();
   for (const o of list.objects) await baseEnv.BOOKS.delete(o.key);

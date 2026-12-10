@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { requireAuth, type AppEnv } from '../auth';
 import { enforceRateLimit, HttpError, newId, parseBody } from '../lib/util';
+import { requireCredits } from '../lib/billing';
 import { messageFor, readJob, readState, STALE_AFTER } from '../booklist/jobs';
 import { ownedBook } from './books';
 
@@ -16,6 +17,7 @@ booklists.on(['GET', 'POST'], '/:id/booklist', async c => {
   const previous = await readJob(c.env, book.id), state = await readState(c.env, previous);
   if (c.req.method === 'GET' || state.status === 'ready' || state.status === 'running' || state.status !== 'missing' && !input.retry) return c.json(state);
   if (!c.env.DEEPSEEK_API_KEY || !c.env.INDEX_QUEUE) throw new HttpError(503, 'booklist_unavailable', 'AI service unavailable');
+  await requireCredits(c.env, c.get('user'), 'booklist');
   await enforceRateLimit(c.env.DB, `booklist:minute:${user}`, 3, 60);
   await enforceRateLimit(c.env.DB, `booklist:day:${user}`, 20, 86400);
   const attempt = newId(), started = Date.now();

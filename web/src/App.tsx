@@ -9,6 +9,7 @@ import { Loading, Toast, DropZone, TurnHint, TiltHint } from './ui/Overlays'
 import { Shelf, ShelfUp } from './ui/Shelf'
 import { AccountChip, LoginCard } from './ui/Login'
 import { CostDebugWindow } from './ui/CostDebugWindow'
+import { BillingDialog } from './ui/BillingDialog'
 import { useReader } from './store/useReader'
 
 const ReaderWorkspace = lazy(() => import('./ui/ReaderWorkspace'))
@@ -74,6 +75,7 @@ export default function App() {
       {!error && <Loading />}
       <Toast />
       <CostDebugWindow reading={!!current} open={costsOpen} onClose={() => setCostsOpen(false)} />
+      <BillingDialog />
       <DropZone />
     </div>
   )

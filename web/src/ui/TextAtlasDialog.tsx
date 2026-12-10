@@ -3,6 +3,7 @@ import { excludeTextPlaces, type TextAtlasLocator, type TextAtlasResult } from '
 import type { ReaderScene } from '../engine/scene'
 import { api, ApiError, jsonBody } from '../api/http'
 import { t, errorText, getLocale } from '../i18n'
+import { useReader } from '../store/useReader'
 import './atlas.css'
 import './text-atlas.css'
 
@@ -10,6 +11,10 @@ export function TextAtlasDialog({ bookId, text, locator, scene, onClose, exclude
   bookId: string; text: string; locator?: TextAtlasLocator; scene: ReaderScene | null; onClose: () => void
   excludedPlaceIds?: string[]; onRecognized: (result: TextAtlasResult, present: boolean) => boolean | void
 }) {
+  const billing = useReader((s) => s.billing)
+  const openBilling = useReader((s) => s.openBilling)
+  const refreshBilling = useReader((s) => s.refreshBilling)
+  const aiLocked = billing?.mode === 'enforce' && !billing.canUseAi
   const dialog = useRef<HTMLDialogElement>(null), cancel = useRef<HTMLButtonElement>(null)
   const active = useRef(true), busy = useRef(false)
   const [stage, setStage] = useState<'confirm' | 'loading' | 'result' | 'error'>('confirm')
@@ -58,6 +63,7 @@ export function TextAtlasDialog({ bookId, text, locator, scene, onClose, exclude
       })
       if (active.current) { setResult(response); setStage('result') }
       else onRecognized(response, false)
+      void refreshBilling()
     } catch (e) {
       if (active.current) {
         setError(e instanceof Error ? e.message : t('地图生成失败，请稍后重试。'))
@@ -83,10 +89,15 @@ export function TextAtlasDialog({ bookId, text, locator, scene, onClose, exclude
       <button ref={cancel} className="atlas-close" onClick={close} aria-label={t('关闭地图，返回阅读')}>×</button></header>
     {!map ? <div className="text-atlas-consent">
       {stage === 'confirm' && <>
-        <p>{t('将把所选文字和书名发送给 AI，解析地名并生成阅读地图，会消耗 token。是否继续？')}</p>
+        <p>{aiLocked ? t('Reading Atlas requires a Pro subscription or Credits.') : t('将把所选文字和书名发送给 AI，解析地名并生成阅读地图，会消耗 token。是否继续？')}</p>
         <blockquote>{text}</blockquote>
-        <small>{t('仅在确认后开始。已有结果会直接复用；取消不会发起 AI 请求。')}</small>
-        <div className="text-atlas-actions"><button onClick={close}>{t('取消')}</button><button className="text-atlas-primary" onClick={() => void confirm()}>{t('确认生成')}</button></div>
+        <small>{aiLocked ? t('Subscribe to unlock AI features and generate reading maps.') : t('仅在确认后开始。已有结果会直接复用；取消不会发起 AI 请求。')}</small>
+        <div className="text-atlas-actions">
+          <button onClick={close}>{t('取消')}</button>
+          {aiLocked
+            ? <button className="text-atlas-primary" onClick={() => { close(); openBilling({ tab: 'plans' }) }}>{t('Subscribe to unlock')}</button>
+            : <button className="text-atlas-primary" onClick={() => void confirm()}>{t('确认生成')}</button>}
+        </div>
       </>}
       {stage === 'loading' && <div role="status"><h2>{t('正在生成阅读地图…')}</h2><p>{t('正在解析地名并查询坐标库。关闭窗口不会撤销已开始的 token 消耗，请勿重复生成。')}</p></div>}
       {stage === 'error' && <><p role="alert">{errorText(error)}</p>

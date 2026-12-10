@@ -5,8 +5,10 @@ import { t } from '../i18n/runtime.ts'
 import { DEFAULT_NOTE_FONT, noteFontIdOf, type NoteFontId } from '../book/noteFontCatalog'
 import { readerFontIdOf, quoteFontIdOf, type ReaderFontId, type QuoteFontId } from '../book/fontCatalog'
 import { create } from 'zustand'
-import { ApiError } from '../api/http'
+import { ApiError, onBillingError } from '../api/http'
 import { authApi, type User } from '../api/auth'
+import { billingApi } from '../api/billing'
+import type { BillingStatus } from '../../../shared/billing'
 import {
     JUDOU_DEFAULT_SYMBOL,
     MARK_COLORS,
@@ -79,6 +81,10 @@ interface ReaderState {
   lastKind: MarkKind
   toast: string | null
   session: Session
+  billing: BillingStatus | null
+  billingOpen: boolean
+  billingTab: 'plans' | 'topup' | 'history'
+  billingNotice: string | null
   providers: { email: boolean; google: boolean }
   showLogin: boolean
   authError: string | null
@@ -96,6 +102,9 @@ interface ReaderState {
   logout(): Promise<void>
   goOffline(): void
   setShowLogin(v: boolean): Promise<void>
+  refreshBilling(): Promise<BillingStatus | null>
+  openBilling(opts?: { tab?: 'plans' | 'topup' | 'history'; notice?: string | null }): void
+  closeBilling(): void
   setScene(s: ReaderScene | null): void
   saveReadingProgress(): Promise<void>
   setTilt(rad: number, animate?: boolean): void
@@ -139,7 +148,13 @@ interface ReaderState {
 
 let toastTimer = 0
 let libraryTimer = 0
+let billingTimers: number[] = []
 let localJudouWrite = Promise.resolve()
+
+function clearBillingTimers() {
+  for (const id of billingTimers) window.clearTimeout(id)
+  billingTimers = []
+}
 let noteLayoutVersion = 0
 const noteFontSelections = new Map<string, symbol>()
 /** Read times recorded in this page session, merged over a refresh that may not see them yet. */
@@ -226,6 +241,14 @@ onSyncError((err) => {
   useReader.getState().say(offline ? t("Offline - changes will not sync") : unavailable ? t("Cloud sync is temporarily unavailable. Changes have not reached the server.") : t("Could not sync a change"))
 })
 
+onBillingError((err) => {
+  const st = useReader.getState()
+  if (st.session.status !== 'user') return
+  const tab = err.code === 'insufficient_credits' && st.billing?.plan === 'pro' ? 'topup' : 'plans'
+  st.openBilling({ tab, notice: err.message })
+  void st.refreshBilling()
+})
+
 export const useReader = create<ReaderState>((set, get) => ({
   scene: null,
   library: [],
@@ -253,18 +276,29 @@ export const useReader = create<ReaderState>((set, get) => ({
   lastKind: 'highlight',
   toast: null,
   session: { status: 'checking' },
+  billing: null,
+  billingOpen: false,
+  billingTab: 'plans',
+  billingNotice: null,
   providers: { email: true, google: false },
   showLogin: false,
   authError: null,
   urlLock: 'hold',
 
   async initSession() {
+    clearBillingTimers()
     set({ urlLock: 'hold' })
     const params = new URLSearchParams(location.search)
     const authError = params.get('auth_error')
+    const billingReturn = params.get('billing')
     if (authError) {
       set({ authError, showLogin: true })
       history.replaceState(null, '', location.pathname === '/' ? '/shelf' : location.pathname)
+    } else if (billingReturn === 'success' || billingReturn === 'canceled') {
+      params.delete('billing')
+      params.delete('session_id')
+      const qs = params.toString()
+      history.replaceState(null, '', `${location.pathname}${qs ? '?' + qs : ''}`)
     }
     try {
       if (import.meta.env.VITE_BACKEND === 'local') {
@@ -277,6 +311,19 @@ export const useReader = create<ReaderState>((set, get) => ({
       try {
         const user = await authApi.me(AbortSignal.timeout(8000))
         await get().loggedIn(user)
+        if (billingReturn === 'success') {
+          get().say(t("Payment received! Your Credits are being updated."))
+          // Poll across several intervals so both fast card webhooks and delayed Alipay/WeChat callbacks land cleanly.
+          billingTimers = [1500, 4000, 8500].map((delay) =>
+            window.setTimeout(() => {
+              if (get().session.status !== 'user') return
+              void get().refreshBilling()
+              void get().refreshLibrary()
+            }, delay),
+          )
+        } else if (billingReturn === 'canceled') {
+          get().say(t("Checkout was cancelled."))
+        }
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.code === 'terms_required')) {
           if (err.code === 'terms_required') set({ authError: 'terms_required', showLogin: true })
@@ -389,6 +436,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       loading: pendingBookLoading(),
     })
     try {
+      void get().refreshBilling()
       await get().refreshLibrary()
       await get().resolveRoute()
     } finally {
@@ -397,6 +445,7 @@ export const useReader = create<ReaderState>((set, get) => ({
   },
 
   async logout() {
+    clearBillingTimers()
     await flushStorage().catch(() => undefined)
     await authApi.logout().catch(() => undefined)
     clearSessionReads()
@@ -404,7 +453,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     const providers = await authApi.providers().catch(() => ({ email: true, google: false }))
     setStorageMode('local')
     // The book id stays in the address so the next sign-in can reopen it.
-    set({ session: { status: 'anon' }, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null })
+    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null })
   },
 
   goOffline() {
@@ -425,6 +474,39 @@ export const useReader = create<ReaderState>((set, get) => ({
   async setShowLogin(v) {
     set({ showLogin: v })
     if (v) set({ providers: await authApi.providers().catch(() => ({ email: false, google: false })) })
+  },
+
+  async refreshBilling() {
+    if (get().session.status !== 'user' || getStorageMode() !== 'api') {
+      set({ billing: null })
+      return null
+    }
+    try {
+      const billing = await billingApi.status(AbortSignal.timeout(8000))
+      if (get().session.status === 'user' && billing && typeof billing.mode === 'string' && billing.credits && billing.limits) {
+        set({ billing })
+      }
+      return billing
+    } catch {
+      return null
+    }
+  },
+
+  openBilling(opts = {}) {
+    if (get().session.status !== 'user') {
+      void get().setShowLogin(true)
+      return
+    }
+    set((s) => ({
+      billingOpen: true,
+      billingTab: opts.tab ?? (s.billing?.plan === 'pro' && s.billing.credits.total <= 10 ? 'topup' : 'plans'),
+      billingNotice: opts.notice === undefined ? null : opts.notice,
+    }))
+    void get().refreshBilling()
+  },
+
+  closeBilling() {
+    set({ billingOpen: false, billingNotice: null })
   },
 
   setScene: (scene) => {

@@ -47,8 +47,9 @@ export function AskPanel() {
 }
 
 function BookChat({ current }: { current: CurrentBook }) {
-  const { ask, openAsk, closeAsk, scene, session, showLogin, loading, setShowLogin } = useReader()
+  const { ask, openAsk, closeAsk, scene, session, billing, openBilling, refreshBilling, showLogin, loading, setShowLogin } = useReader()
   const canAsk = session.status === 'user' && getStorageMode() === 'api'
+  const aiLocked = canAsk && billing?.mode === 'enforce' && !billing.canUseAi
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [q, setQ] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -94,6 +95,7 @@ function BookChat({ current }: { current: CurrentBook }) {
     } finally {
       if (abort.current === ctl) { abort.current = null; operation.current = null }
       updateReply((m) => ({ ...m, streaming: false, text: m.text || (ctl.signal.aborted ? t("Response stopped.") : t("No response received. Please try again.")) }))
+      void refreshBilling()
     }
   }
 
@@ -165,6 +167,7 @@ function BookChat({ current }: { current: CurrentBook }) {
   const send = async (question: string) => {
     question = question.trim()
     if (!question || !canAsk || historyStatus !== 'ready' || abort.current) return
+    if (aiLocked) { openBilling({ tab: 'plans' }); return }
     followBottom.current = true
     const replyId = crypto.randomUUID()
     const request = buildRequest(question)
@@ -241,12 +244,13 @@ function BookChat({ current }: { current: CurrentBook }) {
         {canAsk && historyStatus === 'error' && <div className="ask-status" role="alert">{t("Could not load your conversation.")}<button type="button" className="btn small" onClick={() => { setHistoryStatus('loading'); setHistoryAttempt((v) => v + 1) }}>{t("Try again")}</button></div>}
         {(!canAsk || (historyStatus === 'ready' && !msgs.length)) && (
           <div className="ask-welcome">
-            <span className="ask-book-icon"><Icon.book size={28} /></span>
+            <span className="ask-book-icon">{aiLocked ? <Icon.lock size={28} /> : <Icon.book size={28} />}</span>
             <span className="ask-eyebrow">{t('YOUR READING COMPANION')}</span>
-            <h3>{passage ? t("A closer look at the words.") : t("There’s more between the lines.")}</h3>
-            <p>{canAsk ? t("Ask a question, connect ideas, or explore a little further.") : t("Sign in to explore this book with AI and keep your conversations.")}</p>
-            {canAsk ? <div className="quick">{questions.map((s) => <button type="button" key={s} onClick={() => void send(t(s))}><span>{t(s)}</span><Icon.right size={14} /></button>)}</div>
-              : <button type="button" className="btn" onClick={() => void setShowLogin(true)}>{t("Sign in to chat")}</button>}
+            <h3>{aiLocked ? t('Subscribe to unlock AI') : passage ? t("A closer look at the words.") : t("There’s more between the lines.")}</h3>
+            <p>{!canAsk ? t("Sign in to explore this book with AI and keep your conversations.") : aiLocked ? t('AI reading companion requires a Pro subscription or Credits.') : t("Ask a question, connect ideas, or explore a little further.")}</p>
+            {!canAsk ? <button type="button" className="btn" onClick={() => void setShowLogin(true)}>{t("Sign in to chat")}</button>
+              : aiLocked ? <button type="button" className="btn primary" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{t('Subscribe to unlock')}</button>
+              : <div className="quick">{questions.map((s) => <button type="button" key={s} onClick={() => void send(t(s))}><span>{t(s)}</span><Icon.right size={14} /></button>)}</div>}
           </div>
         )}
         {msgs.map((m) => (
@@ -284,6 +288,12 @@ function BookChat({ current }: { current: CurrentBook }) {
         ))}
         </div>
       </div>
+      {aiLocked && msgs.length > 0 && (
+        <div className="ask-locked-banner" role="status">
+          <p>{t('AI reading companion requires a Pro subscription or Credits.')}</p>
+          <button type="button" className="btn primary small" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{t('Subscribe to unlock')}</button>
+        </div>
+      )}
       <form className="ask-composer"
         onSubmit={(e) => {
           e.preventDefault()
@@ -291,9 +301,9 @@ function BookChat({ current }: { current: CurrentBook }) {
         }}
       >
         <label className="sr-only" htmlFor="agent-question">{t("Your question")}</label>
-        <textarea id="agent-question" ref={inputRef} rows={2} maxLength={4000} value={q} disabled={!canAsk || historyStatus !== 'ready'} onChange={(e) => setQ(e.target.value)}
+        <textarea id="agent-question" ref={inputRef} rows={2} maxLength={4000} value={q} disabled={!canAsk || aiLocked || historyStatus !== 'ready'} onChange={(e) => setQ(e.target.value)}
           title={t('Web search is off by default. Explicitly ask “search the web” when needed.')}
-          placeholder={passage ? t("Ask about this passage…") : t("Ask about this book…")}
+          placeholder={aiLocked ? t('Subscribe to unlock AI') : passage ? t("Ask about this passage…") : t("Ask about this book…")}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(q) }
           }} />
@@ -302,7 +312,7 @@ function BookChat({ current }: { current: CurrentBook }) {
             <Icon.stop />
           </button>
         ) : (
-          <button type="submit" className="ib go" disabled={!q.trim() || !canAsk || historyStatus !== 'ready'} title={t("Send")} aria-label={t("Send question")}>
+          <button type="submit" className="ib go" disabled={!q.trim() || !canAsk || aiLocked || historyStatus !== 'ready'} title={t("Send")} aria-label={t("Send question")}>
             <Icon.send />
           </button>
         )}

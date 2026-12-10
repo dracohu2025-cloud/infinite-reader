@@ -7,6 +7,7 @@ import { Icon } from './icons'
 import './booklist.css'
 
 function failureText(code?: string) {
+  if (code === 'insufficient_credits') return t('Credits balance is insufficient. Please subscribe or purchase a credit pack.')
   if (code === 'booklist_truncated') return t('Book list output was incomplete.')
   if (code === 'booklist_evidence_empty') return t('None of the candidate books could be verified against the source.')
   if (code === 'booklist_invalid') return t('The model response could not be verified against the book.')
@@ -19,6 +20,9 @@ function failureText(code?: string) {
 /** Mount keyed by book/account; reading status and reopening never trigger inference. */
 export function BookListPanel({ bookId, available }: { bookId: string; available: boolean }) {
   const canSeeCosts = useReader(s => s.session.status === 'user' && s.session.user.can_view_cost_debug)
+  const billing = useReader(s => s.billing)
+  const openBilling = useReader(s => s.openBilling)
+  const aiLocked = billing?.mode === 'enforce' && !billing.canUseAi
   const [state, setState] = useState<BookListState | null>(available ? null : { status: 'missing' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -44,6 +48,7 @@ export function BookListPanel({ bookId, available }: { bookId: string; available
         if (controller.signal.aborted) return
         setState(value); setError('')
         if (value.status !== 'missing') setRequestError('')
+        if (value.status === 'ready' || (value.status === 'failed' && value.errorCode === 'insufficient_credits')) void useReader.getState().refreshBilling()
         if (value.status === 'running') timer = setTimeout(() => void check(), 5000)
       } catch (e) {
         if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t('Network error'))
@@ -75,9 +80,15 @@ export function BookListPanel({ bookId, available }: { bookId: string; available
     {state?.status === 'missing' && <div className="booklist-empty">
       <Icon.library size={30} />
       <p>{t('Collect the books mentioned in this book, with excerpts for reference.')}</p>
-      <button className="btn primary booklist-extract" disabled={!available || busy} onClick={() => void extract(false)}>
-        <Icon.sparkle size={17} /><span>{busy ? t('Starting extraction…') : t('Extract book list')}<small>{t('Summarize the book titles mentioned in this book')}</small></span>
-      </button>
+      {aiLocked ? (
+        <button className="btn primary booklist-extract" onClick={() => openBilling({ tab: 'plans' })}>
+          <Icon.lock size={17} /><span>{t('Subscribe to unlock')}<small>{t('Book list extraction requires a Pro subscription or Credits.')}</small></span>
+        </button>
+      ) : (
+        <button className="btn primary booklist-extract" disabled={!available || busy} onClick={() => void extract(false)}>
+          <Icon.sparkle size={17} /><span>{busy ? t('Starting extraction…') : t('Extract book list')}<small>{t('Summarize the book titles mentioned in this book')}</small></span>
+        </button>
+      )}
       <p className="hint">{available ? canSeeCosts ? t('Extracts with AI and saves the result. Tokens and cost appear in Cost Debug.') : t('Extracts with AI and saves the result for later.') : t('Sign in and open an uploaded book to extract its book list.')}</p>
     </div>}
     {state?.status === 'running' && <div className="booklist-progress" role="status">

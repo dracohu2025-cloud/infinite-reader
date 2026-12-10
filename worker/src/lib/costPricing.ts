@@ -114,6 +114,65 @@ export function priceAi(r: UsageRow): CostItem {
   return item;
 }
 
+/**
+ * Deterministic peak-rate USD cost used for Credits billing.
+ * Off-peak discounts are intentionally not passed through to avoid time-of-day price swings;
+ * index_embedding is excluded (covered by subscription/shelf policy); unknown usage returns null (never billed).
+ */
+export function billablePeakUsd(r: UsageRow): number | null {
+  if (r.status === 'started' || r.feature === 'index_embedding') return null;
+  let raw: { neurons?: number; search_requests?: number; search_billable_requests?: number } = {};
+  try { raw = JSON.parse(r.raw_usage ?? '{}') ?? {}; } catch { /* unknown */ }
+
+  if (r.feature === 'web_search') {
+    if (r.provider === 'deepseek' && r.requested_model === 'deepseek-search') {
+      if (r.http_status === 200 && raw.search_requests === 1 && (raw.search_billable_requests === 0 || raw.search_billable_requests === 1)) {
+        return raw.search_billable_requests * DEEPSEEK_SEARCH_USD_PER_REQUEST;
+      }
+      return null;
+    }
+    if (r.provider === 'cloudflare' && r.requested_model === 'ceramic') {
+      if (raw.search_requests === 1 && (r.http_status == null || (r.http_status >= 200 && r.http_status < 300))) {
+        return CERAMIC_USD_PER_REQUEST * (1 + CREDIT_PURCHASE_FEE);
+      }
+      return null;
+    }
+    return null;
+  }
+
+  if (r.provider === 'cloudflare' && valid(raw.neurons)) {
+    return raw.neurons * .011 / 1000;
+  }
+
+  const model = (r.response_model ?? r.requested_model).toLowerCase();
+  if (r.provider === 'cloudflare' && model === '@cf/baai/bge-m3') {
+    const input = valid(r.input_tokens) ? r.input_tokens : valid(r.input_characters) ? Math.ceil(r.input_characters / 2) : null;
+    return input === null ? null : input * .0118 / 1e6;
+  }
+
+  if (!valid(r.input_tokens) || !valid(r.output_tokens)) return null;
+  let inputRate: number, cacheRate: number, outputRate: number;
+  if (r.provider === 'cloudflare' && model === '@cf/zai-org/glm-5.3-flash') {
+    inputRate = .15; cacheRate = .03; outputRate = .50;
+  } else if (r.provider === 'deepseek') {
+    if (['deepseek-chat', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash-1017'].includes(model)) {
+      inputRate = .30; cacheRate = .006; outputRate = 1.20;
+    } else if (['deepseek-reasoner', 'deepseek-v4-pro', 'deepseek-v4-pro-0813'].includes(model)) {
+      inputRate = 1.32; cacheRate = .044; outputRate = 3.96;
+    } else {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  if (valid(r.cached_input_tokens) && r.cached_input_tokens > r.input_tokens) return null;
+  const cached = r.cached_input_tokens ?? 0;
+  const miss = r.input_tokens - cached;
+  // Scale rates to exact integer micro-dollars per million tokens so linear combinations avoid float drift.
+  return (miss * Math.round(inputRate * 1000) + cached * Math.round(cacheRate * 1000) + r.output_tokens * Math.round(outputRate * 1000)) / 1e9;
+}
+
 export interface InfraMetrics { requests: number; d1Read: number; d1Written: number; r2A: number; r2B: number; unknown: number }
 export function priceInfra(metrics: InfraMetrics): CostPart[] {
   return [

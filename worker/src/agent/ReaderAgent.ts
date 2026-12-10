@@ -10,12 +10,14 @@ import { LIMITS, READER_PROMPT, messageIds, sse, userPrompt, type AskRequest, ty
 import { requestsWebSearch } from './searchIntent';
 import type { WebSource } from './webSearch';
 import type { RetrievedChunk } from "../rag";
-import { newId, sha256Hex } from "../lib/util";
+import { newId, sha256Hex, HttpError } from "../lib/util";
+import { requireCredits } from "../lib/billing";
 import { visibleAnswer } from "../../../shared/agentText";
 
 const textOf = (m?: AssistantMessage) => m?.content.filter(p => p.type === "text").map(p => p.text).join("") ?? "";
 const failureText = (code?: string) => code === "agent_budget_exhausted"
   ? "This question reached the research limit. Please narrow the question or continue in a new message."
+  : code === "insufficient_credits" ? "Credits balance is insufficient. Please subscribe or purchase a credit pack."
   : code === "history_summary_incomplete" ? "Conversation history could not be fully summarized. Send your question again to resume."
   : code === "book_unavailable" ? "This book is no longer available."
   : code === "ai_usage_unavailable" ? "AI usage could not be saved. Please try again later."
@@ -86,7 +88,15 @@ export class ReaderAgent extends DurableObject<Env> {
     });
   }
   private async reserve(kind: "modelCalls" | "toolCalls", summary = false) {
-    await this.authorized();
+    const scope = await this.authorized();
+    if (kind === "modelCalls") {
+      try {
+        await requireCredits(this.env, { id: scope.userId }, summary ? "ask_summary" : "ask", { minCredits: 0.001 });
+      } catch (err) {
+        if (err instanceof HttpError && err.code === "insufficient_credits") throw new Error("insufficient_credits");
+        throw err;
+      }
+    }
     await this.update(op => {
       if (op.status !== "running") throw new Error("agent_cancelled");
       if (Date.now() >= op.deadline || op[kind] >= (kind === "modelCalls" ? LIMITS.modelCalls : LIMITS.tools)) throw new Error("agent_budget_exhausted");
@@ -118,7 +128,13 @@ export class ReaderAgent extends DurableObject<Env> {
     });
   }
   private async reserveWebSearch(query: string) {
-    await this.authorized();
+    const scope = await this.authorized();
+    try {
+      await requireCredits(this.env, { id: scope.userId }, 'web_search', { minCredits: 0.001 });
+    } catch (err) {
+      if (err instanceof HttpError && err.code === 'insufficient_credits') throw new Error('insufficient_credits');
+      throw err;
+    }
     await this.update(op => {
       if (op.status !== 'running' || Date.now() >= op.deadline) throw new Error('agent_cancelled');
       if (!op.webSearchAllowed || !requestsWebSearch(op.request.question)) throw new Error('web_search_not_authorized');
@@ -185,6 +201,14 @@ export class ReaderAgent extends DurableObject<Env> {
     } else {
       await this.reconcile();
       if (await this.harness.session().busy()) return Response.json({ error: { code: "agent_busy", message: "This conversation is still responding. Please wait or stop it first." } }, { status: 409 });
+      try {
+        await requireCredits(this.env, { id: scope.userId }, "ask");
+      } catch (err) {
+        if (err instanceof HttpError) {
+          return Response.json({ error: { code: err.code, message: err.message, ...err.extra } }, { status: err.status });
+        }
+        throw err;
+      }
       await this.importHistory(scope);
       const models = this.env.DEEPSEEK_ALLOWED_MODELS.split(",").map(s => s.trim());
       const model = request.model && models.includes(request.model) ? request.model : this.env.DEEPSEEK_MODEL;

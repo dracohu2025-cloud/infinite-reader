@@ -1,5 +1,6 @@
 import type { SlidesResult, SlidesState } from '../../../shared/slides';
 import { HttpError } from '../lib/util';
+import { requireCredits } from '../lib/billing';
 import { createCostMeter } from '../lib/costMeter';
 import { slidesSource } from './source';
 import { generateSlideContent, parseSlides, parseSummary } from './generate';
@@ -59,6 +60,7 @@ async function process(env: Env, job: SlidesJob, message: SlidesMessage) {
   const source = await storedSource.json<{ title: string; parts: string[] }>();
   let content = await env.BOOKS.get(key(job, `raw/${part}`)).then(o => o?.json<string>());
   if (!content) {
+    await requireCredits(env, { id: job.user_id }, 'chapter_slides', { minCredits: 0.001 });
     const claim = await env.DB.prepare("UPDATE chapter_slides SET part_started_at = ?, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND status = 'running' AND completed_parts = ? AND part_started_at IS NULL")
       .bind(Date.now(), Date.now(), job.operation_id, job.attempt_id, part).run();
     if (claim.meta.changes !== 1) return;

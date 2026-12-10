@@ -7,11 +7,16 @@ import type { AtlasMapProps } from './AtlasMap'
 import type { AtlasRecognition } from '../../../shared/atlas'
 import { recognizeBookMap } from '../api/atlas'
 import { ApiError } from '../api/http'
+import { useReader } from '../store/useReader'
 import './atlas.css'
 
 export interface AtlasSelection { bookId: string; book: ParsedBook; path: string; map: BookMap | null; canRecognize: boolean }
 
 export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized }: { selection: AtlasSelection; scene: ReaderScene; onClose: () => void; onSignIn: () => void; onRecognized?: (selection: AtlasSelection, map: BookMap) => void }) {
+  const billing = useReader(s => s.billing)
+  const aiLocked = billing?.mode === 'enforce' && !billing.canUseAi
+  const closeRef = useRef(onClose)
+  useLayoutEffect(() => { closeRef.current = onClose }, [onClose])
   const dialog = useRef<HTMLDialogElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const [MapView, setMapView] = useState<ComponentType<AtlasMapProps> | null>(null)
@@ -26,8 +31,9 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
   const [enlarged, setEnlarged] = useState(false)
   const { bookId, book, path, canRecognize } = selection
   const map = result?.map ?? (recognitionAttempt === 0 ? selection.map : null)
+  const effectiveError = recognitionError ?? (aiLocked && canRecognize && !map ? t('Map recognition requires a Pro subscription or Credits.') : null)
   const place = map?.places.find((p) => p.id === selected)
-  const recognizing = !map && !result && !recognitionError && canRecognize
+  const recognizing = !map && !result && !effectiveError && canRecognize
   const needsSignIn = !canRecognize || authRequired
   const title = map?.title ?? t("识别书中地图")
 
@@ -36,7 +42,7 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
   }, [map, selection, onRecognized])
 
   useEffect(() => {
-    if ((selection.map && recognitionAttempt === 0) || !canRecognize) return
+    if ((selection.map && recognitionAttempt === 0) || !canRecognize || aiLocked) return
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 90_000)
     // Strict Mode's first setup is cancelled before it sends a paid inference request.
@@ -44,10 +50,11 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
       if (controller.signal.aborted) return
       try {
         const recognition = await recognizeBookMap(bookId, path, recognitionAttempt > 0, controller.signal)
-        if (!controller.signal.aborted) setResult(recognition)
+        if (!controller.signal.aborted) { setResult(recognition); void useReader.getState().refreshBilling() }
       } catch (error) {
         if (controller.signal.aborted) return
         if (error instanceof ApiError && error.status === 401) setAuthRequired(true)
+        if (error instanceof ApiError && error.status === 402) { closeRef.current(); return }
         setRecognitionError(error instanceof ApiError && error.status === 429
           ? t("识别次数较多，请在 {0} 秒后重试。", error.retryAfter ?? 60)
           : error instanceof ApiError && error.status === 404 ? t("请从书架打开已上传的云端书籍后再识别。")
@@ -57,7 +64,7 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
     const onTimeout = () => setRecognitionError(t("识别等待超时，请稍后重试。"))
     controller.signal.addEventListener('abort', onTimeout)
     return () => { controller.signal.removeEventListener('abort', onTimeout); controller.abort(); clearTimeout(timeout) }
-  }, [selection.map, bookId, path, canRecognize, recognitionAttempt])
+  }, [selection.map, bookId, path, canRecognize, recognitionAttempt, aiLocked])
 
   const retryRecognition = () => {
     if (result?.status === 'not_map') return
@@ -141,10 +148,10 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
         <section className="atlas-viewport" aria-label={t("{0}的交互地球", title)} aria-busy={recognizing}>
           {!map ? <div className="atlas-map-status atlas-recognition-status" role="status">
             <span className={'atlas-orbit' + (recognizing ? ' atlas-recognizing' : '')} aria-hidden>◎</span>
-            <h2>{needsSignIn ? t("登录后，让地图走出书页") : recognizing ? t("正在读懂这张地图") : result?.status === 'not_map' ? t("未识别为地图") : t("暂时无法定位")}</h2>
-            <p>{needsSignIn ? t("自动识别适用于你已上传的云端书籍。") : recognizing ? t("识别区域、读取地名，并匹配城市坐标。") : t(recognitionError ?? result?.message ?? '')}</p>
+            <h2>{needsSignIn ? t("登录后，让地图走出书页") : aiLocked ? t("Subscribe to unlock AI") : recognizing ? t("正在读懂这张地图") : result?.status === 'not_map' ? t("未识别为地图") : t("暂时无法定位")}</h2>
+            <p>{needsSignIn ? t("自动识别适用于你已上传的云端书籍。") : recognizing ? t("识别区域、读取地名，并匹配城市坐标。") : t(effectiveError ?? result?.message ?? '')}</p>
             {recognizing && <small>{t("仅识别这张原图和书名。DeepSeek 无法可靠定位时，会自动尝试 Cloudflare 上的 GLM，可能需要稍久一些。")}</small>}
-            {needsSignIn ? <button onClick={onSignIn}>{t("登录")}</button> : !recognizing && result?.status !== 'not_map' && <button onClick={retryRecognition}>{t("重新识别")}</button>}
+            {needsSignIn ? <button onClick={onSignIn}>{t("登录")}</button> : aiLocked ? <button onClick={() => { onClose(); useReader.getState().openBilling({ tab: 'plans' }) }}>{t("Subscribe to unlock")}</button> : !recognizing && result?.status !== 'not_map' && <button onClick={retryRecognition}>{t("重新识别")}</button>}
           </div> : MapView ? <MapView atlas={map} selected={selected} onSelect={setSelected} /> : <div className="atlas-map-status" role="status">
             <span className="atlas-orbit" aria-hidden>◎</span><p>{mapError ? t("地球组件加载失败。请刷新页面后重新打开地图，已保存的识别结果会保留。") : t("正在展开地球…")}</p>
             {/* Re-importing the same missing hashed URL cannot recover an older page after deployment.

@@ -6,7 +6,9 @@ import { requestLocale, translate } from '../../shared/i18n';
 import { meterAccountRequest } from './lib/costMeter';
 import { readReplication } from './lib/readReplication';
 import { costs } from './routes/costs';
+import { billing, billingWebhook } from './routes/billing';
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { type AppEnv, originCheck } from "./auth";
 import { HttpError } from "./lib/util";
 import { databaseUnavailable } from "./lib/databaseErrors";
@@ -43,6 +45,16 @@ for (const path of Object.keys(PAGES).flatMap((p) => [p, `${p}/`])) {
   );
 }
 
+// Stripe webhooks come from Stripe servers without browser Origin or session cookies;
+// authenticity is enforced via HMAC-SHA256 Stripe-Signature inside the handler.
+app.use("/api/billing/webhook", async (c, next) => {
+  await next();
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
+  c.res.headers.set("x-robots-tag", "noindex, nofollow");
+  c.res.headers.set("x-content-type-options", "nosniff");
+});
+app.route("/api/billing/webhook", billingWebhook);
+
 app.use("/api/*", originCheck);
 app.use("/api/*", async (c, next) => {
   await next();
@@ -55,6 +67,7 @@ app.get("/api/health", (c) => c.json({ ok: true, name: c.env.APP_NAME, time: Dat
 app.use("/api/*", readReplication);
 app.use("/api/*", meterAccountRequest);
 app.route("/api/costs", costs);
+app.route("/api/billing", billing);
 app.route("/api/auth", auth);
 app.route("/api/books", books);
 app.route("/api/books", booklists);
@@ -71,6 +84,10 @@ app.onError((err, c) => {
     const headers: Record<string, string> = {};
     if (err.status === 429 && typeof err.extra?.retryAfter === "number") headers["retry-after"] = String(err.extra.retryAfter);
     return c.json({ error: { code: err.code, message: translate(err.message, requestLocale(c.req.raw)), ...err.extra } }, err.status as 400, headers);
+  }
+  if (err instanceof HTTPException) {
+    const code = err.status === 413 ? "too_large" : "invalid_request";
+    return c.json({ error: { code, message: translate(err.message || "Request rejected", requestLocale(c.req.raw)) } }, err.status);
   }
   console.error(JSON.stringify({ message: "unhandled error", path: c.req.path, error: err instanceof Error ? err.stack : String(err) }));
   if (databaseUnavailable(err)) {

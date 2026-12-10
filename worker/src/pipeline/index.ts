@@ -1,4 +1,5 @@
 import { createCostMeter, unmeteredEnv } from '../lib/costMeter';
+import { canEmbedBooks } from '../lib/billing';
 import { chunkText } from "./chunk";
 import { parseEpub } from "./epub";
 import { newId, now } from "../lib/util";
@@ -58,9 +59,9 @@ async function activeBook(env: Env, bookId: string) {
 }
 
 async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<IndexMessage[]> {
-  const book = await env.DB.prepare("SELECT id, file_key, title, filename FROM books WHERE id = ?1 AND status != 'deleting'")
+  const book = await env.DB.prepare("SELECT id, user_id, file_key, title, filename FROM books WHERE id = ?1 AND status != 'deleting'")
     .bind(bookId)
-    .first<{ id: string; file_key: string; title: string; filename: string | null }>();
+    .first<{ id: string; user_id: string; file_key: string; title: string; filename: string | null }>();
   if (!book) {
     if (fileKey) await env.BOOKS.delete(`${fileKey}.cover`);
     await deleteBookIndex(env, bookId);
@@ -106,8 +107,11 @@ async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<In
       await env.DB.batch(stmts.slice(i, i + STATEMENTS_PER_BATCH));
     }
 
+    const shouldEmbed = await canEmbedBooks(env, book.user_id);
+    const nextStatus = shouldEmbed && rows.length > 0 ? "indexing" : "ready";
+
     await env.DB.prepare(
-      `UPDATE books SET status = 'indexing', error = NULL, title = ?2, author = ?3, language = ?4, description = ?5,
+      `UPDATE books SET status = ?12, error = NULL, title = ?2, author = ?3, language = ?4, description = ?5,
          toc = ?6, cover_key = ?7, chapter_count = ?8, chunk_count = ?9, indexed_chunks = 0, updated_at = ?10,
          bibliography = ?11, bibliography_attempted_at = ?10, bibliography_error = NULL WHERE id = ?1 AND status != 'deleting'`,
     )
@@ -123,9 +127,11 @@ async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<In
         rows.length,
         now(),
         JSON.stringify(parsed.bibliography),
+        nextStatus,
       )
       .run();
 
+    if (!shouldEmbed) return [];
     const msgs: IndexMessage[] = [];
     for (let from = 0; from < rows.length; from += EMBED_BATCH) {
       msgs.push({ type: "embed", bookId, from, to: Math.min(rows.length, from + EMBED_BATCH) });
@@ -237,6 +243,49 @@ export async function requestBibliography(env: Env, ctx: Pick<ExecutionContext, 
     AND (bibliography_attempted_at IS NULL OR bibliography_attempted_at < ?)`)
     .bind(t, bookId, t - 5 * 60 * 1000).run();
   if (claim.meta.changes) enqueue(env, ctx, [{ type: 'metadata', bookId }]);
+}
+
+/** Backfill BGE-M3 embeddings for ready books that skipped vectorization while on the free tier. */
+export async function enqueueUnindexedBooks(
+  env: Env,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+  userId: string,
+  bookId?: string,
+): Promise<number> {
+  if (!(await canEmbedBooks(env, userId))) return 0;
+  const rows = bookId
+    ? await env.DB.prepare(
+        `SELECT id, chunk_count FROM books
+         WHERE id = ?1 AND user_id = ?2 AND status = 'ready' AND chunk_count > 0 AND indexed_chunks < chunk_count`,
+      )
+        .bind(bookId, userId)
+        .all<{ id: string; chunk_count: number }>()
+    : await env.DB.prepare(
+        `SELECT id, chunk_count FROM books
+         WHERE user_id = ?1 AND status = 'ready' AND chunk_count > 0 AND indexed_chunks < chunk_count
+         ORDER BY created_at DESC LIMIT 20`,
+      )
+        .bind(userId)
+        .all<{ id: string; chunk_count: number }>();
+
+  const msgs: IndexMessage[] = [];
+  let queuedBooks = 0;
+  const t = now();
+  for (const b of rows.results) {
+    const claimed = await env.DB.prepare(
+      `UPDATE books SET status = 'indexing', updated_at = ?2
+       WHERE id = ?1 AND status = 'ready' AND indexed_chunks < chunk_count`,
+    )
+      .bind(b.id, t)
+      .run();
+    if (claimed.meta.changes !== 1) continue;
+    queuedBooks++;
+    for (let from = 0; from < b.chunk_count; from += EMBED_BATCH) {
+      msgs.push({ type: "embed", bookId: b.id, from, to: Math.min(b.chunk_count, from + EMBED_BATCH) });
+    }
+  }
+  if (msgs.length > 0) enqueue(env, ctx, msgs);
+  return queuedBooks;
 }
 
 /** Send messages to the queue, or (no queue bound) process them inline under `ctx.waitUntil`. */

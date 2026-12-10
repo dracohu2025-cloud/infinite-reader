@@ -6,6 +6,7 @@ import type { MindmapIndex, MindmapResult, MindmapState } from '../../../shared/
 import { requireAuth, type AppEnv } from '../auth';
 import { ownedBook } from './books';
 import { enforceRateLimit, HttpError, newId, parseBody, sha256Hex } from '../lib/util';
+import { requireCredits } from '../lib/billing';
 import { annotationMindmapSource, mindmapSource } from '../mindmap/source';
 import { generateMindmap } from '../mindmap/generate';
 import { parseMindmapContent, type MindmapOutput } from '../mindmap/output';
@@ -106,6 +107,7 @@ mindmaps.on(['GET', 'POST'], '/:id/mindmap', async c => {
     excerpt = annotationMindmapSource(annotationId, annotation.text);
   }
   if (!c.env.DEEPSEEK_API_KEY) throw new HttpError(503, 'llm_not_configured', '思维导图服务尚未配置。');
+  await requireCredits(c.env, c.get('user'), annotationId !== null ? 'highlight_mindmap' : 'mindmap');
   const operation = newId(), started = Date.now();
   // A durable compare-and-set excludes other requests, tabs and Worker isolates.
   const claim = previous

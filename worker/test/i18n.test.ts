@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { requestLocale, translate } from '../../shared/i18n';
 import messages from '../../shared/messages.json';
 import { Client, makeEnv } from './helpers';
-import { termsBody } from '../src/legal/terms-2026-10-29';
+import { termsBody } from '../src/legal/terms-2026-12-10';
 
 const placeholders = (text: string) => [...new Set(text.match(/\{\d+\}/g) ?? [])].sort();
 describe('bilingual interface catalog', () => {

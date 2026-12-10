@@ -1,6 +1,6 @@
 import { translate, type Locale } from '../../shared/i18n';
 import { aboutZh, privacyZh } from './pages-zh';
-import { termsBody } from './legal/terms-2026-10-29';
+import { termsBody } from './legal/terms-2026-12-10';
 import { seoHead } from '../../shared/seo';
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -84,7 +84,7 @@ export function privacyPage(env: Env, locale: Locale = "en"): string {
     description: locale === "zh-CN" ? `${app} 如何收集、使用和保护你的数据。` : `How ${app} collects, uses and protects your data.`,
     body: locale === "zh-CN" ? privacyZh(app, contact) : `
 <h1>Privacy Policy</h1>
-<p class="meta">Last updated October 30, 2026</p>
+<p class="meta">Last updated December 10, 2026</p>
 <p>This policy explains what ${esc(app)} (“the service”, “we”) collects when you use it, why, and the choices you have. We keep it short because we collect little.</p>
 
 <h2>What we collect</h2>
@@ -93,6 +93,7 @@ export function privacyPage(env: Env, locale: Locale = "en"): string {
   <li><strong>Your content.</strong> The ebooks and other supported files you upload, text extracted from them for search, and the highlights, underlines, sticky notes, reading progress, canvas layout and AI chat history you create.</li>
   <li><strong>Terms acceptance.</strong> Your account ID, the version of the Terms of Use you expressly accept, acceptance and recording timestamps, and sign-in method. We use these records to document the agreement, enforce account access and address disputes; they are kept with your account and removed on account deletion unless applicable law requires retention.</li>
   <li><strong>Usage diagnostics.</strong> AI token/compute usage, request and database/file-operation counts, timestamps, account/book identifiers and estimated costs help you inspect usage and help us operate the service. These diagnostic records do not store additional book passages or prompts.</li>
+  <li><strong>Billing and subscription records.</strong> When paid billing is enabled, we store your Stripe customer ID, subscription plan, period dates and status, Credit grant and consumption ledger records, and payment webhook event identifiers needed to deliver Credits and resolve refunds or disputes. We never receive or store full payment card numbers or Alipay/WeChat account credentials.</li>
   <li><strong>Technical data.</strong> A session cookie that keeps you signed in, a hashed IP address and user-agent stored with the session for security, and standard request logs kept by our infrastructure provider for operations and abuse prevention.</li>
 </ul>
 
@@ -111,6 +112,7 @@ export function privacyPage(env: Env, locale: Locale = "en"): string {
   <li><strong>Cloudflare</strong> hosts the service and stores your data (Workers, D1, R2, Vectorize, Queues), sends sign-in emails, and processes embeddings and fallback map recognition through Workers AI.</li>
   <li><strong>Google</strong> authenticates you if you choose “Sign in with Google”.</li>
   <li><strong>DeepSeek</strong> receives the content described above when you use the AI companion or map recognition, and processes it under its own terms and privacy policy.</li>
+  <li><strong>Stripe</strong> processes checkout sessions, recurring subscriptions, Alipay/WeChat Pay transactions, billing portal sessions, refunds and payment disputes when paid billing is used, under its own terms and privacy policy.</li>
 </ul>
 <p>Only upload books you have the right to use. Your books are private to your account and are not shared with other users.</p>
 
@@ -118,7 +120,7 @@ export function privacyPage(env: Env, locale: Locale = "en"): string {
 <p>We use one essential, HttpOnly session cookie (and a short-lived cookie during Google sign-in). We also save your interface language preference to keep the language consistent between pages. We do not use advertising or analytics cookies.</p>
 
 <h2>Retention and deletion</h2>
-<p>Your data is kept while your account exists. Deleting a book in the app removes its file, extracted text, search index, annotations, notes and chat history. Sign-in sessions expire automatically. To delete your whole account and all associated data, email us at the address below and we will do it promptly.</p>
+<p>Your data is kept while your account exists. Deleting a book in the app removes its file, extracted text, search index, annotations, notes and chat history. Sign-in sessions expire automatically. To delete your whole account and all associated data, email us at the address below and we will do it promptly (except where limited billing, tax, or dispute records must be retained by law).</p>
 
 <h2>Your rights</h2>
 <p>You can ask us to access, correct, export or delete your personal data at any time. If you are in the EEA, UK or a similar jurisdiction you may also have the right to object to or restrict processing and to complain to your data-protection authority.</p>

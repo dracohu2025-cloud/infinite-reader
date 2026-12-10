@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { requireAuth, type AppEnv } from '../auth';
 import { enforceRateLimit, HttpError, newId, parseBody } from '../lib/util';
+import { requireCredits } from '../lib/billing';
 import { key, messageFor, readJob, readState } from '../slides/jobs';
 import { parseSlides, parseSummary } from '../slides/generate';
 import { ownedBook } from './books';
@@ -25,6 +26,7 @@ slides.on(['GET', 'POST'], '/:id/slides', async c => {
   const previous = await readJob(c.env, book.id, user, target), state = await readState(c.env, previous);
   if (c.req.method === 'GET' || state.status === 'ready' || state.status === 'running' || state.status === 'interrupted' || state.status === 'failed' && !input.retry) return c.json(state);
   if (!c.env.DEEPSEEK_API_KEY || !c.env.INDEX_QUEUE) throw new HttpError(503, 'slides_unavailable', 'AI service unavailable');
+  await requireCredits(c.env, c.get('user'), 'chapter_slides');
   await enforceRateLimit(c.env.DB, `slides:minute:${user}`, 3, 60);
   await enforceRateLimit(c.env.DB, `slides:day:${user}`, 20, 86400);
   const attempt = newId(), started = Date.now();

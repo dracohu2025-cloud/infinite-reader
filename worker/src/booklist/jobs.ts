@@ -1,5 +1,6 @@
 import type { BookListResult, BookListState, ReferencedBook } from '../../../shared/booklist';
 import { createCostMeter } from '../lib/costMeter';
+import { requireCredits } from '../lib/billing';
 import { HttpError } from '../lib/util';
 import { parseEpub } from '../pipeline/epub';
 import { extractReferences, mergeReferences, splitBookText, type ReferencePart } from './extract';
@@ -85,6 +86,7 @@ async function processPart(env: Env, job: Job, message: BookListMessage) {
   const part = job.completed_parts;
   const saved = await env.BOOKS.get(key(job, `results/${part}`));
   if (!saved) {
+    await requireCredits(env, { id: job.user_id }, 'booklist', { minCredits: 0.001 });
     // At-most-one paid call per part/attempt, including concurrent queue deliveries.
     const claim = await env.DB.prepare("UPDATE booklists SET part_started_at = ?, updated_at = ? WHERE book_id = ? AND attempt_id = ? AND status = 'running' AND completed_parts = ? AND part_started_at IS NULL")
       .bind(Date.now(), Date.now(), job.book_id, job.attempt_id, part).run();
