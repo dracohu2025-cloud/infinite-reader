@@ -20,7 +20,7 @@ import {
   type BillingSku,
 } from '../../../shared/billing.ts'
 import { ApiError, api, onBillingError, toApiError } from './http.ts'
-import { billingApi } from './billing.ts'
+import { billingApi, formatBillingNotice } from './billing.ts'
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..')
 const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), 'utf8')
@@ -308,6 +308,7 @@ describe('i18n parity for billing UI', () => {
     'web/src/ui/SlidesDialog.tsx',
     'web/src/ui/BookListPanel.tsx',
     'web/src/ui/Shelf.tsx',
+    'web/src/api/billing.ts',
     'web/src/store/useReader.ts',
   ]
   // Pre-existing (present at HEAD, unrelated to billing) zh-only keys with no catalog entry.
@@ -404,6 +405,39 @@ describe('UI wiring contract (source-level guards; no DOM harness exists in this
 
   it('async background dialogs surface insufficient_credits cleanly', () => {
     assert.match(read('web/src/ui/SlidesDialog.tsx'), /errorCode === 'insufficient_credits'/)
-    assert.match(read('web/src/ui/BookListPanel.tsx'), /code === 'insufficient_credits'/)
+    const bookListSrc = read('web/src/ui/BookListPanel.tsx')
+    assert.match(bookListSrc, /code === 'insufficient_credits'/)
+    assert.match(bookListSrc, /FEATURE_ADMISSION_CREDITS\.booklist/)
+    assert.match(bookListSrc, /e instanceof ApiError && e\.code === 'insufficient_credits'/)
+  })
+
+  it('formatBillingNotice surfaces required/available credits for >=1 credit admission failures', () => {
+    const admissionErr = new ApiError(402, 'insufficient_credits', 'Credits balance is insufficient.', undefined, {
+      code: 'insufficient_credits',
+      feature: 'booklist',
+      requiredCredits: 200,
+      availableCredits: 45,
+    })
+    const notice = formatBillingNotice(admissionErr)
+    assert.match(notice, /200/)
+    assert.match(notice, /45/)
+
+    const midStreamErr = new ApiError(402, 'insufficient_credits', 'Fallback message', undefined, {
+      code: 'insufficient_credits',
+      feature: 'booklist',
+      requiredCredits: 0.001,
+      availableCredits: 0,
+    })
+    assert.equal(formatBillingNotice(midStreamErr), 'Fallback message')
+
+    const quotaErr = new ApiError(403, 'book_limit_reached', 'Shelf limit reached')
+    assert.equal(formatBillingNotice(quotaErr), 'Shelf limit reached')
+  })
+
+  it('Shelf distinguishes expired Pro users from never-Pro over-quota free users', () => {
+    const shelfSrc = read('web/src/ui/Shelf.tsx')
+    assert.match(shelfSrc, /Boolean\(billing\?\.subscription\)/)
+    assert.match(shelfSrc, /Your library exceeds the Free plan limit/)
+    assert.match(shelfSrc, /Subscribe to Pro/)
   })
 })

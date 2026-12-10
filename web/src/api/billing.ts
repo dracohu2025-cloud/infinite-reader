@@ -1,5 +1,27 @@
-import type { BillingLedgerItem, BillingSku, BillingStatus, PaymentChannel } from '../../../shared/billing'
-import { api, jsonBody } from './http.ts'
+import {
+  formatCredits,
+  type BillingLedgerItem,
+  type BillingSku,
+  type BillingStatus,
+  type PaymentChannel,
+} from '../../../shared/billing.ts'
+import { t } from '../i18n/runtime.ts'
+import { ApiError, api, jsonBody } from './http.ts'
+
+export function formatBillingNotice(err: ApiError): string {
+  if (err.code === 'insufficient_credits') {
+    const req = typeof err.extra?.requiredCredits === 'number' ? err.extra.requiredCredits : NaN
+    const avail = typeof err.extra?.availableCredits === 'number' ? err.extra.availableCredits : NaN
+    if (Number.isFinite(req) && req >= 1 && Number.isFinite(avail) && avail >= 0) {
+      return t(
+        'This action requires at least {0} Credits (current balance: {1} Credits). Please subscribe or purchase a credit pack.',
+        formatCredits(req),
+        formatCredits(avail),
+      )
+    }
+  }
+  return err.message
+}
 
 export const billingApi = {
   status: (signal?: AbortSignal) => api<BillingStatus>('/billing/status', { signal }),

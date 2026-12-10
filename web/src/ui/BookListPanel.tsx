@@ -1,7 +1,8 @@
 import { useReader } from '../store/useReader'
 import { useEffect, useRef, useState } from 'react'
 import type { BookListState } from '../../../shared/booklist'
-import { api, jsonBody } from '../api/http'
+import { FEATURE_ADMISSION_CREDITS, formatCredits } from '../../../shared/billing'
+import { ApiError, api, jsonBody } from '../api/http'
 import { t } from '../i18n'
 import { Icon } from './icons'
 import './booklist.css'
@@ -23,6 +24,8 @@ export function BookListPanel({ bookId, available }: { bookId: string; available
   const billing = useReader(s => s.billing)
   const openBilling = useReader(s => s.openBilling)
   const aiLocked = billing?.mode === 'enforce' && !billing.canUseAi
+  const minBooklistCredits = FEATURE_ADMISSION_CREDITS.booklist
+  const creditsShort = billing?.mode === 'enforce' && !billing.bypassed && !aiLocked && billing.credits.total < minBooklistCredits
   const [state, setState] = useState<BookListState | null>(available ? null : { status: 'missing' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -67,7 +70,9 @@ export function BookListPanel({ bookId, available }: { bookId: string; available
       const value = await api<BookListState>(path, { method: 'POST', body: jsonBody({ retry }) })
       if (alive.current) setState(value)
     } catch (e) {
-      if (alive.current) setRequestError(e instanceof Error ? e.message : t('Network error'))
+      if (alive.current && !(e instanceof ApiError && e.code === 'insufficient_credits')) {
+        setRequestError(e instanceof Error ? e.message : t('Network error'))
+      }
     } finally {
       submitting.current = false
       if (alive.current) { setBusy(false); setRefresh(n => n + 1) }
@@ -83,6 +88,10 @@ export function BookListPanel({ bookId, available }: { bookId: string; available
       {aiLocked ? (
         <button className="btn primary booklist-extract" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>
           <Icon.lock size={17} /><span>{billing?.plan === 'pro' ? t('Buy Credits') : t('Subscribe to unlock')}<small>{billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('Book list extraction requires a Pro subscription or Credits.')}</small></span>
+        </button>
+      ) : creditsShort && billing ? (
+        <button className="btn primary booklist-extract" onClick={() => openBilling({ tab: billing.plan === 'pro' ? 'topup' : 'plans' })}>
+          <Icon.lock size={17} /><span>{billing.plan === 'pro' ? t('Buy Credits') : t('Get more Credits')}<small>{t('Book list extraction requires at least {0} Credits (you have {1}).', formatCredits(minBooklistCredits), formatCredits(billing.credits.total))}</small></span>
         </button>
       ) : (
         <button className="btn primary booklist-extract" disabled={!available || busy} onClick={() => void extract(false)}>

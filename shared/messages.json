@@ -4094,5 +4094,10 @@
   "Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.": ["你的 Pro 订阅仍在有效期内，但当前可用 Credits 已用完，购买补充包即可继续使用。", "Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue."],
   "Your Pro plan has ended. Existing books remain readable; renew Pro to upload new books.": ["你的 Pro 订阅已到期，现有书籍仍可正常阅读；续费 Pro 后可继续上传新书。", "Your Pro plan has ended. Existing books remain readable; renew Pro to upload new books."],
   "Renew Pro": ["续费 Pro", "Renew Pro"],
-  "Rough guide: 3,200 Credits covers ~300+ AI questions or ~60+ chapter mind maps/slides. Billed in USD; live FX rates apply at checkout.": ["用量参考：每 3,200 Credits 约可用于数百次 AI 伴读问答或数十次章节思维导图/幻灯片生成。以美元结算，人民币标价仅供参考（实际汇率以支付渠道为准）。", "Rough guide: 3,200 Credits covers ~300+ AI questions or ~60+ chapter mind maps/slides. Billed in USD; live FX rates apply at checkout."]
+  "Rough guide: 3,200 Credits covers ~300+ AI questions or ~60+ chapter mind maps/slides. Billed in USD; live FX rates apply at checkout.": ["用量参考：每 3,200 Credits 约可用于数百次 AI 伴读问答或数十次章节思维导图/幻灯片生成。以美元结算，人民币标价仅供参考（实际汇率以支付渠道为准）。", "Rough guide: 3,200 Credits covers ~300+ AI questions or ~60+ chapter mind maps/slides. Billed in USD; live FX rates apply at checkout."],
+  "Get more Credits": ["获取更多 Credits", "Get more Credits"],
+  "Book list extraction requires at least {0} Credits (you have {1}).": ["提取全书书单至少需要 {0} Credits（当前余额 {1}）。", "Book list extraction requires at least {0} Credits (you have {1})."],
+  "This action requires at least {0} Credits (current balance: {1} Credits). Please subscribe or purchase a credit pack.": ["此操作至少需要 {0} Credits（当前余额 {1} Credits），请订阅 Pro 或购买补充包。", "This action requires at least {0} Credits (current balance: {1} Credits). Please subscribe or purchase a credit pack."],
+  "Your library exceeds the Free plan limit ({0} books / {1} MB). Existing books remain readable; subscribe to Pro to upload new books.": ["当前书架已超出 Free 方案上限（{0} 本 / {1} MB），现有书籍仍可正常阅读；订阅 Pro 后可继续上传新书。", "Your library exceeds the Free plan limit ({0} books / {1} MB). Existing books remain readable; subscribe to Pro to upload new books."],
+  "Subscribe to Pro": ["订阅 Pro", "Subscribe to Pro"]
 }

@@ -7,7 +7,7 @@ import { readerFontIdOf, quoteFontIdOf, type ReaderFontId, type QuoteFontId } fr
 import { create } from 'zustand'
 import { ApiError, onBillingError } from '../api/http'
 import { authApi, type User } from '../api/auth'
-import { billingApi } from '../api/billing'
+import { billingApi, formatBillingNotice } from '../api/billing'
 import type { BillingStatus } from '../../../shared/billing'
 import {
     JUDOU_DEFAULT_SYMBOL,
@@ -245,7 +245,7 @@ onBillingError((err) => {
   const st = useReader.getState()
   if (st.session.status !== 'user') return
   const tab = err.code === 'insufficient_credits' && st.billing?.plan === 'pro' ? 'topup' : 'plans'
-  st.openBilling({ tab, notice: err.message })
+  st.openBilling({ tab, notice: formatBillingNotice(err) })
   void st.refreshBilling()
 })
 

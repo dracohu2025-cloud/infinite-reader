@@ -309,6 +309,8 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     billing?.mode === 'enforce' &&
     billing.plan === 'free' &&
     (billing.limits.usedBooks > billing.limits.maxBooks || billing.limits.usedStorageBytes > billing.limits.maxStorageBytes)
+  const hadProSubscription = Boolean(billing?.subscription)
+  const freeMaxMb = billing ? Math.round(billing.limits.maxStorageBytes / (1024 * 1024)) : 100
   const pale = DESK_SURFACES.find((s) => s.id === desk)?.pale
 
   return (
@@ -358,10 +360,20 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             {error && t(error)}
           </div>
         )}
-        {overFreeQuota && (
+        {overFreeQuota && billing && (
           <div className="shelf-quota-notice" role="status">
-            <span>{t('Your Pro plan has ended. Existing books remain readable; renew Pro to upload new books.')}</span>
-            <button type="button" className="btn small" onClick={() => openBilling({ tab: 'plans' })}>{t('Renew Pro')}</button>
+            <span>
+              {hadProSubscription
+                ? t('Your Pro plan has ended. Existing books remain readable; renew Pro to upload new books.')
+                : t(
+                    'Your library exceeds the Free plan limit ({0} books / {1} MB). Existing books remain readable; subscribe to Pro to upload new books.',
+                    billing.limits.maxBooks,
+                    freeMaxMb,
+                  )}
+            </span>
+            <button type="button" className="btn small" onClick={() => openBilling({ tab: 'plans' })}>
+              {hadProSubscription ? t('Renew Pro') : t('Subscribe to Pro')}
+            </button>
           </div>
         )}
         <div ref={listRef} className="shelf-list" role="region" aria-label={t("Books")} tabIndex={0}>
