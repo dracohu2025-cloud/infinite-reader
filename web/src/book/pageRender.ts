@@ -5,7 +5,6 @@ import {
     MARK_COLORS,
     NOTE_TEXT_COLORS,
     PLACE_HIGHLIGHT_FILL,
-    PLACE_HIGHLIGHT_INK,
     hash,
     judouSymbolOf,
     rng,
@@ -341,7 +340,7 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
   }
   c.restore()
 
-  // recognized text-atlas places (cool turquoise wash + crisp teal border & bottom rule below ink)
+  // recognized text-atlas places (quiet 40% bottom-up turquoise wash below ink)
   if (o.placeMarks?.length) {
     c.save()
     c.translate(origin.x, origin.y)
@@ -351,30 +350,19 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
       for (const r of rangeRects(page, pm.locator.start, pm.locator.end)) {
         const size = placeLineFontSize(r.line, pm.locator.start, pm.locator.end, cfg.fontSize)
         const { top, bot } = markBand(r.line, size)
-        const h = bot - top
-        const x0 = r.x0 - 1.8
-        const x1 = r.x1 + 1.8
-        const radius = Math.min(4.5, h * 0.24)
+        const washH = Math.max(3, (bot - top) * 0.4)
+        const washTop = bot - washH
+        const x0 = r.x0 - 1.2
+        const x1 = r.x1 + 1.2
+        const radius = Math.min(3, washH * 0.32)
         c.save()
-        const wash = c.createLinearGradient(0, top, 0, bot)
-        wash.addColorStop(0, PLACE_HIGHLIGHT_FILL + '52')
-        wash.addColorStop(0.5, PLACE_HIGHLIGHT_FILL + '66')
-        wash.addColorStop(1, PLACE_HIGHLIGHT_FILL + '59')
+        const wash = c.createLinearGradient(0, washTop, 0, bot)
+        wash.addColorStop(0, PLACE_HIGHLIGHT_FILL + '4a')
+        wash.addColorStop(0.55, PLACE_HIGHLIGHT_FILL + '63')
+        wash.addColorStop(1, PLACE_HIGHLIGHT_FILL + '5c')
         c.fillStyle = wash
-        roundedRectPath(c, x0, top, Math.max(2, x1 - x0), h, radius)
+        roundedRectPath(c, x0, washTop, Math.max(2, x1 - x0), washH, radius)
         c.fill()
-        c.strokeStyle = PLACE_HIGHLIGHT_INK
-        c.globalAlpha = 0.34
-        c.lineWidth = Math.max(0.9, size * 0.042)
-        c.stroke()
-        c.globalAlpha = 0.85
-        c.lineWidth = Math.max(1.3, size * 0.068)
-        c.lineCap = 'round'
-        const underlineY = r.line.y + r.line.baseline + Math.max(3.6, size * 0.17)
-        c.beginPath()
-        c.moveTo(x0 + 1.5, underlineY)
-        c.lineTo(x1 - 1.5, underlineY)
-        c.stroke()
         c.restore()
       }
     }

@@ -323,10 +323,11 @@ export class TextLayer {
       if (!last) continue
       const size = placeLineFontSize(last.line, pm.locator.start, pm.locator.end, this.cfg.fontSize)
       const band = markBand(last.line, size)
-      const badgeSize = Math.max(17, Math.min(25, size * 0.84))
+      const badgeSize = Math.max(12.5, Math.min(18, size * 0.6))
       const maxLocalX = this.cfg.pageW - o.x - badgeSize - 2
-      const x = Math.max(0, Math.min(last.x1 - badgeSize * 0.34, maxLocalX))
-      const y = Math.max(-o.y + 2, band.top - badgeSize * 0.72)
+      const x = Math.max(0, Math.min(last.x1 - badgeSize * 0.28, maxLocalX))
+      const maxLocalY = this.cfg.pageH - o.y - badgeSize - 2
+      const y = Math.min(maxLocalY, band.bot - badgeSize * 0.24)
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'text-place-pin'
