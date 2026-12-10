@@ -3,7 +3,7 @@ import { z } from "zod";
 import { type AppEnv, requireAuth } from "../auth";
 import { HttpError, enforceRateLimit, parseBody } from "../lib/util";
 import { ownedBook } from "./books";
-import { billingMode, requireCredits } from "../lib/billing";
+import { effectiveBillingMode, requireCredits } from "../lib/billing";
 import { enqueueUnindexedBooks } from "../pipeline";
 import { askSchema } from "../agent/protocol";
 import { agentRequest } from "../agent/client";
@@ -17,7 +17,7 @@ ask.post("/", async c => {
   c.set("costBookId", book.id);
   if (!c.env.DEEPSEEK_API_KEY) throw new HttpError(503, "llm_not_configured", "DEEPSEEK_API_KEY is not set");
   const user = c.get("user");
-  if (billingMode(c.env) === "enforce") {
+  if (effectiveBillingMode(c.env, user.email) === "enforce") {
     const existingOp = await c.env.DB.prepare("SELECT 1 AS x FROM ai_usage WHERE operation_id = ?1 AND user_id = ?2 LIMIT 1")
       .bind(body.operationId, user.id)
       .first();

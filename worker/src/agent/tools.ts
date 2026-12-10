@@ -7,7 +7,7 @@ import { searchWeb, supportedSearchQuery, type WebSource } from './webSearch';
 export interface ReaderToolsHost {
   env: Env;
   operation(): Promise<Operation>;
-  beforeTool(): Promise<Operation>;
+  beforeTool(toolName?: string): Promise<Operation>;
   sources(chunks: RetrievedChunk[]): Promise<BookCitation[]>;
   reserveWebSearch(query: string): Promise<Operation>;
   webSources(sources: WebSource[]): Promise<WebCitation[]>;
@@ -38,7 +38,7 @@ export function readingTools(host: ReaderToolsHost): Extension {
       name: "search_book", description: "Search this book for passages relevant to a focused question. Uses semantic retrieval; cite returned source numbers. Try a more specific query if evidence is insufficient.",
       parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 2000 }) }), replay: "safe",
       execute: async ({ query }, _api, context) => {
-        const op = await host.beforeTool(); context.abortSignal?.throwIfAborted();
+        const op = await host.beforeTool("search_book"); context.abortSignal?.throwIfAborted();
         try {
           const chunks = await retrieveChunks(host.env, op.bookId, query, { operationId: op.id, userId: op.userId, bookId: op.bookId }, op.request.topK);
           context.abortSignal?.throwIfAborted();

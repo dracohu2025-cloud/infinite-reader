@@ -22,6 +22,7 @@ import { primaryDatabase } from '../lib/readReplication';
 import {
   createCheckoutSession,
   createPortalSession,
+  fetchCheckoutSession,
   fetchInvoicePaymentIntent,
   fetchInvoicesByPaymentIntent,
   planCodeFromInterval,
@@ -89,6 +90,52 @@ billing.post('/portal', bodyLimit({ maxSize: 4096, onError: rejectTooLarge }), a
   return c.json(await createPortalSession(c.env, user.id, returnUrl));
 });
 
+billing.post('/sync-session', bodyLimit({ maxSize: 4096, onError: rejectTooLarge }), async (c) => {
+  if (billingMode(c.env) === 'off') throw new HttpError(400, 'billing_disabled', 'Billing is not enabled on this deployment.');
+  if (!stripeConfigured(c.env)) throw new HttpError(503, 'billing_not_configured', 'Billing service is not configured.');
+  const user = c.get('user');
+  const db = primaryDatabase(c.env.DB);
+  await enforceRateLimit(db, `billing:sync:${user.id}`, 15, 60);
+  const body = await parseBody(
+    c,
+    z.object({ sessionId: z.string().regex(/^cs_[A-Za-z0-9_]{8,128}$/) }).strict(),
+  );
+
+  const sessionObj = await fetchCheckoutSession(c.env, body.sessionId);
+  const meta = rec(sessionObj.metadata);
+  const sessionUserId = str(meta.user_id) ?? str(sessionObj.client_reference_id);
+  if (!sessionUserId || sessionUserId !== user.id) {
+    throw new HttpError(404, 'not_found', 'Checkout session not found.');
+  }
+
+  const paymentStatus = str(sessionObj.payment_status);
+  const t = now();
+  let syncStatus: 'synced' | 'pending' = 'pending';
+  if (paymentStatus === 'paid') {
+    const mode = str(sessionObj.mode);
+    const sku = str(meta.sku);
+    if (mode === 'subscription') {
+      const expandedInvoice = rec(sessionObj.invoice);
+      if (str(expandedInvoice.id) && str(expandedInvoice.status) === 'paid') {
+        const res = await fulfillPaidInvoice(c.env, db, c.executionCtx, expandedInvoice, t, {
+          fallbackUserId: user.id,
+          fallbackPlanCode: isPlanCode(sku) ? sku : null,
+          fallbackSubId: str(sessionObj.subscription),
+        });
+        if (res === 'processed') syncStatus = 'synced';
+      }
+    } else {
+      const res = await fulfillPaidCheckoutSession(c.env, db, c.executionCtx, sessionObj, t);
+      if (res === 'processed') syncStatus = 'synced';
+    }
+  }
+
+  return c.json({
+    status: syncStatus,
+    billing: await getBillingStatus(c.env, user),
+  });
+});
+
 // ---- Stripe Webhook (mounted before originCheck & requireAuth) ------------
 
 export const billingWebhook = new Hono<AppEnv>();
@@ -147,6 +194,198 @@ function mapStripeSubStatus(raw: string | null): 'active' | 'past_due' | 'cancel
   return 'expired';
 }
 
+async function fulfillPaidCheckoutSession(
+  env: Env,
+  db: D1Database,
+  ctx: Pick<ExecutionContext, 'waitUntil'>,
+  obj: Record<string, unknown>,
+  t: number,
+): Promise<'processed' | 'ignored'> {
+  const paymentStatus = str(obj.payment_status);
+  const sessionId = str(obj.id);
+  const customerId = str(obj.customer);
+  const paymentIntentId = str(obj.payment_intent);
+  const meta = rec(obj.metadata);
+  const sku = str(meta.sku);
+  const mode = str(meta.billing_mode);
+  let userId = str(meta.user_id) ?? str(obj.client_reference_id);
+  if (!userId && customerId) userId = await resolveUserIdByCustomer(db, customerId);
+
+  if (userId && customerId && (await userExists(db, userId))) {
+    await db
+      .prepare('INSERT OR IGNORE INTO billing_customers (user_id, stripe_customer_id, created_at) VALUES (?1, ?2, ?3)')
+      .bind(userId, customerId, t)
+      .run();
+  }
+
+  if (!sessionId || !userId || !isBillingSku(sku) || paymentStatus !== 'paid' || !(await userExists(db, userId))) {
+    return 'ignored';
+  }
+  if (mode === 'topup' || BILLING_CATALOG[sku].kind === 'topup') {
+    const spec = BILLING_CATALOG[sku];
+    await grantCredits(db, {
+      userId,
+      kind: 'topup',
+      sourceRef: `cs:${sessionId}`,
+      paymentIntentId,
+      credits: spec.credits,
+      startsAt: t,
+      expiresAt: null,
+    });
+    await enqueueUnindexedBooks(env, ctx, userId);
+    return 'processed';
+  }
+  if (mode === 'prepaid_pass' && isPlanCode(sku)) {
+    await activatePrepaidPass(db, {
+      userId,
+      planCode: sku,
+      checkoutSessionId: sessionId,
+      paymentIntentId,
+    });
+    await enqueueUnindexedBooks(env, ctx, userId);
+    return 'processed';
+  }
+  // Recurring card subscriptions are fulfilled by invoice.paid so renewals share one idempotent path.
+  return 'ignored';
+}
+
+async function fulfillPaidInvoice(
+  env: Env,
+  db: D1Database,
+  ctx: Pick<ExecutionContext, 'waitUntil'>,
+  obj: Record<string, unknown>,
+  t: number,
+  fallbacks: { fallbackUserId?: string | null; fallbackPlanCode?: PlanCode | null; fallbackSubId?: string | null } = {},
+): Promise<'processed' | 'ignored'> {
+  const invoiceId = str(obj.id);
+  const customerId = str(obj.customer);
+  let paymentIntentId = str(obj.payment_intent);
+  const paymentsList = Array.isArray(rec(obj.payments).data) ? (rec(obj.payments).data as unknown[]) : [];
+  if (!paymentIntentId) {
+    for (const p of paymentsList) {
+      const pi = str(rec(rec(p).payment).payment_intent);
+      if (pi) {
+        paymentIntentId = pi;
+        break;
+      }
+    }
+  }
+  const parent = rec(obj.parent);
+  const parentSub = rec(parent.subscription_details);
+  const legacySubDetails = rec(obj.subscription_details);
+  const stripeSubId = str(obj.subscription) ?? str(parentSub.subscription) ?? fallbacks.fallbackSubId ?? null;
+  const lines = Array.isArray(rec(obj.lines).data) ? (rec(obj.lines).data as unknown[]) : [];
+  const primaryLine = pickSubscriptionLine(lines);
+  const lineMeta = rec(primaryLine.metadata);
+  const subMeta = { ...lineMeta, ...rec(legacySubDetails.metadata), ...rec(parentSub.metadata) };
+
+  if (!invoiceId || !stripeSubId) return 'ignored';
+
+  let userId = str(subMeta.user_id) ?? fallbacks.fallbackUserId ?? (await resolveUserIdByCustomer(db, customerId));
+  if (!userId) {
+    const existingSub = await db
+      .prepare('SELECT user_id FROM subscriptions WHERE stripe_subscription_id = ?1')
+      .bind(stripeSubId)
+      .first<{ user_id: string }>();
+    userId = existingSub?.user_id ?? null;
+  }
+
+  const priceObj = rec(primaryLine.price ?? rec(primaryLine.pricing).price_details);
+  const priceId = str(priceObj.id) ?? str(priceObj.price);
+  const recurring = rec(priceObj.recurring ?? primaryLine.plan);
+  const rawPlan = str(subMeta.plan_code);
+  const planCode: PlanCode | null =
+    planCodeFromStripePrice(env, priceId) ??
+    planCodeFromInterval(str(recurring.interval) ?? undefined, num(recurring.interval_count) ?? undefined) ??
+    (isPlanCode(rawPlan) ? rawPlan : null) ??
+    fallbacks.fallbackPlanCode ??
+    null;
+
+  if (!userId || !planCode || !(await userExists(db, userId))) return 'ignored';
+
+  if (!paymentIntentId) {
+    const linked = await db
+      .prepare('SELECT payment_intent_id FROM invoice_payments WHERE invoice_id = ?1')
+      .bind(invoiceId)
+      .first<{ payment_intent_id: string }>();
+    paymentIntentId = linked?.payment_intent_id ?? null;
+  }
+  const amountPaid = num(obj.amount_paid);
+  if (!paymentIntentId && stripeConfigured(env) && amountPaid !== null && amountPaid > 0) {
+    paymentIntentId = await fetchInvoicePaymentIntent(env, invoiceId).catch(() => null);
+    if (paymentIntentId) {
+      await db
+        .prepare('INSERT OR IGNORE INTO invoice_payments (invoice_id, payment_intent_id, created_at) VALUES (?1, ?2, ?3)')
+        .bind(invoiceId, paymentIntentId, t)
+        .run();
+    }
+  }
+
+  const spec = BILLING_CATALOG[planCode];
+  const period = rec(primaryLine.period);
+  const pStartSec = num(period.start);
+  const pEndSec = num(period.end);
+  const periodStart = pStartSec ? pStartSec * 1000 : t;
+  const periodEnd = pEndSec && pEndSec * 1000 > periodStart ? pEndSec * 1000 : periodStart + spec.durationDays * DAY_MS;
+
+  if (customerId) {
+    await db
+      .prepare('INSERT OR IGNORE INTO billing_customers (user_id, stripe_customer_id, created_at) VALUES (?1, ?2, ?3)')
+      .bind(userId, customerId, t)
+      .run();
+  }
+
+  const existing = await db
+    .prepare('SELECT id FROM subscriptions WHERE stripe_subscription_id = ?1')
+    .bind(stripeSubId)
+    .first<{ id: string }>();
+  let subRowId: string;
+  if (existing) {
+    subRowId = existing.id;
+    // Guard against out-of-order older invoices rolling back a newer subscription period.
+    await db
+      .prepare(
+        `UPDATE subscriptions
+         SET plan_code = CASE WHEN ?4 >= current_period_end THEN ?2 ELSE plan_code END,
+             status = CASE WHEN ?4 >= current_period_end THEN 'active' ELSE status END,
+             current_period_start = CASE WHEN ?4 >= current_period_end THEN ?3 ELSE current_period_start END,
+             current_period_end = MAX(current_period_end, ?4),
+             updated_at = ?5
+         WHERE id = ?1`,
+      )
+      .bind(existing.id, planCode, periodStart, periodEnd, t)
+      .run();
+  } else {
+    const insertedId = newId();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO subscriptions
+         (id, user_id, plan_code, billing_mode, stripe_subscription_id, status, current_period_start, current_period_end, cancel_at_period_end, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'stripe_subscription', ?4, 'active', ?5, ?6, 0, ?7, ?7)`,
+      )
+      .bind(insertedId, userId, planCode, stripeSubId, periodStart, periodEnd, t)
+      .run();
+    const saved = await db
+      .prepare('SELECT id FROM subscriptions WHERE stripe_subscription_id = ?1')
+      .bind(stripeSubId)
+      .first<{ id: string }>();
+    subRowId = saved?.id ?? insertedId;
+  }
+
+  await grantCredits(db, {
+    userId,
+    kind: 'subscription',
+    sourceRef: `inv:${invoiceId}`,
+    subscriptionId: subRowId,
+    paymentIntentId,
+    credits: spec.credits,
+    startsAt: Math.min(t, periodStart),
+    expiresAt: periodEnd,
+  });
+  await enqueueUnindexedBooks(env, ctx, userId);
+  return 'processed';
+}
+
 billingWebhook.post('/', bodyLimit({ maxSize: 256 * 1024, onError: rejectTooLarge }), async (c) => {
   const secret = c.env.STRIPE_WEBHOOK_SECRET?.trim();
   if (!secret) throw new HttpError(503, 'billing_not_configured', 'Webhook secret is not configured.');
@@ -197,173 +436,9 @@ billingWebhook.post('/', bodyLimit({ maxSize: 256 * 1024, onError: rejectTooLarg
   let finalStatus: 'processed' | 'ignored' = 'processed';
   try {
     if (eventType === 'checkout.session.completed' || eventType === 'checkout.session.async_payment_succeeded') {
-      const paymentStatus = str(obj.payment_status);
-      const sessionId = str(obj.id);
-      const customerId = str(obj.customer);
-      const paymentIntentId = str(obj.payment_intent);
-      const meta = rec(obj.metadata);
-      const sku = str(meta.sku);
-      const mode = str(meta.billing_mode);
-      let userId = str(meta.user_id) ?? str(obj.client_reference_id);
-      if (!userId && customerId) userId = await resolveUserIdByCustomer(db, customerId);
-
-      if (userId && customerId && (await userExists(db, userId))) {
-        await db
-          .prepare('INSERT OR IGNORE INTO billing_customers (user_id, stripe_customer_id, created_at) VALUES (?1, ?2, ?3)')
-          .bind(userId, customerId, t)
-          .run();
-      }
-
-      if (!sessionId || !userId || !isBillingSku(sku) || paymentStatus !== 'paid' || !(await userExists(db, userId))) {
-        finalStatus = 'ignored';
-      } else if (mode === 'topup' || BILLING_CATALOG[sku].kind === 'topup') {
-        const spec = BILLING_CATALOG[sku];
-        await grantCredits(db, {
-          userId,
-          kind: 'topup',
-          sourceRef: `cs:${sessionId}`,
-          paymentIntentId,
-          credits: spec.credits,
-          startsAt: t,
-          expiresAt: null,
-        });
-        await enqueueUnindexedBooks(c.env, c.executionCtx, userId);
-      } else if (mode === 'prepaid_pass' && isPlanCode(sku)) {
-        await activatePrepaidPass(db, {
-          userId,
-          planCode: sku,
-          checkoutSessionId: sessionId,
-          paymentIntentId,
-        });
-        await enqueueUnindexedBooks(c.env, c.executionCtx, userId);
-      } else {
-        // Recurring card subscriptions are fulfilled by invoice.paid so renewals share one idempotent path.
-        finalStatus = 'ignored';
-      }
+      finalStatus = await fulfillPaidCheckoutSession(c.env, db, c.executionCtx, obj, t);
     } else if (eventType === 'invoice.paid') {
-      const invoiceId = str(obj.id);
-      const customerId = str(obj.customer);
-      let paymentIntentId = str(obj.payment_intent);
-      const paymentsList = Array.isArray(rec(obj.payments).data) ? (rec(obj.payments).data as unknown[]) : [];
-      if (!paymentIntentId) {
-        for (const p of paymentsList) {
-          const pi = str(rec(rec(p).payment).payment_intent);
-          if (pi) {
-            paymentIntentId = pi;
-            break;
-          }
-        }
-      }
-      const parent = rec(obj.parent);
-      const parentSub = rec(parent.subscription_details);
-      const legacySubDetails = rec(obj.subscription_details);
-      const stripeSubId = str(obj.subscription) ?? str(parentSub.subscription);
-      const lines = Array.isArray(rec(obj.lines).data) ? (rec(obj.lines).data as unknown[]) : [];
-      const primaryLine = pickSubscriptionLine(lines);
-      const lineMeta = rec(primaryLine.metadata);
-      const subMeta = { ...lineMeta, ...rec(legacySubDetails.metadata), ...rec(parentSub.metadata) };
-
-      if (!invoiceId || !stripeSubId) {
-        finalStatus = 'ignored';
-      } else {
-        let userId = str(subMeta.user_id) ?? (await resolveUserIdByCustomer(db, customerId));
-        if (!userId) {
-          const existingSub = await db
-            .prepare('SELECT user_id FROM subscriptions WHERE stripe_subscription_id = ?1')
-            .bind(stripeSubId)
-            .first<{ user_id: string }>();
-          userId = existingSub?.user_id ?? null;
-        }
-
-        const priceObj = rec(primaryLine.price ?? rec(primaryLine.pricing).price_details);
-        const priceId = str(priceObj.id) ?? str(priceObj.price);
-        const recurring = rec(priceObj.recurring ?? primaryLine.plan);
-        const rawPlan = str(subMeta.plan_code);
-        const planCode: PlanCode | null =
-          planCodeFromStripePrice(c.env, priceId) ??
-          planCodeFromInterval(str(recurring.interval) ?? undefined, num(recurring.interval_count) ?? undefined) ??
-          (isPlanCode(rawPlan) ? rawPlan : null);
-
-        if (!userId || !planCode || !(await userExists(db, userId))) {
-          finalStatus = 'ignored';
-        } else {
-          if (!paymentIntentId) {
-            const linked = await db
-              .prepare('SELECT payment_intent_id FROM invoice_payments WHERE invoice_id = ?1')
-              .bind(invoiceId)
-              .first<{ payment_intent_id: string }>();
-            paymentIntentId = linked?.payment_intent_id ?? null;
-          }
-          const amountPaid = num(obj.amount_paid);
-          if (!paymentIntentId && stripeConfigured(c.env) && amountPaid !== null && amountPaid > 0) {
-            paymentIntentId = await fetchInvoicePaymentIntent(c.env, invoiceId).catch(() => null);
-            if (paymentIntentId) {
-              await db
-                .prepare('INSERT OR IGNORE INTO invoice_payments (invoice_id, payment_intent_id, created_at) VALUES (?1, ?2, ?3)')
-                .bind(invoiceId, paymentIntentId, t)
-                .run();
-            }
-          }
-
-          const spec = BILLING_CATALOG[planCode];
-          const period = rec(primaryLine.period);
-          const pStartSec = num(period.start);
-          const pEndSec = num(period.end);
-          const periodStart = pStartSec ? pStartSec * 1000 : t;
-          const periodEnd = pEndSec && pEndSec * 1000 > periodStart ? pEndSec * 1000 : periodStart + spec.durationDays * DAY_MS;
-
-          if (customerId) {
-            await db
-              .prepare('INSERT OR IGNORE INTO billing_customers (user_id, stripe_customer_id, created_at) VALUES (?1, ?2, ?3)')
-              .bind(userId, customerId, t)
-              .run();
-          }
-
-          const existing = await db
-            .prepare('SELECT id FROM subscriptions WHERE stripe_subscription_id = ?1')
-            .bind(stripeSubId)
-            .first<{ id: string }>();
-          let subRowId: string;
-          if (existing) {
-            subRowId = existing.id;
-            // Guard against out-of-order older invoices rolling back a newer subscription period.
-            await db
-              .prepare(
-                `UPDATE subscriptions
-                 SET plan_code = CASE WHEN ?4 >= current_period_end THEN ?2 ELSE plan_code END,
-                     status = CASE WHEN ?4 >= current_period_end THEN 'active' ELSE status END,
-                     current_period_start = CASE WHEN ?4 >= current_period_end THEN ?3 ELSE current_period_start END,
-                     current_period_end = MAX(current_period_end, ?4),
-                     updated_at = ?5
-                 WHERE id = ?1`,
-              )
-              .bind(existing.id, planCode, periodStart, periodEnd, t)
-              .run();
-          } else {
-            subRowId = newId();
-            await db
-              .prepare(
-                `INSERT INTO subscriptions
-                 (id, user_id, plan_code, billing_mode, stripe_subscription_id, status, current_period_start, current_period_end, cancel_at_period_end, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, 'stripe_subscription', ?4, 'active', ?5, ?6, 0, ?7, ?7)`,
-              )
-              .bind(subRowId, userId, planCode, stripeSubId, periodStart, periodEnd, t)
-              .run();
-          }
-
-          await grantCredits(db, {
-            userId,
-            kind: 'subscription',
-            sourceRef: `inv:${invoiceId}`,
-            subscriptionId: subRowId,
-            paymentIntentId,
-            credits: spec.credits,
-            startsAt: Math.min(t, periodStart),
-            expiresAt: periodEnd,
-          });
-          await enqueueUnindexedBooks(c.env, c.executionCtx, userId);
-        }
-      }
+      finalStatus = await fulfillPaidInvoice(c.env, db, c.executionCtx, obj, t);
     } else if (eventType === 'invoice_payment.paid') {
       const invoiceId = str(obj.invoice);
       const paymentIntentId = str(rec(obj.payment).payment_intent);

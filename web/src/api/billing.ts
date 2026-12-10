@@ -14,4 +14,9 @@ export const billingApi = {
     api<{ url: string; sessionId: string }>('/billing/checkout', { method: 'POST', body: jsonBody(body) }),
   portal: (returnPath?: string) =>
     api<{ url: string }>('/billing/portal', { method: 'POST', body: jsonBody({ returnPath }) }),
+  syncSession: (sessionId: string) =>
+    api<{ status: 'synced' | 'pending'; billing: BillingStatus }>('/billing/sync-session', {
+      method: 'POST',
+      body: jsonBody({ sessionId }),
+    }),
 }

@@ -148,10 +148,10 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
         <section className="atlas-viewport" aria-label={t("{0}的交互地球", title)} aria-busy={recognizing}>
           {!map ? <div className="atlas-map-status atlas-recognition-status" role="status">
             <span className={'atlas-orbit' + (recognizing ? ' atlas-recognizing' : '')} aria-hidden>◎</span>
-            <h2>{needsSignIn ? t("登录后，让地图走出书页") : aiLocked ? t("Subscribe to unlock AI") : recognizing ? t("正在读懂这张地图") : result?.status === 'not_map' ? t("未识别为地图") : t("暂时无法定位")}</h2>
+            <h2>{needsSignIn ? t("登录后，让地图走出书页") : aiLocked ? (billing?.plan === 'pro' ? t("Out of Credits") : t("Subscribe to unlock AI")) : recognizing ? t("正在读懂这张地图") : result?.status === 'not_map' ? t("未识别为地图") : t("暂时无法定位")}</h2>
             <p>{needsSignIn ? t("自动识别适用于你已上传的云端书籍。") : recognizing ? t("识别区域、读取地名，并匹配城市坐标。") : t(effectiveError ?? result?.message ?? '')}</p>
             {recognizing && <small>{t("仅识别这张原图和书名。DeepSeek 无法可靠定位时，会自动尝试 Cloudflare 上的 GLM，可能需要稍久一些。")}</small>}
-            {needsSignIn ? <button onClick={onSignIn}>{t("登录")}</button> : aiLocked ? <button onClick={() => { onClose(); useReader.getState().openBilling({ tab: 'plans' }) }}>{t("Subscribe to unlock")}</button> : !recognizing && result?.status !== 'not_map' && <button onClick={retryRecognition}>{t("重新识别")}</button>}
+            {needsSignIn ? <button onClick={onSignIn}>{t("登录")}</button> : aiLocked ? <button onClick={() => { onClose(); useReader.getState().openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' }) }}>{billing?.plan === 'pro' ? t("Buy Credits") : t("Subscribe to unlock")}</button> : !recognizing && result?.status !== 'not_map' && <button onClick={retryRecognition}>{t("重新识别")}</button>}
           </div> : MapView ? <MapView atlas={map} selected={selected} onSelect={setSelected} /> : <div className="atlas-map-status" role="status">
             <span className="atlas-orbit" aria-hidden>◎</span><p>{mapError ? t("地球组件加载失败。请刷新页面后重新打开地图，已保存的识别结果会保留。") : t("正在展开地球…")}</p>
             {/* Re-importing the same missing hashed URL cannot recover an older page after deployment.

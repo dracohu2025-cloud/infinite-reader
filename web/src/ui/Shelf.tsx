@@ -249,7 +249,7 @@ function DeleteBookDialog({ title, busy, error, onCancel, onConfirm }: {
  * Adding an EPUB still opens sign-in unless this session may import.
  */
 export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
-  const { library, current, loading, error, session, openFromLibrary, removeBook, desk } = useReader()
+  const { library, current, loading, error, session, billing, openBilling, openFromLibrary, removeBook, desk } = useReader()
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(SHELF_BATCH)
   const [layout, setLayout] = useState<'compact' | 'spacious'>(() => {
@@ -304,6 +304,11 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     normalizedQuery.split(' ').filter(Boolean).every(term => searchText(`${sample.title} ${sample.author} ${t(sample.label)}`).includes(term)),
   ) : []
   const canAdd = session.status === 'user' && canImportBook()
+  const overFreeQuota =
+    session.status === 'user' &&
+    billing?.mode === 'enforce' &&
+    billing.plan === 'free' &&
+    (billing.limits.usedBooks > billing.limits.maxBooks || billing.limits.usedStorageBytes > billing.limits.maxStorageBytes)
   const pale = DESK_SURFACES.find((s) => s.id === desk)?.pale
 
   return (
@@ -351,6 +356,12 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
         {error && (
           <div className="error" role="alert">
             {error && t(error)}
+          </div>
+        )}
+        {overFreeQuota && (
+          <div className="shelf-quota-notice" role="status">
+            <span>{t('Your Pro plan has ended. Existing books remain readable; renew Pro to upload new books.')}</span>
+            <button type="button" className="btn small" onClick={() => openBilling({ tab: 'plans' })}>{t('Renew Pro')}</button>
           </div>
         )}
         <div ref={listRef} className="shelf-list" role="region" aria-label={t("Books")} tabIndex={0}>

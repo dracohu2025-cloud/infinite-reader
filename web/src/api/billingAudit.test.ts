@@ -85,6 +85,15 @@ describe('billingApi wire contract', () => {
     await billingApi.portal('/shelf')
     assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { returnPath: '/shelf' })
   })
+
+  it('syncSession() POSTs { sessionId } to /api/billing/sync-session', async () => {
+    const calls = stubFetch(() => jsonResponse(200, { status: 'synced', billing: { mode: 'shadow' } }))
+    const res = await billingApi.syncSession('cs_test_12345678')
+    assert.equal(res.status, 'synced')
+    assert.equal(calls[0].url, '/api/billing/sync-session')
+    assert.equal(calls[0].init?.method, 'POST')
+    assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { sessionId: 'cs_test_12345678' })
+  })
 })
 
 describe('billing error interceptor', () => {
@@ -298,6 +307,7 @@ describe('i18n parity for billing UI', () => {
     'web/src/ui/MindmapDialog.tsx',
     'web/src/ui/SlidesDialog.tsx',
     'web/src/ui/BookListPanel.tsx',
+    'web/src/ui/Shelf.tsx',
     'web/src/store/useReader.ts',
   ]
   // Pre-existing (present at HEAD, unrelated to billing) zh-only keys with no catalog entry.

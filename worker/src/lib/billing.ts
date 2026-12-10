@@ -24,12 +24,32 @@ export function billingMode(env: Pick<Env, 'BILLING_MODE'>): BillingMode {
   return 'off';
 }
 
-export function isBillingBypassed(email: string | null | undefined, env: Pick<Env, 'BILLING_BYPASS_EMAILS'>): boolean {
+export function isBillingBypassed(email: string | null | undefined, env: Partial<Pick<Env, 'BILLING_BYPASS_EMAILS'>>): boolean {
   const normalized = (email ?? '').trim().toLowerCase();
   if (!normalized) return false;
   return (env.BILLING_BYPASS_EMAILS ?? '')
     .split(',')
     .some((entry) => entry.trim().toLowerCase() === normalized);
+}
+
+export function isBillingEnforceCanary(email: string | null | undefined, env: Partial<Pick<Env, 'BILLING_ENFORCE_EMAILS'>>): boolean {
+  const normalized = (email ?? '').trim().toLowerCase();
+  if (!normalized) return false;
+  return (env.BILLING_ENFORCE_EMAILS ?? '')
+    .split(',')
+    .some((entry) => entry.trim().toLowerCase() === normalized);
+}
+
+/** Resolve effective billing mode for a specific user (enables per-email enforce canary during shadow rollout). */
+export function effectiveBillingMode(
+  env: Pick<Env, 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
+  email?: string | null,
+): BillingMode {
+  const mode = billingMode(env);
+  if (mode === 'shadow' && email && !isBillingBypassed(email, env) && isBillingEnforceCanary(email, env)) {
+    return 'enforce';
+  }
+  return mode;
 }
 
 interface SubRow {
@@ -142,12 +162,13 @@ function toSubSummary(sub: SubRow, at: number): BillingSubscriptionSummary {
 }
 
 export async function getBillingStatus(
-  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'BILLING_BYPASS_EMAILS' | 'STRIPE_SECRET_KEY' | 'STRIPE_WALLET_ENABLED'>,
+  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'STRIPE_SECRET_KEY' | 'STRIPE_WALLET_ENABLED'> &
+    Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   user: { id: string; email: string },
   at = now(),
 ): Promise<BillingStatus> {
   const primary = primaryDatabase(env.DB);
-  const mode = billingMode(env);
+  const mode = effectiveBillingMode(env, user.email);
   const bypassed = isBillingBypassed(user.email, env);
   const [sub, activeStripeSub, balance, usage, stripeCustomer, hasStripeSub] = await Promise.all([
     getLatestSubscription(primary, user.id, at),
@@ -199,13 +220,16 @@ export async function getBillingStatus(
 
 /** Whether newly uploaded books for this user should immediately run BGE-M3 embedding. */
 export async function canEmbedBooks(
-  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'BILLING_BYPASS_EMAILS'>,
+  env: Pick<Env, 'DB' | 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   userId: string,
   at = now(),
 ): Promise<boolean> {
-  if (billingMode(env) !== 'enforce') return true;
+  const globalMode = billingMode(env);
+  if (globalMode === 'off') return true;
+  if (globalMode === 'shadow' && !env.BILLING_ENFORCE_EMAILS?.trim()) return true;
   const primary = primaryDatabase(env.DB);
   const user = await primary.prepare('SELECT email FROM users WHERE id = ?1').bind(userId).first<{ email: string }>();
+  if (effectiveBillingMode(env, user?.email) !== 'enforce') return true;
   if (isBillingBypassed(user?.email, env)) return true;
   const [sub, balance] = await Promise.all([
     getLatestSubscription(primary, userId, at),
@@ -215,11 +239,11 @@ export async function canEmbedBooks(
 }
 
 export async function getShelfQuotaLimits(
-  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'BILLING_BYPASS_EMAILS'>,
+  env: Pick<Env, 'DB' | 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   user: { id: string; email: string },
   at = now(),
 ): Promise<{ enforced: boolean; plan: 'free' | 'pro'; maxBooks: number; maxStorageBytes: number }> {
-  if (billingMode(env) !== 'enforce' || isBillingBypassed(user.email, env)) {
+  if (effectiveBillingMode(env, user.email) !== 'enforce' || isBillingBypassed(user.email, env)) {
     return { enforced: false, plan: 'pro', ...SHELF_LIMITS.pro };
   }
   const primary = primaryDatabase(env.DB);
@@ -229,7 +253,7 @@ export async function getShelfQuotaLimits(
 }
 
 export async function assertShelfQuota(
-  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'BILLING_BYPASS_EMAILS'>,
+  env: Pick<Env, 'DB' | 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   user: { id: string; email: string },
   incomingBytes: number,
   at = now(),
@@ -264,18 +288,21 @@ export async function assertShelfQuota(
 }
 
 export async function requireCredits(
-  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'BILLING_BYPASS_EMAILS'>,
+  env: Pick<Env, 'DB' | 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   user: { id: string; email?: string | null },
   feature: BillableFeature,
   opts: { minCredits?: number } = {},
 ): Promise<void> {
-  if (billingMode(env) !== 'enforce') return;
+  const globalMode = billingMode(env);
+  if (globalMode === 'off') return;
+  if (globalMode === 'shadow' && !env.BILLING_ENFORCE_EMAILS?.trim()) return;
   const primary = primaryDatabase(env.DB);
   let email = user.email;
   if (email === undefined) {
     const row = await primary.prepare('SELECT email FROM users WHERE id = ?1').bind(user.id).first<{ email: string }>();
     email = row?.email ?? null;
   }
+  if (effectiveBillingMode(env, email) !== 'enforce') return;
   if (isBillingBypassed(email, env)) return;
 
   const minCredits = opts.minCredits ?? FEATURE_ADMISSION_CREDITS[feature];
@@ -361,11 +388,11 @@ const STALE_CLAIM_MS = 60_000;
  * Idempotent per ai_usage.id via credit_ledger.idempotency_key.
  */
 export async function settleAiUsageCredits(
-  env: Pick<Env, 'DB' | 'BILLING_MODE' | 'BILLING_BYPASS_EMAILS'>,
+  env: Pick<Env, 'DB' | 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   row: UsageRow & { user_id: string | null },
 ): Promise<{ chargedMicro: number }> {
-  const mode = billingMode(env);
-  if (mode === 'off' || !row.user_id || row.feature === 'index_embedding') return { chargedMicro: 0 };
+  const globalMode = billingMode(env);
+  if (globalMode === 'off' || !row.user_id || row.feature === 'index_embedding') return { chargedMicro: 0 };
 
   const peakUsd = billablePeakUsd(row);
   if (peakUsd === null || peakUsd <= 0) return { chargedMicro: 0 };
@@ -375,6 +402,7 @@ export async function settleAiUsageCredits(
   const primary = primaryDatabase(env.DB);
   const userRow = await primary.prepare('SELECT email FROM users WHERE id = ?1').bind(row.user_id).first<{ email: string }>();
   if (!userRow) return { chargedMicro: 0 };
+  const mode = effectiveBillingMode(env, userRow.email);
   if (mode === 'enforce' && isBillingBypassed(userRow.email, env)) return { chargedMicro: 0 };
 
   const idempotencyKey = `ai:${row.id}`;

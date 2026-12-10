@@ -80,7 +80,7 @@ export function MindmapDialog({ bookId, target, title, scene, onClose }: {
           const st = useReader.getState()
           if (st.billing?.mode === 'enforce' && !st.billing.canUseAi) {
             closeRef.current()
-            st.openBilling({ tab: 'plans', notice: t('Mind maps require a Pro subscription or Credits.') })
+            st.openBilling({ tab: st.billing.plan === 'pro' ? 'topup' : 'plans', notice: t('Mind maps require a Pro subscription or Credits.') })
             return
           }
           value = await generate(path, bookId, target, attempt.retry)

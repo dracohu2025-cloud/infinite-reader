@@ -56,7 +56,7 @@ export function normalizeUsage(raw: ObjectValue) {
 
 /** Start durably before making a paid request; a storage outage must not create untracked calls. */
 export async function startAiCall(
-  env: Pick<Env, "DB" | "BOOKS"> & Partial<Pick<Env, "BILLING_MODE" | "BILLING_BYPASS_EMAILS">>,
+  env: Pick<Env, "DB" | "BOOKS"> & Partial<Pick<Env, "BILLING_MODE" | "BILLING_BYPASS_EMAILS" | "BILLING_ENFORCE_EMAILS">>,
   context: AiCallContext,
 ) {
   const id = newId(), startedAt = now();
@@ -103,7 +103,7 @@ export async function startAiCall(
               .bind(...Object.values(values), id).run();
             if (result.meta.changes === 1) {
               try {
-                await settleAiUsageCredits(env as Pick<Env, "DB" | "BILLING_MODE" | "BILLING_BYPASS_EMAILS">, {
+                await settleAiUsageCredits(env as Pick<Env, "DB" | "BILLING_MODE" | "BILLING_BYPASS_EMAILS" | "BILLING_ENFORCE_EMAILS">, {
                   id,
                   operation_id: context.operationId,
                   user_id: context.userId,

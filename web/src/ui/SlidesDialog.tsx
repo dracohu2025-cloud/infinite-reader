@@ -49,7 +49,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
           const st = useReader.getState()
           if (st.billing?.mode === 'enforce' && !st.billing.canUseAi) {
             closeRef.current()
-            st.openBilling({ tab: 'plans', notice: t('Chapter slides require a Pro subscription or Credits.') })
+            st.openBilling({ tab: st.billing.plan === 'pro' ? 'topup' : 'plans', notice: t('Chapter slides require a Pro subscription or Credits.') })
             return
           }
           next = await start(path, target, attempt.retry)

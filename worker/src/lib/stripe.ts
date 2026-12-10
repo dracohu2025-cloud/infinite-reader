@@ -289,6 +289,18 @@ function extractStripeId(val: unknown): string | null {
   return null;
 }
 
+export async function fetchCheckoutSession(
+  env: Pick<Env, 'STRIPE_SECRET_KEY'>,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  return await stripeRequest<Record<string, unknown>>(
+    env,
+    'GET',
+    `/checkout/sessions/${encodeURIComponent(sessionId)}`,
+    { expand: ['invoice'] },
+  );
+}
+
 /** Look up an invoice's payment intent via Stripe API when webhook omits Invoice.payment_intent (2025-03-31.basil+). */
 export async function fetchInvoicePaymentIntent(
   env: Pick<Env, 'STRIPE_SECRET_KEY'>,

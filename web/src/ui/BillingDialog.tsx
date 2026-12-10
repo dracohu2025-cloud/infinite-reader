@@ -406,6 +406,9 @@ function BillingDialogInner() {
             </div>
 
             <p className="billing-footnote">
+              {t('Rough guide: 3,200 Credits covers ~300+ AI questions or ~60+ chapter mind maps/slides. Billed in USD; live FX rates apply at checkout.')}
+            </p>
+            <p className="billing-footnote">
               {t('Pro includes up to 200 books (5 GB), automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits.')}
             </p>
           </>

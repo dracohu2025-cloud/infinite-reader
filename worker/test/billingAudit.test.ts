@@ -1972,6 +1972,162 @@ describe('queue jobs & ReaderAgent DO credit gating', () => {
     expect(events.some((e) => e.event === 'error' && e.data?.code === 'insufficient_credits')).toBe(true);
   });
 
+  it('ReaderAgent DO blocks search_book embedding call when balance is exhausted after model turn 1', async () => {
+    const { te, client, scope, bookId } = await setupReaderAgent({ BILLING_MODE: 'enforce' });
+    await grantCredits(te.env.DB, { userId: scope.userId, kind: 'topup', sourceRef: 'do:sb1', credits: 11, expiresAt: null });
+
+    let llmCalls = 0;
+    const mocked = mockFetch({
+      'https://llm.test/chat/completions': () => {
+        llmCalls++;
+        if (llmCalls === 1) {
+          const enc = new TextEncoder();
+          const lines = [
+            `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 't_sb', type: 'function', function: { name: 'search_book', arguments: '{"query":"chapter summary"}' } }] } }] })}\n\n`,
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`,
+            `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 10_000 } })}\n\n`,
+            'data: [DONE]\n\n',
+          ];
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                for (const l of lines) c.enqueue(enc.encode(l));
+                c.close();
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          );
+        }
+        return sseStream(['Should never be reached']);
+      },
+    });
+    restoreFetch = mocked.restore;
+
+    const res = await client.fetch('/api/ask', { method: 'POST', json: { bookId, question: 'Search for themes', operationId: 'op-sb-exhaust' } });
+    expect(res.status).toBe(200);
+    const events = parseSse(await res.text());
+    expect(llmCalls).toBe(1);
+    const embRows = await rows(te, "SELECT id FROM ai_usage WHERE operation_id = 'op-sb-exhaust' AND feature = 'retrieval_embedding'");
+    expect(embRows).toHaveLength(0);
+    expect(events.some((e) => e.event === 'error' && e.data?.code === 'insufficient_credits')).toBe(true);
+  });
+
+  it('POST /api/billing/sync-session fulfils paid topup, prepaid pass, and subscription sessions idempotently and enforces ownership', async () => {
+    const te = enforceEnv({ STRIPE_PRICE_ANNUAL: 'price_sync_annual' });
+    const a = await seedUser(te, 'sync-a@example.com');
+    const b = await seedUser(te, 'sync-b@example.com');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sessions: Record<string, Record<string, unknown>> = {
+      cs_test_topup_0001: {
+        id: 'cs_test_topup_0001',
+        mode: 'payment',
+        payment_status: 'paid',
+        customer: 'cus_sync_a',
+        payment_intent: 'pi_sync_topup_1',
+        metadata: { user_id: a.user.id, sku: 'topup_small', billing_mode: 'topup' },
+      },
+      cs_test_pending_0002: {
+        id: 'cs_test_pending_0002',
+        mode: 'payment',
+        payment_status: 'unpaid',
+        customer: 'cus_sync_a',
+        metadata: { user_id: a.user.id, sku: 'sub_monthly', billing_mode: 'prepaid_pass' },
+      },
+      cs_test_sub_0003: {
+        id: 'cs_test_sub_0003',
+        mode: 'subscription',
+        payment_status: 'paid',
+        customer: 'cus_sync_a',
+        subscription: 'sub_sync_annual_1',
+        metadata: { user_id: a.user.id, sku: 'sub_annual', billing_mode: 'stripe_subscription' },
+        invoice: {
+          id: 'in_sync_annual_1',
+          status: 'paid',
+          customer: 'cus_sync_a',
+          subscription: 'sub_sync_annual_1',
+          payment_intent: 'pi_sync_sub_1',
+          lines: {
+            data: [
+              {
+                proration: false,
+                pricing: { price_details: { price: 'price_sync_annual' } },
+                period: { start: nowSec, end: nowSec + 365 * 86400 },
+              },
+            ],
+          },
+        },
+      },
+    };
+    const mocked = mockFetch({
+      'https://api.stripe.com/v1/checkout/sessions/': (req) => {
+        const id = new URL(req.url).pathname.split('/').pop()!;
+        const found = sessions[id];
+        return found ? Response.json(found) : new Response('not found', { status: 404 });
+      },
+    });
+    restoreFetch = mocked.restore;
+
+    // Cross-user attempt rejected with 404 and zero credits granted to B.
+    const stolen = await b.client.fetch('/api/billing/sync-session', { method: 'POST', json: { sessionId: 'cs_test_topup_0001' } });
+    expect(stolen.status).toBe(404);
+    expect((await getCreditBalance(te.env.DB, b.user.id)).totalMicro).toBe(0);
+
+    // Invalid sessionId rejected with 400.
+    expect((await a.client.fetch('/api/billing/sync-session', { method: 'POST', json: { sessionId: 'bad_id' } })).status).toBe(400);
+
+    // Unpaid / delayed session returns pending and grants nothing.
+    const pending = await a.client.fetch('/api/billing/sync-session', { method: 'POST', json: { sessionId: 'cs_test_pending_0002' } });
+    expect(pending.status).toBe(200);
+    expect(((await pending.json()) as { status: string; billing: { credits: { total: number } } })).toMatchObject({ status: 'pending', billing: { credits: { total: 0 } } });
+
+    // Paid top-up syncs immediately, and repeating sync + webhook does NOT double-credit.
+    const topupRes = await a.client.fetch('/api/billing/sync-session', { method: 'POST', json: { sessionId: 'cs_test_topup_0001' } });
+    expect(topupRes.status).toBe(200);
+    expect(((await topupRes.json()) as { status: string; billing: { credits: { topup: number } } })).toMatchObject({ status: 'synced', billing: { credits: { topup: 3000 } } });
+    await post(a.client, checkoutPaid({ session: 'cs_test_topup_0001', userId: a.user.id, sku: 'topup_small', mode: 'topup', pi: 'pi_sync_topup_1', customer: 'cus_sync_a' }));
+    expect((await getCreditBalance(te.env.DB, a.user.id)).topupMicro).toBe(creditsToMicro(3000));
+
+    // Paid subscription syncs immediately from expanded invoice, and subsequent invoice.paid webhook is idempotent.
+    const subRes = await a.client.fetch('/api/billing/sync-session', { method: 'POST', json: { sessionId: 'cs_test_sub_0003' } });
+    expect(subRes.status).toBe(200);
+    const subBody = (await subRes.json()) as { status: string; billing: { plan: string; credits: { subscription: number; total: number } } };
+    expect(subBody).toMatchObject({ status: 'synced', billing: { plan: 'pro', credits: { subscription: 38400, total: 41400 } } });
+    await post(a.client, invoicePaid({ invoice: 'in_sync_annual_1', sub: 'sub_sync_annual_1', customer: 'cus_sync_a', userId: a.user.id, plan: 'sub_annual', pi: 'pi_sync_sub_1', startMs: nowSec * 1000, endMs: (nowSec + 365 * 86400) * 1000 }));
+    expect((await getCreditBalance(te.env.DB, a.user.id)).subscriptionMicro).toBe(creditsToMicro(38400));
+  });
+
+  it('BILLING_ENFORCE_EMAILS enables per-account enforce canary during shadow rollout while keeping other users unblocked', async () => {
+    const te = makeEnv({
+      BILLING_MODE: 'shadow',
+      BILLING_ENFORCE_EMAILS: 'Canary@Example.com',
+      BILLING_BYPASS_EMAILS: 'bypass@example.com',
+      STRIPE_SECRET_KEY: 'sk_test_audit',
+    });
+    const canary = await seedUser(te, 'canary@example.com');
+    const regular = await seedUser(te, 'regular@example.com');
+    const bypass = await seedUser(te, 'bypass@example.com');
+
+    expect((await getBillingStatus(te.env, canary.user)).mode).toBe('enforce');
+    expect((await getBillingStatus(te.env, regular.user)).mode).toBe('shadow');
+    expect((await getBillingStatus(te.env, bypass.user)).mode).toBe('shadow');
+
+    // Canary is blocked by requireCredits and Free shelf quota; regular user in shadow is not.
+    await expect(requireCredits(te.env, canary.user, 'ask')).rejects.toMatchObject({ status: 402, code: 'insufficient_credits' });
+    await expect(requireCredits(te.env, regular.user, 'ask')).resolves.toBeUndefined();
+    expect(await canEmbedBooks(te.env, canary.user.id)).toBe(false);
+    expect(await canEmbedBooks(te.env, regular.user.id)).toBe(true);
+
+    // Canary settles FEFO against credit_grants; regular user only writes shadow ledger.
+    await grantCredits(te.env.DB, { userId: canary.user.id, kind: 'topup', sourceRef: 'can:1', credits: 100, expiresAt: null });
+    await grantCredits(te.env.DB, { userId: regular.user.id, kind: 'topup', sourceRef: 'reg:1', credits: 100, expiresAt: null });
+    const rowC = usage(canary.user.id, { input_tokens: 100_000, output_tokens: 10_000 });
+    const rowR = usage(regular.user.id, { input_tokens: 100_000, output_tokens: 10_000 });
+    await settleAiUsageCredits(te.env, rowC);
+    await settleAiUsageCredits(te.env, rowR);
+    expect((await getCreditBalance(te.env.DB, canary.user.id)).totalMicro).toBeLessThan(creditsToMicro(100));
+    expect((await getCreditBalance(te.env.DB, regular.user.id)).totalMicro).toBe(creditsToMicro(100));
+  });
+
   it('legal disclosures (/terms and /privacy) document Subscriptions, Credits, Stripe processing and refund/dispute rules in EN and ZH', async () => {
     const te = enforceEnv();
     const anon = new Client(te);

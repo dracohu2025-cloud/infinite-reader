@@ -35,7 +35,7 @@ export class ReaderAgent extends DurableObject<Env> {
     harness: ({ storage, context, onWake }) => {
       const host = {
         env: this.env,
-        operation: () => this.operation(), beforeTool: () => this.reserve("toolCalls"),
+        operation: () => this.operation(), beforeTool: (toolName?: string) => this.reserve("toolCalls", false, toolName),
         beforeModel: (purpose: ModelPurpose) => this.reserve("modelCalls", purpose === "summary"),
         sources: (chunks: RetrievedChunk[]) => this.sources(chunks),
         reserveWebSearch: (query: string) => this.reserveWebSearch(query),
@@ -87,13 +87,17 @@ export class ReaderAgent extends DurableObject<Env> {
       await tx.put(`op:${id}`, op);
     });
   }
-  private async reserve(kind: "modelCalls" | "toolCalls", summary = false) {
+  private async reserve(kind: "modelCalls" | "toolCalls", summary = false, toolName?: string) {
     const scope = await this.authorized();
-    if (kind === "modelCalls") {
+    if (kind === "modelCalls" || (kind === "toolCalls" && toolName === "search_book")) {
+      const feature = kind === "modelCalls" ? (summary ? "ask_summary" : "ask") : "retrieval_embedding";
       try {
-        await requireCredits(this.env, { id: scope.userId }, summary ? "ask_summary" : "ask", { minCredits: 0.001 });
+        await requireCredits(this.env, { id: scope.userId }, feature, { minCredits: 0.001 });
       } catch (err) {
-        if (err instanceof HttpError && err.code === "insufficient_credits") throw new Error("insufficient_credits");
+        if (err instanceof HttpError && err.code === "insufficient_credits") {
+          await this.update(op => { op.errorCode = "insufficient_credits"; }).catch(() => undefined);
+          throw new Error("insufficient_credits");
+        }
         throw err;
       }
     }

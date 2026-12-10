@@ -291,6 +291,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     const params = new URLSearchParams(location.search)
     const authError = params.get('auth_error')
     const billingReturn = params.get('billing')
+    const billingSessionId = params.get('session_id')
     if (authError) {
       set({ authError, showLogin: true })
       history.replaceState(null, '', location.pathname === '/' ? '/shelf' : location.pathname)
@@ -312,15 +313,51 @@ export const useReader = create<ReaderState>((set, get) => ({
         const user = await authApi.me(AbortSignal.timeout(8000))
         await get().loggedIn(user)
         if (billingReturn === 'success') {
+          const startCredits = get().billing?.credits.total ?? 0
           get().say(t("Payment received! Your Credits are being updated."))
-          // Poll across several intervals so both fast card webhooks and delayed Alipay/WeChat callbacks land cleanly.
-          billingTimers = [1500, 4000, 8500].map((delay) =>
-            window.setTimeout(() => {
-              if (get().session.status !== 'user') return
-              void get().refreshBilling()
-              void get().refreshLibrary()
-            }, delay),
-          )
+          const validSession = billingSessionId && /^cs_[A-Za-z0-9_]{8,128}$/.test(billingSessionId) ? billingSessionId : null
+          const scheduleFallbackPolls = () => {
+            // Poll across several intervals so both fast card webhooks and delayed Alipay/WeChat callbacks land cleanly.
+            let confirmed = false
+            billingTimers = [1500, 4000, 8500].map((delay) =>
+              window.setTimeout(() => {
+                if (get().session.status !== 'user' || confirmed) return
+                void (async () => {
+                  const next = validSession
+                    ? await billingApi.syncSession(validSession).then((res) => {
+                        if (get().session.status === 'user') set({ billing: res.billing })
+                        return res
+                      }).catch(() => null)
+                    : null
+                  const updated = next?.billing ?? (await get().refreshBilling())
+                  void get().refreshLibrary()
+                  if (!confirmed && (next?.status === 'synced' || (updated && updated.credits.total > startCredits))) {
+                    confirmed = true
+                    clearBillingTimers()
+                    get().say(t("Payment confirmed! Your Credits are ready."))
+                  }
+                })()
+              }, delay),
+            )
+          }
+          if (validSession) {
+            void billingApi.syncSession(validSession)
+              .then((res) => {
+                if (get().session.status !== 'user') return
+                set({ billing: res.billing })
+                void get().refreshLibrary()
+                if (res.status === 'synced' || res.billing.credits.total > startCredits) {
+                  get().say(t("Payment confirmed! Your Credits are ready."))
+                } else {
+                  scheduleFallbackPolls()
+                }
+              })
+              .catch(() => {
+                if (get().session.status === 'user') scheduleFallbackPolls()
+              })
+          } else {
+            scheduleFallbackPolls()
+          }
         } else if (billingReturn === 'canceled') {
           get().say(t("Checkout was cancelled."))
         }

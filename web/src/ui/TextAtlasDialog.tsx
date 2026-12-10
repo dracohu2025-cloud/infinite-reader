@@ -89,13 +89,13 @@ export function TextAtlasDialog({ bookId, text, locator, scene, onClose, exclude
       <button ref={cancel} className="atlas-close" onClick={close} aria-label={t('关闭地图，返回阅读')}>×</button></header>
     {!map ? <div className="text-atlas-consent">
       {stage === 'confirm' && <>
-        <p>{aiLocked ? t('Reading Atlas requires a Pro subscription or Credits.') : t('将把所选文字和书名发送给 AI，解析地名并生成阅读地图，会消耗 token。是否继续？')}</p>
+        <p>{aiLocked ? (billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('Reading Atlas requires a Pro subscription or Credits.')) : t('将把所选文字和书名发送给 AI，解析地名并生成阅读地图，会消耗 token。是否继续？')}</p>
         <blockquote>{text}</blockquote>
         <small>{aiLocked ? t('Subscribe to unlock AI features and generate reading maps.') : t('仅在确认后开始。已有结果会直接复用；取消不会发起 AI 请求。')}</small>
         <div className="text-atlas-actions">
           <button onClick={close}>{t('取消')}</button>
           {aiLocked
-            ? <button className="text-atlas-primary" onClick={() => { close(); openBilling({ tab: 'plans' }) }}>{t('Subscribe to unlock')}</button>
+            ? <button className="text-atlas-primary" onClick={() => { close(); openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' }) }}>{billing?.plan === 'pro' ? t('Buy Credits') : t('Subscribe to unlock')}</button>
             : <button className="text-atlas-primary" onClick={() => void confirm()}>{t('确认生成')}</button>}
         </div>
       </>}

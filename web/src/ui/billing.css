@@ -339,6 +339,21 @@
   line-height: 1.4;
 }
 
+.shelf-quota-notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(240, 185, 90, 0.14);
+  border: 1px solid rgba(240, 185, 90, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: inherit;
+}
+
 @media (max-width: 640px) {
   .billing-summary { grid-template-columns: 1fr; }
   .billing-cards, .billing-cards.two { grid-template-columns: 1fr; }

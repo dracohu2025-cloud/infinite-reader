@@ -246,10 +246,10 @@ function BookChat({ current }: { current: CurrentBook }) {
           <div className="ask-welcome">
             <span className="ask-book-icon">{aiLocked ? <Icon.lock size={28} /> : <Icon.book size={28} />}</span>
             <span className="ask-eyebrow">{t('YOUR READING COMPANION')}</span>
-            <h3>{aiLocked ? t('Subscribe to unlock AI') : passage ? t("A closer look at the words.") : t("There’s more between the lines.")}</h3>
-            <p>{!canAsk ? t("Sign in to explore this book with AI and keep your conversations.") : aiLocked ? t('AI reading companion requires a Pro subscription or Credits.') : t("Ask a question, connect ideas, or explore a little further.")}</p>
+            <h3>{aiLocked ? (billing?.plan === 'pro' ? t('Out of Credits') : t('Subscribe to unlock AI')) : passage ? t("A closer look at the words.") : t("There’s more between the lines.")}</h3>
+            <p>{!canAsk ? t("Sign in to explore this book with AI and keep your conversations.") : aiLocked ? (billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('AI reading companion requires a Pro subscription or Credits.')) : t("Ask a question, connect ideas, or explore a little further.")}</p>
             {!canAsk ? <button type="button" className="btn" onClick={() => void setShowLogin(true)}>{t("Sign in to chat")}</button>
-              : aiLocked ? <button type="button" className="btn primary" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{t('Subscribe to unlock')}</button>
+              : aiLocked ? <button type="button" className="btn primary" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{billing?.plan === 'pro' ? t('Buy Credits') : t('Subscribe to unlock')}</button>
               : <div className="quick">{questions.map((s) => <button type="button" key={s} onClick={() => void send(t(s))}><span>{t(s)}</span><Icon.right size={14} /></button>)}</div>}
           </div>
         )}
@@ -290,8 +290,8 @@ function BookChat({ current }: { current: CurrentBook }) {
       </div>
       {aiLocked && msgs.length > 0 && (
         <div className="ask-locked-banner" role="status">
-          <p>{t('AI reading companion requires a Pro subscription or Credits.')}</p>
-          <button type="button" className="btn primary small" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{t('Subscribe to unlock')}</button>
+          <p>{billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('AI reading companion requires a Pro subscription or Credits.')}</p>
+          <button type="button" className="btn primary small" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{billing?.plan === 'pro' ? t('Buy Credits') : t('Subscribe to unlock')}</button>
         </div>
       )}
       <form className="ask-composer"

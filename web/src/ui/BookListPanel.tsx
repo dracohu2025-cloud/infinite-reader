@@ -81,8 +81,8 @@ export function BookListPanel({ bookId, available }: { bookId: string; available
       <Icon.library size={30} />
       <p>{t('Collect the books mentioned in this book, with excerpts for reference.')}</p>
       {aiLocked ? (
-        <button className="btn primary booklist-extract" onClick={() => openBilling({ tab: 'plans' })}>
-          <Icon.lock size={17} /><span>{t('Subscribe to unlock')}<small>{t('Book list extraction requires a Pro subscription or Credits.')}</small></span>
+        <button className="btn primary booklist-extract" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>
+          <Icon.lock size={17} /><span>{billing?.plan === 'pro' ? t('Buy Credits') : t('Subscribe to unlock')}<small>{billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('Book list extraction requires a Pro subscription or Credits.')}</small></span>
         </button>
       ) : (
         <button className="btn primary booklist-extract" disabled={!available || busy} onClick={() => void extract(false)}>
