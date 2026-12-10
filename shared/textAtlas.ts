@@ -1,6 +1,11 @@
 import type { AtlasPlace, BookMap } from './atlas'
 
 export const TEXT_ATLAS_MAX_CHARS = 6000
+export interface TextAtlasLocator {
+  chapter: number
+  start: number
+  end: number
+}
 export interface TextAtlasPlace extends AtlasPlace {
   source: 'GeoNames' | 'Natural Earth'
   sourceUrl: string
@@ -18,6 +23,24 @@ export interface TextAtlasResult {
   cached: boolean
   /** Book-scoped removals apply to every passage, including older cached results. */
   excludedPlaceIds?: string[]
+  /** Source-chapter offset ranges where this passage appeared in the book. */
+  locators?: TextAtlasLocator[]
+}
+
+export function mergeTextLocators(
+  existing: readonly TextAtlasLocator[] = [],
+  incoming?: TextAtlasLocator,
+): TextAtlasLocator[] | undefined {
+  const list: TextAtlasLocator[] = []
+  const seen = new Set<string>()
+  for (const loc of [...existing, ...(incoming ? [incoming] : [])]) {
+    const key = `${loc.chapter}:${loc.start}:${loc.end}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push({ chapter: loc.chapter, start: loc.start, end: loc.end })
+    if (list.length >= 64) break
+  }
+  return list.length ? list : undefined
 }
 
 export function excludeTextPlaces(result: TextAtlasResult, ids: Iterable<string>): TextAtlasResult {

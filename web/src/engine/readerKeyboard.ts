@@ -10,7 +10,7 @@ export function canPageFrom(target: EventTarget | null, key: string): boolean {
   if (!target.closest('[data-ui]')) return true
   // Closing a reader control often restores focus here. These buttons don't own
   // arrow keys; their retained focus must not disable reader navigation.
-  return !!target.closest('.reader-dock:not([data-menu]) button, .footnote-hit, .inline-note-hit, .inline-note-tag-hit, .inline-note-link-hit')
+  return !!target.closest('.reader-dock:not([data-menu]) button, .footnote-hit, .inline-note-hit, .inline-note-tag-hit, .inline-note-link-hit, .text-place-pin')
 }
 
 export function pageKeyDirection(key: string, shift: boolean): 1 | -1 | null {

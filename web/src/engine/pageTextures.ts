@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import type { Annotation } from '../book/annotations'
 import type { Paginated } from '../book/layout'
 import { renderPage } from '../book/pageRender'
+import type { PlaceHighlight } from '../book/placeHighlights'
 import type { FontSpec, FromWorker, ToWorker } from '../book/pageWorker'
 import garamondLatin from '@fontsource-variable/eb-garamond/files/eb-garamond-latin-wght-normal.woff2?url'
 import garamondLatinExt from '@fontsource-variable/eb-garamond/files/eb-garamond-latin-ext-wght-normal.woff2?url'
@@ -47,6 +48,7 @@ export class PageTextures {
   private cache = new Map<number, THREE.Texture>()
   private wanted = new Set<number>()
   private marks: Annotation[] = []
+  private placeMarks: PlaceHighlight[] = []
   private maxAniso = 8
   private worker: Worker | null = null
   private nextId = 1
@@ -94,6 +96,12 @@ export class PageTextures {
     for (const p of pages) if (this.cache.has(p)) this.request(p, 0)
   }
 
+  setPlaceMarks(placeMarks: PlaceHighlight[], touched?: Set<number>) {
+    this.placeMarks = placeMarks
+    const pages = touched ?? new Set(this.cache.keys())
+    for (const p of pages) if (this.cache.has(p)) this.request(p, 0)
+  }
+
   get pageCount() {
     return this.pag.pages.length
   }
@@ -109,7 +117,7 @@ export class PageTextures {
       if (!pg || this.cache.has(page)) continue
       const canvas = renderPage(pg, {
         cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title,
-        author: this.author, marks: this.marks, images: this.images,
+        author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: this.images,
       })
       this.finish(page, canvas as HTMLCanvasElement)
     }
@@ -127,6 +135,11 @@ export class PageTextures {
   private marksFor(page: number) {
     const pg = this.pag.pages[page]
     return this.marks.filter((m) => m.locator.chapter === pg.chapter && m.locator.end > pg.start && m.locator.start < pg.end)
+  }
+
+  private placeMarksFor(page: number) {
+    const pg = this.pag.pages[page]
+    return this.placeMarks.filter((m) => m.locator.chapter === pg.chapter && m.locator.end > pg.start && m.locator.start < pg.end)
   }
 
   private request(page: number, prio: number) {
@@ -161,7 +174,7 @@ export class PageTextures {
       if (page === undefined) return
       const pg = this.pag.pages[page]
       if (pg) {
-        const canvas = renderPage(pg, { cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title, author: this.author, marks: this.marks, images: this.images })
+        const canvas = renderPage(pg, { cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title, author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: this.images })
         this.finish(page, canvas as HTMLCanvasElement)
       }
       if (this.pending.size) this.flushSync()
@@ -193,6 +206,7 @@ export class PageTextures {
         title: this.title,
         author: this.author,
         marks: this.marksFor(page),
+        placeMarks: this.placeMarksFor(page),
         images,
       } satisfies ToWorker)
     }

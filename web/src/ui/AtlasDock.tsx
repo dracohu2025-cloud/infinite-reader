@@ -1,4 +1,4 @@
-import { excludeTextPlaces, mergeTextMaps, type TextAtlasResult } from '../../../shared/textAtlas'
+import { excludeTextPlaces, mergeTextMaps, type TextAtlasPlace, type TextAtlasResult } from '../../../shared/textAtlas'
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentType, type Ref } from 'react'
 import { useT } from '../i18n'
 import { useReader } from '../store/useReader'
@@ -10,20 +10,29 @@ import { Icon } from './icons'
 import { TextAtlasPlaces } from './TextAtlasPlaces'
 import './atlas.css'
 
-export interface AtlasDockHandle { presentTextResult: (result: TextAtlasResult) => boolean }
+export interface AtlasDockHandle {
+  presentTextResult: (result: TextAtlasResult) => boolean
+  focusTextPlace: (place: TextAtlasPlace) => boolean
+}
 
-export function AtlasDock({ bookId, book, canRecognize, recent, recentTextMaps, excludedPlaceIds, dockRef, onPlaceDeleted }: Omit<AtlasSelection, 'map' | 'path'> & {
+export function AtlasDock({ bookId, book, canRecognize, recent, recentTextMaps, excludedPlaceIds, dockRef, onPlaceDeleted, onTextAtlasChange, onSelectedPlaceChange }: Omit<AtlasSelection, 'map' | 'path'> & {
   recent?: LocatedMap[]
   recentTextMaps?: TextAtlasResult[]
   excludedPlaceIds?: string[]
   dockRef: Ref<AtlasDockHandle>
   onPlaceDeleted: (id: string) => void
+  onTextAtlasChange?: (results: TextAtlasResult[]) => void
+  onSelectedPlaceChange?: (id: string | null) => void
 }) {
   const t = useT()
   const [saved, setSaved] = useState<LocatedMap[]>([])
   const [savedText, setSavedText] = useState<TextAtlasResult[]>([])
   const [savedExcluded, setSavedExcluded] = useState<string[]>([])
-  const textMap = useMemo(() => mergeTextMaps([...savedText, ...(recentTextMaps ?? [])], [...savedExcluded, ...(excludedPlaceIds ?? [])]), [savedText, recentTextMaps, savedExcluded, excludedPlaceIds])
+  const activeTextResults = useMemo(() => {
+    const excluded = [...savedExcluded, ...(excludedPlaceIds ?? [])]
+    return [...savedText, ...(recentTextMaps ?? [])].map(result => excludeTextPlaces(result, excluded))
+  }, [savedText, recentTextMaps, savedExcluded, excludedPlaceIds])
+  const textMap = useMemo(() => mergeTextMaps(activeTextResults), [activeTextResults])
   const entries = useMemo(() => mergeLocatedMaps(saved, recent ?? []), [saved, recent])
   const [view, setView] = useState<'closed' | 'list' | 'text' | LocatedMap>('closed')
   const [selected, setSelected] = useState<string | null>(null)
@@ -36,15 +45,39 @@ export function AtlasDock({ bookId, book, canRecognize, recent, recentTextMaps, 
   const pane = useRef<HTMLElement>(null)
   const loading = useReader(s => s.loading)
   const phoneControls = useReader(s => s.phoneControls)
-  useImperativeHandle(dockRef, () => ({ presentTextResult(result) {
-    const visible = excludeTextPlaces(result, [...savedExcluded, ...(excludedPlaceIds ?? [])])
-    if (!visible.map?.places.length) return false
-    const knownIds = new Set(textMap?.map?.places.map(place => place.id))
-    const target = visible.map.places.find(place => !knownIds.has(place.id)) ?? visible.map.places[0]
-    if (view === 'closed') setExpanded(true)
-    setSelected(target.id); setFocusPlace({ id: target.id, coordinates: target.coordinates }); setView('text')
-    return true
-  } }), [view, savedExcluded, excludedPlaceIds, textMap])
+  useImperativeHandle(dockRef, () => ({
+    presentTextResult(result) {
+      const visible = excludeTextPlaces(result, [...savedExcluded, ...(excludedPlaceIds ?? [])])
+      if (!visible.map?.places.length) return false
+      const knownIds = new Set(textMap?.map?.places.map(place => place.id))
+      const target = visible.map.places.find(place => !knownIds.has(place.id)) ?? visible.map.places[0]
+      if (view === 'closed') setExpanded(true)
+      setSelected(target.id); setFocusPlace({ id: target.id, coordinates: target.coordinates }); setView('text')
+      return true
+    },
+    focusTextPlace(place) {
+      const visible = textMap?.map?.places.find(item => item.id === place.id)
+      if (!visible) return false
+      if (view !== 'text') setExpanded(false)
+      setSelected(visible.id)
+      setFocusPlace({ id: visible.id, coordinates: [...visible.coordinates] })
+      setView('text')
+      return true
+    },
+  }), [view, savedExcluded, excludedPlaceIds, textMap])
+
+  useEffect(() => {
+    onTextAtlasChange?.(activeTextResults)
+  }, [activeTextResults, onTextAtlasChange])
+
+  useEffect(() => {
+    onSelectedPlaceChange?.(view === 'text' ? selected : null)
+  }, [view, selected, onSelectedPlaceChange])
+
+  useEffect(() => () => {
+    onTextAtlasChange?.([])
+    onSelectedPlaceChange?.(null)
+  }, [onTextAtlasChange, onSelectedPlaceChange])
 
   useEffect(() => {
     if (!canRecognize) return
@@ -84,16 +117,19 @@ export function AtlasDock({ bookId, book, canRecognize, recent, recentTextMaps, 
     if (view !== 'closed') pane.current?.focus({ preventScroll: true })
   }, [view])
 
-  const close = () => { setView('closed'); setExpanded(false); setFocusPlace(undefined); (view === 'text' ? textTrigger : imageTrigger).current?.focus({ preventScroll: true }) }
-  const selectMapPlace = (id: string | null) => {
-    setSelected(id)
-    if (id === null || view !== 'text' || !expanded) return
-    const entry = pane.current?.querySelector(`[data-text-place-id="${CSS.escape(id)}"]`)
+  useEffect(() => {
+    if (selected === null || view !== 'text' || !expanded) return
+    const entry = pane.current?.querySelector(`[data-text-place-id="${CSS.escape(selected)}"]`)
     entry?.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     })
+  }, [selected, view, expanded])
+
+  const close = () => { setView('closed'); setExpanded(false); setFocusPlace(undefined); (view === 'text' ? textTrigger : imageTrigger).current?.focus({ preventScroll: true }) }
+  const selectMapPlace = (id: string | null) => {
+    setSelected(id)
   }
   const anchorLabel = (entry: LocatedMap) => {
     const pagination = useReader.getState().scene?.pagination

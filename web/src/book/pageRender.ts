@@ -4,6 +4,8 @@ import {
     JUDOU_INK,
     MARK_COLORS,
     NOTE_TEXT_COLORS,
+    PLACE_HIGHLIGHT_FILL,
+    PLACE_HIGHLIGHT_INK,
     hash,
     judouSymbolOf,
     rng,
@@ -11,6 +13,7 @@ import {
     type MarkKind
 } from './annotations.ts'
 import { measure, type LayoutConfig, type Line, type Page, type Word } from './layout.ts'
+import { placeLineFontSize, type PlaceHighlight } from './placeHighlights.ts'
 
 export interface RenderOptions {
   cfg: LayoutConfig
@@ -18,6 +21,7 @@ export interface RenderOptions {
   bookTitle: string
   author: string
   marks: Annotation[]
+  placeMarks?: readonly PlaceHighlight[]
   images: Map<string, ImageBitmap>
 }
 
@@ -34,6 +38,21 @@ function makeCanvas(w: number, h: number): PageCanvas {
     return c
   }
   return new OffscreenCanvas(w, h)
+}
+
+function roundedRectPath(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
+  const rad = Math.min(r, w / 2, h / 2)
+  c.beginPath()
+  c.moveTo(x + rad, y)
+  c.lineTo(x + w - rad, y)
+  c.quadraticCurveTo(x + w, y, x + w, y + rad)
+  c.lineTo(x + w, y + h - rad)
+  c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
+  c.lineTo(x + rad, y + h)
+  c.quadraticCurveTo(x, y + h, x, y + h - rad)
+  c.lineTo(x, y + rad)
+  c.quadraticCurveTo(x, y, x + rad, y)
+  c.closePath()
 }
 
 export function contentOrigin(page: Page, cfg: LayoutConfig) {
@@ -321,6 +340,46 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
     }
   }
   c.restore()
+
+  // recognized text-atlas places (cool turquoise wash + crisp teal border & bottom rule below ink)
+  if (o.placeMarks?.length) {
+    c.save()
+    c.translate(origin.x, origin.y)
+    for (const pm of o.placeMarks) {
+      if (pm.locator.chapter !== page.chapter) continue
+      if (pm.locator.end <= page.start || pm.locator.start >= page.end) continue
+      for (const r of rangeRects(page, pm.locator.start, pm.locator.end)) {
+        const size = placeLineFontSize(r.line, pm.locator.start, pm.locator.end, cfg.fontSize)
+        const { top, bot } = markBand(r.line, size)
+        const h = bot - top
+        const x0 = r.x0 - 1.8
+        const x1 = r.x1 + 1.8
+        const radius = Math.min(4.5, h * 0.24)
+        c.save()
+        const wash = c.createLinearGradient(0, top, 0, bot)
+        wash.addColorStop(0, PLACE_HIGHLIGHT_FILL + '52')
+        wash.addColorStop(0.5, PLACE_HIGHLIGHT_FILL + '66')
+        wash.addColorStop(1, PLACE_HIGHLIGHT_FILL + '59')
+        c.fillStyle = wash
+        roundedRectPath(c, x0, top, Math.max(2, x1 - x0), h, radius)
+        c.fill()
+        c.strokeStyle = PLACE_HIGHLIGHT_INK
+        c.globalAlpha = 0.34
+        c.lineWidth = Math.max(0.9, size * 0.042)
+        c.stroke()
+        c.globalAlpha = 0.85
+        c.lineWidth = Math.max(1.3, size * 0.068)
+        c.lineCap = 'round'
+        const underlineY = r.line.y + r.line.baseline + Math.max(3.6, size * 0.17)
+        c.beginPath()
+        c.moveTo(x0 + 1.5, underlineY)
+        c.lineTo(x1 - 1.5, underlineY)
+        c.stroke()
+        c.restore()
+      }
+    }
+    c.restore()
+  }
 
   // ink
   c.save()

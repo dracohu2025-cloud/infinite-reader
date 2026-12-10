@@ -1,6 +1,8 @@
 import { t } from '../i18n/runtime.ts'
+import type { TextAtlasPlace } from '../../../shared/textAtlas.ts'
 import { measure, type LayoutConfig, type Page } from '../book/layout'
-import { contentOrigin, markUnderPoint, rangeRects } from '../book/pageRender'
+import { contentOrigin, markBand, markUnderPoint, rangeRects } from '../book/pageRender'
+import { placeLineFontSize, TEXT_PIN_ICON, type PlaceHighlight } from '../book/placeHighlights'
 import type { Footnote } from '../book/types'
 import type { Annotation, Locator } from '../book/annotations'
 import { localInProjectedBox } from './projectedBox'
@@ -28,16 +30,45 @@ interface NoteBox extends TextBox {
   el: HTMLButtonElement
 }
 
+interface PlacePinBox extends TextBox {
+  place: TextAtlasPlace
+  key: string
+  el: HTMLButtonElement
+}
+
 interface Slot {
   el: HTMLDivElement
   sel: HTMLDivElement
+  pinsRoot: HTMLDivElement
   page: Page | null
   words: TextBox[]
   highlights: TextBox[]
   notes: NoteBox[]
   footnotes: TextBox[]
   tags: TextBox[]
+  places: PlacePinBox[]
   project: PageProjection | null
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function createTextPinSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('viewBox', TEXT_PIN_ICON.viewBox)
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.9')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(SVG_NS, 'path')
+  path.setAttribute('d', TEXT_PIN_ICON.path)
+  const circle = document.createElementNS(SVG_NS, 'circle')
+  circle.setAttribute('cx', TEXT_PIN_ICON.circle.cx)
+  circle.setAttribute('cy', TEXT_PIN_ICON.circle.cy)
+  circle.setAttribute('r', TEXT_PIN_ICON.circle.r)
+  svg.append(path, circle)
+  return svg
 }
 
 /**
@@ -51,17 +82,29 @@ export class TextLayer {
   visible = false
   private interactive = false
   private activeNoteKey: string | null = null
+  private placeMarks: readonly PlaceHighlight[] = []
+  private selectedPlaceId: string | null = null
   private onNoteClick?: (id: string, rect: DOMRect) => void
 
   private onTagClick?: (tag: string, anchor: HTMLButtonElement) => void
 
   private onFootnoteClick?: (note: Footnote, anchor: HTMLButtonElement) => void
 
-  constructor(parent: HTMLElement, cfg: LayoutConfig, onNoteClick?: (id: string, rect: DOMRect) => void, onFootnoteClick?: (note: Footnote, anchor: HTMLButtonElement) => void, onTagClick?: (tag: string, anchor: HTMLButtonElement) => void) {
+  private onPlaceClick?: (place: TextAtlasPlace, anchor: HTMLButtonElement) => void
+
+  constructor(
+    parent: HTMLElement,
+    cfg: LayoutConfig,
+    onNoteClick?: (id: string, rect: DOMRect) => void,
+    onFootnoteClick?: (note: Footnote, anchor: HTMLButtonElement) => void,
+    onTagClick?: (tag: string, anchor: HTMLButtonElement) => void,
+    onPlaceClick?: (place: TextAtlasPlace, anchor: HTMLButtonElement) => void,
+  ) {
     this.cfg = cfg
     this.onNoteClick = onNoteClick
     this.onFootnoteClick = onFootnoteClick
     this.onTagClick = onTagClick
+    this.onPlaceClick = onPlaceClick
     this.root = document.createElement('div')
     this.root.className = 'text-layer'
     const mk = (): Slot => {
@@ -71,9 +114,11 @@ export class TextLayer {
       el.style.height = cfg.pageH + 'px'
       const sel = document.createElement('div')
       sel.className = 'pseudo-sel'
-      el.appendChild(sel)
+      const pinsRoot = document.createElement('div')
+      pinsRoot.className = 'place-pins'
+      el.append(sel, pinsRoot)
       this.root.appendChild(el)
-      return { el, sel, page: null, words: [], highlights: [], notes: [], footnotes: [], tags: [], project: null }
+      return { el, sel, pinsRoot, page: null, words: [], highlights: [], notes: [], footnotes: [], tags: [], places: [], project: null }
     }
     this.slots = [mk(), mk()]
     parent.appendChild(this.root)
@@ -94,13 +139,15 @@ export class TextLayer {
     if (s.page === page) return
     s.page = page
     // remove words
-    for (const child of Array.from(s.el.children)) if (child !== s.sel) child.remove()
+    for (const child of Array.from(s.el.children)) if (child !== s.sel && child !== s.pinsRoot) child.remove()
     s.sel.replaceChildren()
+    s.pinsRoot.replaceChildren()
     s.words = []
     s.highlights = []
     s.notes = []
     s.footnotes = []
     s.tags = []
+    s.places = []
     if (!page || page.special) return
     const o = contentOrigin(page, this.cfg)
     const frag = document.createDocumentFragment()
@@ -234,8 +281,89 @@ export class TextLayer {
         }
       }
     }
-    s.el.appendChild(frag)
+    s.el.insertBefore(frag, s.pinsRoot)
+    this.renderSlotPlacePins(s)
     this.updateNoteInteractivity()
+  }
+
+  setPlaceMarks(placeMarks: readonly PlaceHighlight[], selectedPlaceId?: string | null) {
+    this.placeMarks = placeMarks
+    if (selectedPlaceId !== undefined) this.selectedPlaceId = selectedPlaceId
+    for (const s of this.slots) {
+      this.renderSlotPlacePins(s)
+      if (s.project) this.projectBoxes(s.places, s.project)
+    }
+    this.updateNoteInteractivity()
+  }
+
+  setSelectedPlace(id: string | null) {
+    if (this.selectedPlaceId === id) return
+    this.selectedPlaceId = id
+    for (const s of this.slots) {
+      for (const box of s.places) box.el.dataset.selected = String(box.place.id === id)
+    }
+  }
+
+  private renderSlotPlacePins(s: Slot) {
+    s.pinsRoot.replaceChildren()
+    s.places = []
+    const page = s.page
+    if (!page || page.special || !this.placeMarks.length) return
+    const o = contentOrigin(page, this.cfg)
+    const frag = document.createDocumentFragment()
+    for (const pm of this.placeMarks) {
+      if (pm.locator.chapter !== page.chapter) continue
+      if (pm.locator.end <= page.start || pm.locator.start >= page.end) continue
+      const endsOnPage = page.lines.some((line) =>
+        line.words.some((w) => w.s >= 0 && w.s < pm.locator.end && pm.locator.end <= w.e),
+      )
+      if (!endsOnPage) continue
+      const rects = rangeRects(page, pm.locator.start, pm.locator.end)
+      const last = rects.at(-1)
+      if (!last) continue
+      const size = placeLineFontSize(last.line, pm.locator.start, pm.locator.end, this.cfg.fontSize)
+      const band = markBand(last.line, size)
+      const badgeSize = Math.max(17, Math.min(25, size * 0.84))
+      const maxLocalX = this.cfg.pageW - o.x - badgeSize - 2
+      const x = Math.max(0, Math.min(last.x1 - badgeSize * 0.34, maxLocalX))
+      const y = Math.max(-o.y + 2, band.top - badgeSize * 0.72)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'text-place-pin'
+      button.dataset.ui = ''
+      button.dataset.placeId = pm.place.id
+      button.dataset.placeKey = pm.key
+      button.dataset.selected = String(pm.place.id === this.selectedPlaceId)
+      const label = t('在地球仪中定位“{0}”', pm.place.name)
+      button.setAttribute('aria-label', label)
+      button.title = label
+      Object.assign(button.style, {
+        position: 'absolute', left: '0', top: '0', transformOrigin: '0 0',
+        width: `${badgeSize}px`, height: `${badgeSize}px`,
+      })
+      const badge = document.createElement('span')
+      badge.className = 'text-place-pin-badge'
+      badge.setAttribute('aria-hidden', 'true')
+      badge.appendChild(createTextPinSvg())
+      button.appendChild(badge)
+      button.onpointerdown = (event) => event.stopPropagation()
+      button.onmousedown = (event) => event.stopPropagation()
+      button.ondblclick = (event) => event.stopPropagation()
+      button.onclick = (event) => {
+        event.stopPropagation()
+        if (this.visible && this.interactive) this.onPlaceClick?.(pm.place, button)
+      }
+      s.places.push({ el: button, place: pm.place, key: pm.key, x: o.x + x, y: o.y + y, w: badgeSize, h: badgeSize })
+      frag.appendChild(button)
+    }
+    s.pinsRoot.appendChild(frag)
+  }
+
+  private projectBoxes(boxes: readonly TextBox[], project: PageProjection) {
+    for (const box of boxes) {
+      const { x, y, w, h } = box
+      box.el.style.transform = quadToCss([project(x, y), project(x + w, y), project(x + w, y + h), project(x, y + h)], w, h)
+    }
   }
 
   pageIn(slot: 0 | 1) {
@@ -248,10 +376,7 @@ export class TextLayer {
     s.project = project
     s.el.style.display = project ? '' : 'none'
     if (!project) return
-    for (const box of [...s.words, ...s.notes, ...s.footnotes, ...s.tags]) {
-      const { x, y, w, h } = box
-      box.el.style.transform = quadToCss([project(x, y), project(x + w, y), project(x + w, y + h), project(x, y + h)], w, h)
-    }
+    this.projectBoxes([...s.words, ...s.notes, ...s.footnotes, ...s.tags, ...s.places], project)
     this.projectHighlights(s)
   }
 
@@ -282,7 +407,7 @@ export class TextLayer {
 
   private updateNoteInteractivity() {
     const active = this.visible && this.interactive
-    for (const slot of this.slots) for (const note of [...slot.notes, ...slot.footnotes, ...slot.tags]) {
+    for (const slot of this.slots) for (const note of [...slot.notes, ...slot.footnotes, ...slot.tags, ...slot.places]) {
       (note.el as HTMLButtonElement).disabled = !active
       note.el.tabIndex = active ? 0 : -1
       note.el.style.pointerEvents = active ? 'auto' : 'none'

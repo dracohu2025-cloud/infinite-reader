@@ -3994,5 +3994,6 @@
   "DeepSeek 搜索按非空成功结果计费，由 DeepSeek 余额扣除；明确失败和空结果不计费，本地超时或取消后未确认的用量仍需核对。问答 token 单独计量。": ["DeepSeek 搜索按非空成功结果计费，由 DeepSeek 余额扣除；明确失败和空结果不计费，本地超时或取消后未确认的用量仍需核对。问答 token 单独计量。", "DeepSeek search is charged to your DeepSeek balance for successful nonempty results. Confirmed provider failures and empty results are not billed; unconfirmed usage after local timeouts or cancellation still needs reconciliation. Chat tokens are metered separately."],
   "未确认 DeepSeek 搜索计费用量；超时、取消或异常响应需核对账单，不按零计费": ["未确认 DeepSeek 搜索计费用量；超时、取消或异常响应需核对账单，不按零计费", "DeepSeek search usage is unconfirmed. Reconcile timeouts, cancellations and invalid responses with the provider; they are not assumed free."],
   "按 DeepSeek 返回状态及结果推算计费次数 × 公开单价；空结果和供应商明确失败不计费，本地超时仍待核对；不含问答 token，未完成账单对账": ["按 DeepSeek 返回状态及结果推算计费次数 × 公开单价；空结果和供应商明确失败不计费，本地超时仍待核对；不含问答 token，未完成账单对账", "Estimated billed requests from DeepSeek status and results × published price. Empty results and confirmed provider failures are free; local timeouts still need reconciliation. Chat tokens are separate; this is not a reconciled invoice."],
-  "缩小地图": ["缩小地图", "Shrink map"]
+  "缩小地图": ["缩小地图", "Shrink map"],
+  "在地球仪中定位“{0}”": ["在地球仪中定位“{0}”", "Locate “{0}” on the globe"]
 }

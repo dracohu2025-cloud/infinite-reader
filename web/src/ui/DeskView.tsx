@@ -1,7 +1,7 @@
 import type { TextAtlasResult } from '../../../shared/textAtlas'
 import { TagNotesDialog } from './TagNotesDialog'
 import { FootnotePopover, type OpenFootnote } from './FootnotePopover'
-import { useCallback, useEffect, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { ReaderScene } from '../engine/scene'
 import { useReader } from '../store/useReader'
 import { AtlasDialog, type AtlasSelection } from './AtlasDialog'
@@ -16,6 +16,11 @@ const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'button', 'submit
 
 export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPlaceDeleted }: { excludedPlaceIds?: string[]; recentTextMaps?: TextAtlasResult[]; atlasDockRef: Ref<AtlasDockHandle>; onPlaceDeleted: (id: string) => void }) {
   const ref = useRef<HTMLDivElement>(null)
+  const localDockRef = useRef<AtlasDockHandle>(null)
+  useImperativeHandle(atlasDockRef, () => ({
+    presentTextResult: (result) => localDockRef.current?.presentTextResult(result) ?? false,
+    focusTextPlace: (place) => localDockRef.current?.focusTextPlace(place) ?? false,
+  }), [])
   const [imageOverlay, setImageOverlay] = useState<(AtlasSelection & { kind: 'preview' | 'atlas'; scene: ReaderScene }) | null>(null)
   const [footnote, setFootnote] = useState<OpenFootnote | null>(null)
   const [tagView, setTagView] = useState<{ tag: string; bookId: string; anchor: HTMLButtonElement } | null>(null)
@@ -25,6 +30,13 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
   const [recognized, setRecognized] = useState<{ book: AtlasSelection['book']; entries: LocatedMap[] } | null>(null)
   const rememberMap = useCallback((selection: AtlasSelection, map: NonNullable<AtlasSelection['map']>) => {
     setRecognized(previous => ({ book: selection.book, entries: mergeLocatedMaps(previous?.book === selection.book ? previous.entries : [], mapAnchors(selection.book, selection.path, map)) }))
+  }, [])
+  const handleTextAtlasChange = useCallback((results: TextAtlasResult[]) => {
+    const state = useReader.getState()
+    state.scene?.setTextAtlasResults(results, state.current?.parsed.chapters)
+  }, [])
+  const handleSelectedPlaceChange = useCallback((id: string | null) => {
+    useReader.getState().scene?.setSelectedTextPlace(id)
   }, [])
 
   useEffect(() => {
@@ -75,6 +87,11 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
           .map(block => block.text.slice(Math.max(0, locator.start - block.start), Math.max(0, locator.end - block.start))).join('\n') ?? ''
       },
       onImageClick: openImage,
+      onTextPlaceClick(place) {
+        st().finishNoteEditing(false)
+        st().setPopover(null)
+        localDockRef.current?.focusTextPlace(place)
+      },
       onFootnoteClick(note, anchor) {
         st().finishNoteEditing(false)
         st().setPopover(null)
@@ -170,7 +187,8 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
   return <><div ref={ref} className="desk" />
     {current && scene && <AtlasDock key={`${current.meta.id}:${session.status === 'user' ? session.user.id : session.status}:${getStorageMode()}`} bookId={current.meta.id} book={current.parsed}
       canRecognize={session.status === 'user' && getStorageMode() === 'api'} recent={recognized?.book === current.parsed ? recognized.entries : undefined}
-      recentTextMaps={recentTextMaps} excludedPlaceIds={excludedPlaceIds} dockRef={atlasDockRef} onPlaceDeleted={onPlaceDeleted} />}
+      recentTextMaps={recentTextMaps} excludedPlaceIds={excludedPlaceIds} dockRef={localDockRef} onPlaceDeleted={onPlaceDeleted}
+      onTextAtlasChange={handleTextAtlasChange} onSelectedPlaceChange={handleSelectedPlaceChange} />}
     {tagView && tagView.bookId === current?.meta.id && <TagNotesDialog tag={tagView.tag} bookId={tagView.bookId} anchor={tagView.anchor} onClose={() => setTagView(null)} />}
     {footnote && <FootnotePopover opened={footnote} onClose={() => setFootnote(null)} />}
     {imageOverlay && current?.parsed === imageOverlay.book && (imageOverlay.kind === 'preview'

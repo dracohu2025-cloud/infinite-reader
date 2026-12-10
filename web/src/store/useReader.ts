@@ -609,8 +609,9 @@ export const useReader = create<ReaderState>((set, get) => ({
         prepared.loaded = { ...prepared.loaded, progressPag: desktop, pag }
       }
       scene?.setAnnotations(annotations)
+      scene?.setTextAtlasResults([], prepared.parsed.chapters)
       // Choosing a book opens it, so the address can carry this book's existing id.
-      scene?.loadBook({ ...prepared.loaded, id, turned }, true)
+      scene?.loadBook({ ...prepared.loaded, id, turned, chapters: prepared.parsed.chapters }, true)
       set({
         current: { meta, parsed: prepared.parsed },
         annotations,

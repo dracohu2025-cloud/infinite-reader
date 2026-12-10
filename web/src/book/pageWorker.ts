@@ -2,6 +2,7 @@ import { setLocale, type Locale } from '../i18n/runtime.ts'
 import type { Annotation } from './annotations'
 import type { LayoutConfig, Page } from './layout'
 import { renderPage } from './pageRender'
+import type { PlaceHighlight } from './placeHighlights'
 
 import type { FontAsset } from './fontCatalog'
 export type FontSpec = FontAsset
@@ -17,6 +18,7 @@ export type ToWorker =
       title: string
       author: string
       marks: Annotation[]
+      placeMarks?: PlaceHighlight[]
       images: Record<string, ImageBitmap>
     }
 
@@ -54,7 +56,7 @@ scope.onmessage = (e: MessageEvent<ToWorker>) => {
     try {
       await ready
       const images = new Map(Object.entries(m.images))
-      const canvas = renderPage(m.page, { cfg: m.cfg, scale: m.scale, bookTitle: m.title, author: m.author, marks: m.marks, images })
+      const canvas = renderPage(m.page, { cfg: m.cfg, scale: m.scale, bookTitle: m.title, author: m.author, marks: m.marks, placeMarks: m.placeMarks, images })
       const bitmap = await createImageBitmap(canvas as OffscreenCanvas, { imageOrientation: 'flipY', premultiplyAlpha: 'none' })
       scope.postMessage({ t: 'done', id: m.id, bitmap } satisfies FromWorker, [bitmap])
     } catch {

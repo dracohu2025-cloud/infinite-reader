@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { TEXT_PIN_ICON } from '../book/placeHighlights.ts'
 
 const base = { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
@@ -12,7 +13,7 @@ function I({ children, size }: { children: ReactNode; size?: number }) {
 
 export const Icon = {
   foldedMap: (p: { size?: number }) => (<I {...p}><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2V5Zm6-2v16m6-14v16" /></I>),
-  textPin: (p: { size?: number }) => (<I {...p}><path d="M3 5h6M3 10h5M3 15h5M21 9c0 4-5 10-5 10S11 13 11 9a5 5 0 0 1 10 0Z" /><circle cx="16" cy="9" r="1.5" /></I>),
+  textPin: (p: { size?: number }) => (<I {...p}><path d={TEXT_PIN_ICON.path} /><circle cx={TEXT_PIN_ICON.circle.cx} cy={TEXT_PIN_ICON.circle.cy} r={TEXT_PIN_ICON.circle.r} /></I>),
   slides: (p: { size?: number }) => (<I {...p}><rect x="3" y="3" width="18" height="13" rx="1.5" /><path d="M12 16v5m-4 0 4-3 4 3M7 8h10M7 11h6" /></I>),
   globe: (p: { size?: number }) => (
     <I {...p}><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></I>

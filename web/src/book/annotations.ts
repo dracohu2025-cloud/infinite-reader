@@ -8,6 +8,10 @@ export type MarkColor = 'yellow' | 'pink' | 'green' | 'blue' | 'orange' | 'viole
 export const JUDOU_DEFAULT_SYMBOL = '/'
 export const JUDOU_INK = '#b4472f'
 
+/** Recognized text-atlas place highlights: cool turquoise-teal, distinct from all six MARK_COLORS swatches. */
+export const PLACE_HIGHLIGHT_FILL = '#1ebad2'
+export const PLACE_HIGHLIGHT_INK = '#136b78'
+
 /** One stored character; records written before the field existed fall back to the default. */
 export function judouSymbolOf(symbol: string | undefined) {
     return Array.from(symbol?.trim() ?? '')[0] ?? JUDOU_DEFAULT_SYMBOL

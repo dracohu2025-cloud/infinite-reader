@@ -16,6 +16,7 @@ import {
     resolveJudou,
     judouSymbolOf,
     noteTextColorOf,
+    type Locator,
     type MarkColor,
     type MarkKind,
     type NoteTextColor
@@ -110,7 +111,7 @@ function KindToggle({ value, onPick }: { value: MarkKind; onPick: (k: MarkKind) 
   )
 }
 
-export function SelectionPopover({ onTextMap }: { onTextMap: (text: string) => void }) {
+export function SelectionPopover({ onTextMap }: { onTextMap: (text: string, locator?: Locator) => void }) {
   const { popover, mark, lastKind, lastColor, annotations, startAsk, say, toggleJudou, current } = useReader()
   if (!popover || popover.kind !== 'selection') return null
   const range = popover.locator
@@ -129,7 +130,7 @@ export function SelectionPopover({ onTextMap }: { onTextMap: (text: string) => v
       </button>
       <button className="askbtn" title={t("Ask AI about this")} onClick={() => startAsk()}>
         <Icon.sparkle size={16} /> {t("Ask AI")}</button>
-      <button className="ib" title={t('生成阅读地图')} aria-label={t('生成阅读地图')} onClick={() => onTextMap(popover.text ?? '')}><Icon.globe /></button>
+      <button className="ib" title={t('生成阅读地图')} aria-label={t('生成阅读地图')} onClick={() => onTextMap(popover.text ?? '', popover.locator)}><Icon.globe /></button>
       <button
         className="ib"
         title={t("Copy")}
@@ -144,7 +145,7 @@ export function SelectionPopover({ onTextMap }: { onTextMap: (text: string) => v
   )
 }
 
-export function MarkPopover({ onTextMap }: { onTextMap: (text: string) => void }) {
+export function MarkPopover({ onTextMap }: { onTextMap: (text: string, locator?: Locator) => void }) {
   const { popover, annotations, restyle, removeMark, addNoteToMark, setPopover, startAsk, current, session, scene, say } = useReader()
   const [map, setMap] = useState<{ bookId: string; target: string; title: string } | null>(null)
   const [preparing, setPreparing] = useState(false)
@@ -207,7 +208,7 @@ export function MarkPopover({ onTextMap }: { onTextMap: (text: string) => void }
       )}
       <button className="askbtn" title={t("Ask AI about this")} onClick={() => startAsk()}>
         <Icon.sparkle size={16} /> {t("Ask AI")}</button>
-      <button className="ib" title={t('生成阅读地图')} aria-label={t('生成阅读地图')} onClick={() => onTextMap(a.quote)}><Icon.globe /></button>
+      <button className="ib" title={t('生成阅读地图')} aria-label={t('生成阅读地图')} onClick={() => onTextMap(a.quote, a.locator)}><Icon.globe /></button>
       <button type="button" className={'ib mark-mindmap' + (ready ? ' is-ready' : '')} data-mark-mindmap
         title={preparing ? t("正在保存划线…") : mapLabel} aria-label={mapLabel} disabled={preparing} aria-busy={preparing}
         onClick={() => void openMap()}>

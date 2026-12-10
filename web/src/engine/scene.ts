@@ -1,4 +1,6 @@
-import type { Footnote } from '../book/types'
+import type { TextAtlasPlace, TextAtlasResult } from '../../../shared/textAtlas'
+import type { Chapter, Footnote } from '../book/types'
+import { resolveBookPlaceMarks, touchedPlacePages, type PlaceHighlight } from '../book/placeHighlights'
 import { readerWheelIntent, type WebKitGesture } from './viewGestures'
 import { DEFAULT_ENDPAPER, TILT_DEFAULT, TILT_MAX, TILT_MIN, TILT_PRESETS, type DeskId, type EndpaperId } from '../settings'
 import * as THREE from 'three'
@@ -33,6 +35,7 @@ export interface LoadedBook {
   author: string
   pag: Paginated
   images: Map<string, ImageBitmap>
+  chapters?: Chapter[]
   cover: CoverSet
   turned: number
   maps?: Map<string, BookMap>
@@ -44,6 +47,7 @@ export interface SceneHooks {
   selectionText?(locator: Locator): string
   onFootnoteClick?(note: Footnote, anchor: HTMLButtonElement): void
   onImageClick?(path: string, map: BookMap | null): void
+  onTextPlaceClick?(place: TextAtlasPlace, anchor: HTMLButtonElement): void
   onSelection(sel: SelectionInfo | null): void
 
     /** the source range the reader wants to toggle a clause mark on; `keepCaret` when it came from a collapsed caret */
@@ -127,6 +131,9 @@ export class ReaderScene {
   private notes = new Map<string, NoteObject>()
   private editingNoteId: string | null = null
   private annotations: Annotation[] = []
+  private textAtlasResults: readonly TextAtlasResult[] = []
+  private placeMarks: PlaceHighlight[] = []
+  private selectedTextPlaceId: string | null = null
   private zCounter = 0
   private hooks: SceneHooks
 
@@ -433,6 +440,9 @@ export class ReaderScene {
     const textures = new PageTextures(b.pag, b.title, b.author, b.images)
     textures.setAnisotropy(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     textures.setMarks(this.annotations)
+    const placeMarks = b.chapters ? resolveBookPlaceMarks(this.textAtlasResults, b.chapters, this.annotations) : []
+    this.placeMarks = placeMarks
+    textures.setPlaceMarks(placeMarks)
     try {
       if (primeSpread || this.phone) textures.primeSpread(this.phone ? b.turned / 2 : b.turned)
     } catch (error) {
@@ -462,7 +472,13 @@ export class ReaderScene {
       this.clearSelection()
       this.hooks.onSelection(null)
       this.hooks.onNoteTagClick?.(tag, anchor)
+    }, (place, anchor) => {
+      if (this.interactionSuspended || !this.book?.fullyOpen || this.book.busy || this.drag) return
+      this.clearSelection()
+      this.hooks.onSelection(null)
+      this.hooks.onTextPlaceClick?.(place, anchor)
     })
+    this.text.setPlaceMarks(this.placeMarks, this.selectedTextPlaceId)
     this.imageLinks = new ImageLinkLayer(this.el, (path) => {
       if (!this.interactionSuspended && this.book?.fullyOpen && !this.book.busy && !this.drag) this.hooks.onImageClick?.(path, this.loaded?.maps?.get(path) ?? null)
     })
@@ -682,8 +698,31 @@ export class ReaderScene {
     }
     for (const a of prev.values()) mark(a)
     this.tex?.setMarks(list, touched)
+    if (this.textAtlasResults.some((r) => !r.locators?.length)) this.refreshPlaceMarks()
     this.syncNotes(false)
     this.needsRender = true
+  }
+
+  setTextAtlasResults(results: readonly TextAtlasResult[], chapters?: readonly Chapter[]) {
+    if (chapters && this.loaded && !this.loaded.chapters) this.loaded.chapters = [...chapters]
+    this.textAtlasResults = results
+    this.refreshPlaceMarks()
+  }
+
+  setSelectedTextPlace(id: string | null) {
+    this.selectedTextPlaceId = id
+    this.text?.setSelectedPlace(id)
+  }
+
+  private refreshPlaceMarks() {
+    const prev = this.placeMarks
+    const chapters = this.loaded?.chapters
+    const next = chapters ? resolveBookPlaceMarks(this.textAtlasResults, chapters, this.annotations) : []
+    this.placeMarks = next
+    const touched = touchedPlacePages(this.loaded?.pag, prev, next)
+    this.tex?.setPlaceMarks(next, touched)
+    this.text?.setPlaceMarks(next, this.selectedTextPlaceId)
+    if (touched.size) this.needsRender = true
   }
 
   private syncNotes(_initial: boolean) {
@@ -1031,7 +1070,7 @@ export class ReaderScene {
 
   /** Paper-attached note targets block clicks from selecting/turning pages, but share desk pan/zoom. */
   private isZoomUiTarget(t: EventTarget | null) {
-    return this.isUiTarget(t) && !(t instanceof Element && t.closest('.note-drag-handle, .inline-note-hit, .inline-note-tag-hit, .inline-note-link-hit'))
+    return this.isUiTarget(t) && !(t instanceof Element && t.closest('.note-drag-handle, .inline-note-hit, .inline-note-tag-hit, .inline-note-link-hit, .text-place-pin'))
   }
 
   /** A modal owns input and rendering while preserving the exact reader camera and leaf state. */
@@ -1804,7 +1843,7 @@ export class ReaderScene {
     // Only a click on the painted mark reopens the toolbar; the rest of the page dismisses it.
     if (this.text && e.button === 0) {
       const sel = window.getSelection()
-      if (sel && sel.isCollapsed && (e.target as HTMLElement)?.closest?.('.text-layer')) {
+      if (sel && sel.isCollapsed && (e.target as HTMLElement)?.closest?.('.text-layer') && !(e.target instanceof Element && e.target.closest('[data-ui]'))) {
         const mark = this.text.markAt(e.clientX, e.clientY, this.annotations, e.target)
         if (mark) this.hooks.onMarkClick(mark.id, new DOMRect(e.clientX - 2, e.clientY - 10, 4, 14))
         else this.hooks.onSelection(null)

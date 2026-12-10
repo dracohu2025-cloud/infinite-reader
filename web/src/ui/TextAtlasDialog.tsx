@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { excludeTextPlaces, type TextAtlasResult } from '../../../shared/textAtlas'
+import { excludeTextPlaces, type TextAtlasLocator, type TextAtlasResult } from '../../../shared/textAtlas'
 import type { ReaderScene } from '../engine/scene'
 import { api, ApiError, jsonBody } from '../api/http'
 import { t, errorText, getLocale } from '../i18n'
 import './atlas.css'
 import './text-atlas.css'
 
-export function TextAtlasDialog({ bookId, text, scene, onClose, excludedPlaceIds, onRecognized }: {
-  bookId: string; text: string; scene: ReaderScene | null; onClose: () => void
+export function TextAtlasDialog({ bookId, text, locator, scene, onClose, excludedPlaceIds, onRecognized }: {
+  bookId: string; text: string; locator?: TextAtlasLocator; scene: ReaderScene | null; onClose: () => void
   excludedPlaceIds?: string[]; onRecognized: (result: TextAtlasResult, present: boolean) => boolean | void
 }) {
   const dialog = useRef<HTMLDialogElement>(null), cancel = useRef<HTMLButtonElement>(null)
@@ -54,7 +54,7 @@ export function TextAtlasDialog({ bookId, text, scene, onClose, excludedPlaceIds
     setStage('loading'); setError(''); setLimited(false); setRetryAt(0)
     try {
       const response = await api<TextAtlasResult>(`/books/${encodeURIComponent(bookId)}/text-atlas`, {
-        method: 'POST', body: jsonBody({ text, confirmed: true, retry }), signal: AbortSignal.timeout(90_000),
+        method: 'POST', body: jsonBody({ text, ...(locator ? { locator } : {}), confirmed: true, retry }), signal: AbortSignal.timeout(90_000),
       })
       if (active.current) { setResult(response); setStage('result') }
       else onRecognized(response, false)

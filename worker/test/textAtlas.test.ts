@@ -512,6 +512,27 @@ describe('confirmed text maps', () => {
     expect((await env.DB.prepare("SELECT * FROM ai_usage WHERE feature = 'text_atlas'").all()).results).toMatchObject([{ book_id: book.id, status: 'succeeded', total_tokens: 140, usage_status: 'reported' }]);
   });
 
+  it('persists source locators on initial recognition and cache hits without re-calling AI', async () => {
+    const { request, client, book } = await setup(); let calls = 0;
+    restore = mockFetch({ 'https://llm.test/chat/completions': () => { calls++; return answer(); } }).restore;
+    const loc1 = { chapter: 2, start: 10, end: 18 };
+    const loc2 = { chapter: 5, start: 40, end: 48 };
+    expect((await request({ text: '平型关位于晋北。', locator: { chapter: 0, start: 5, end: 5 }, confirmed: true })).status).toBe(400);
+    expect((await request({ text: '平型关位于晋北。', locator: { chapter: -1, start: 0, end: 5 }, confirmed: true })).status).toBe(400);
+    const first = await request({ text: '平型关位于晋北。', locator: loc1, confirmed: true });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ cached: false, locators: [loc1] });
+    const hit = await request({ text: '平型关位于晋北。', locator: loc2, confirmed: true });
+    expect(hit.status).toBe(200);
+    expect(await hit.json()).toMatchObject({ cached: true, locators: [loc1, loc2] });
+    // Repeating an existing locator does not duplicate it and never calls AI.
+    const dup = await request({ text: '平型关位于晋北。', locator: loc2, confirmed: true });
+    expect(await dup.json()).toMatchObject({ cached: true, locators: [loc1, loc2] });
+    expect(calls).toBe(1);
+    const listed = await (await client.fetch(`/api/books/${book.id}/atlas`)).json() as { textMaps: TextAtlasResult[] };
+    expect(listed.textMaps[0]?.locators).toEqual([loc1, loc2]);
+  });
+
   it('restores text places alongside image maps, including legacy results, without inference', async () => {
     const { request, client, te, user, book } = await setup(); let calls = 0;
     restore = mockFetch({ 'https://llm.test/chat/completions': () => { calls++; return answer(); } }).restore;

@@ -8,7 +8,7 @@ import { atlasPrefix, reusableAtlasResult } from "../atlas/cache";
 import { ATLAS_VERSION, recognizeMap } from "../atlas/recognition";
 import { enforceRateLimit, HttpError, newId, parseBody, sha256Hex } from "../lib/util";
 import { ownedBook } from "./books";
-import { excludeTextPlaces, TEXT_ATLAS_MAX_CHARS, type TextAtlasResult } from '../../../shared/textAtlas';
+import { excludeTextPlaces, mergeTextLocators, TEXT_ATLAS_MAX_CHARS, type TextAtlasResult } from '../../../shared/textAtlas';
 import { excludedTextPlaces, textExclusionPrefix } from '../atlas/textExclusions';
 import { recognizeTextMap, TEXT_ATLAS_VERSION } from '../atlas/textRecognition';
 import gazetteer from '../atlas/data/text-gazetteer.json';
@@ -25,18 +25,41 @@ const schema = z.object({
 }).strict();
 const pending = new Map<string, Promise<AtlasRecognition>>();
 
-const textSchema = z.object({ text: z.string().trim().min(2).max(TEXT_ATLAS_MAX_CHARS), confirmed: z.literal(true), retry: z.boolean().default(false) }).strict();
+const textLocatorSchema = z.object({
+  chapter: z.number().int().min(0).max(50_000),
+  start: z.number().int().min(0).max(50_000_000),
+  end: z.number().int().min(1).max(50_000_000),
+}).strict().refine((l) => l.end > l.start, 'Invalid locator');
+const textSchema = z.object({
+  text: z.string().trim().min(2).max(TEXT_ATLAS_MAX_CHARS),
+  locator: textLocatorSchema.optional(),
+  confirmed: z.literal(true),
+  retry: z.boolean().default(false),
+}).strict();
 type TextJob = { status: 'running' | 'failed' | 'ready' | 'rate_limited'; startedAt: number; result?: TextAtlasResult; resolverVersion?: number };
 atlas.post('/:id/text-atlas', async c => {
   const book = await ownedBook(c, c.req.param('id'));
   // Consent is required even when clients bypass the confirmation dialog.
-  const { text, retry } = await parseBody(c, textSchema);
+  const { text, locator, retry } = await parseBody(c, textSchema);
   const userId = c.get('user').id;
   await enforceTextMapReadLimit(c.env.DB, userId);
   const digest = await sha256Hex(`${TEXT_ATLAS_VERSION}:${gazetteer.sha256}:${text}`);
   const key = `${atlasPrefix(userId, book.id)}text/${digest}.json`;
   const old = await c.env.BOOKS.get(key), previous = old ? await old.json<TextJob>() : null;
-  if (previous?.status === 'ready' && previous.result && reusableTextResult(previous.result, previous.resolverVersion)) return c.json(excludeTextPlaces({ ...previous.result, cached: true }, await excludedTextPlaces(c.env.BOOKS, userId, book.id)));
+  if (previous?.status === 'ready' && previous.result && reusableTextResult(previous.result, previous.resolverVersion)) {
+    let cachedResult = previous.result.cacheId ? previous.result : { ...previous.result, cacheId: `text-${digest}` };
+    const hasLocator = locator && cachedResult.locators?.some((l) => l.chapter === locator.chapter && l.start === locator.start && l.end === locator.end);
+    if (locator && !hasLocator && (cachedResult.locators?.length ?? 0) < 64) {
+      cachedResult = { ...cachedResult, locators: mergeTextLocators(cachedResult.locators, locator) };
+      if (old) {
+        await c.env.BOOKS.put(key, JSON.stringify({ ...previous, result: cachedResult }), {
+          onlyIf: { etagMatches: old.etag },
+          httpMetadata: { contentType: 'application/json' },
+        }).catch(() => undefined);
+      }
+    }
+    return c.json(excludeTextPlaces({ ...cachedResult, cached: true }, await excludedTextPlaces(c.env.BOOKS, userId, book.id)));
+  }
   if (previous?.status === 'running' && Date.now() - previous.startedAt < 120_000) throw new HttpError(409, 'text_atlas_running', '地图正在生成，请稍后重新打开。');
   if (previous && previous.status !== 'ready' && previous.status !== 'rate_limited' && !retry) throw new HttpError(409, 'text_atlas_retry', '上次生成未完成，请再次确认后重试。');
   if (!c.env.DEEPSEEK_API_KEY) throw new HttpError(503, 'llm_not_configured', '地图生成服务尚未配置。');
@@ -55,6 +78,8 @@ atlas.post('/:id/text-atlas', async c => {
       admitted = true;
       const result = await recognizeTextMap(c.env, text, book.title, digest, { operationId: newId(), userId, bookId: book.id });
       result.cacheId = `text-${digest}`;
+      const mergedLocators = mergeTextLocators(previous?.result?.locators, locator);
+      if (mergedLocators) result.locators = mergedLocators;
       // If the book was deleted while running, never recreate its cached content.
       const live = await c.env.DB.prepare("SELECT id FROM books WHERE id = ? AND user_id = ? AND status != 'deleting'").bind(book.id, userId).first();
       if (live) await c.env.BOOKS.put(key, JSON.stringify({ status: 'ready', startedAt, resolverVersion: TEXT_RESOLVER_VERSION, result }), { onlyIf: { etagMatches: claim.etag } });
