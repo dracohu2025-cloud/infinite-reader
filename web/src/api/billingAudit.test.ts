@@ -331,7 +331,7 @@ describe('i18n parity for billing UI', () => {
   it('dynamic labels in BillingDialog (plan/topup/feature names) resolve to catalog entries', () => {
     const src = read('web/src/ui/BillingDialog.tsx')
     const block = (name: string) => src.match(new RegExp(`const ${name}[^=]*=\\s*\\{([^}]*)\\}`))?.[1] ?? ''
-    const values = ['PLAN_LABELS', 'PLAN_UNITS', 'TOPUP_LABELS', 'FEATURE_NAMES'].flatMap((name) => {
+    const values = ['PLAN_LABELS', 'PASS_LABELS', 'PLAN_UNITS', 'PASS_UNITS', 'TOPUP_LABELS', 'FEATURE_NAMES'].flatMap((name) => {
       const found = [...block(name).matchAll(/:\s*'([^']*)'/g)].map((m) => m[1])
       assert.ok(found.length > 0, `could not parse ${name}`)
       return found

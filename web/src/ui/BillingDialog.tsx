@@ -47,10 +47,22 @@ const PLAN_LABELS: Record<PlanCode, string> = {
   sub_annual: 'Annual',
 }
 
+const PASS_LABELS: Record<PlanCode, string> = {
+  sub_monthly: 'Monthly Pass',
+  sub_quarterly: 'Quarterly Pass',
+  sub_annual: 'Annual Pass',
+}
+
 const PLAN_UNITS: Record<PlanCode, string> = {
   sub_monthly: '/ mo',
   sub_quarterly: '/ qtr',
   sub_annual: '/ yr',
+}
+
+const PASS_UNITS: Record<PlanCode, string> = {
+  sub_monthly: '/ 30 days',
+  sub_quarterly: '/ 90 days',
+  sub_annual: '/ 365 days',
 }
 
 const TOPUP_LABELS: Record<TopupCode, string> = {
@@ -300,7 +312,7 @@ function BillingDialogInner() {
           aria-selected={tab === 'plans'}
           onClick={() => openBilling({ tab: 'plans', notice })}
         >
-          {t('Subscription plans')}
+          {t('Pro plans')}
         </button>
         <button
           type="button"
@@ -361,12 +373,16 @@ function BillingDialogInner() {
                 return (
                   <article key={sku} className={`billing-card${featured ? ' featured' : ''}`}>
                     <div className="billing-card-head">
-                      <span className="billing-card-name">{t(PLAN_LABELS[sku])}</span>
+                      <span className="billing-card-name">
+                        {t(effectiveChannel === 'wallet' ? PASS_LABELS[sku] : PLAN_LABELS[sku])}
+                      </span>
                       {badge && <span className="billing-card-badge">{badge}</span>}
                     </div>
                     <div className="billing-price-row">
                       <span className="billing-price">{usd(spec.priceCents)}</span>
-                      <span className="billing-price-unit">{t(PLAN_UNITS[sku])}</span>
+                      <span className="billing-price-unit">
+                        {t(effectiveChannel === 'wallet' ? PASS_UNITS[sku] : PLAN_UNITS[sku])}
+                      </span>
                     </div>
                     <div className="billing-credits-line">
                       {t('{0} Credits upfront', spec.credits.toLocaleString('en-US'))}

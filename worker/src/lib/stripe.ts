@@ -131,6 +131,12 @@ const SKU_NAMES: Record<BillingSku, { zh: string; en: string }> = {
   topup_large: { zh: 'Infinite Reader Credits 补充包 · 9,300 Credits', en: 'Infinite Reader Top-up Pack (9,300 Credits)' },
 };
 
+const PASS_NAMES: Record<PlanCode, { zh: string; en: string }> = {
+  sub_monthly: { zh: 'Infinite Reader Pro 月卡 · 30 天（3,200 Credits）', en: 'Infinite Reader Pro Monthly Pass · 30 days (3,200 Credits)' },
+  sub_quarterly: { zh: 'Infinite Reader Pro 季卡 · 90 天（9,600 Credits）', en: 'Infinite Reader Pro Quarterly Pass · 90 days (9,600 Credits)' },
+  sub_annual: { zh: 'Infinite Reader Pro 年卡 · 365 天（38,400 Credits）', en: 'Infinite Reader Pro Annual Pass · 365 days (38,400 Credits)' },
+};
+
 export async function createCheckoutSession(
   env: Env,
   user: { id: string; email: string; name?: string | null },
@@ -157,7 +163,10 @@ export async function createCheckoutSession(
   const billingMode = spec.kind === 'topup' ? 'topup' : isRecurring ? 'stripe_subscription' : 'prepaid_pass';
 
   const priceId = billingMode === 'prepaid_pass' ? null : configuredPriceId(env, opts.sku);
-  const displayName = opts.locale === 'zh-CN' ? SKU_NAMES[opts.sku].zh : SKU_NAMES[opts.sku].en;
+  const nameEntry = billingMode === 'prepaid_pass' && opts.sku in PASS_NAMES
+    ? PASS_NAMES[opts.sku as PlanCode]
+    : SKU_NAMES[opts.sku];
+  const displayName = opts.locale === 'zh-CN' ? nameEntry.zh : nameEntry.en;
 
   const lineItem: Record<string, unknown> = priceId
     ? { price: priceId, quantity: 1 }

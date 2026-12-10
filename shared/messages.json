@@ -4036,7 +4036,7 @@
   "Redirecting…": ["正在跳转支付…", "Redirecting…"],
   "Buy pass": ["购买周期卡", "Buy pass"],
   "Subscribe": ["立即订阅", "Subscribe"],
-  "Pro includes up to 200 books (5 GB), automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits.": ["Pro 包含最多 200 本书（5 GB）、自动云端索引、AI 伴读问答、联网搜索、阅读地图、思维导图、章节幻灯片与书单提取。订阅 Credits 一次性到账并在周期末清零；已缓存结果重复查看始终消耗 0 Credits。", "Pro includes up to 200 books (5 GB), automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits."],
+  "Pro includes up to 200 books (5 GB), automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits.": ["Pro 包含最多 200 本书（5 GB）、自动云端索引、AI 伴读问答、联网搜索、阅读地图、思维导图、章节幻灯片与书单提取。周期 Credits 一次性到账并在周期末清零；已缓存结果重复查看始终消耗 0 Credits。", "Pro includes up to 200 books (5 GB), automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits."],
   "Starter Pack": ["轻量补充包", "Starter Pack"],
   "Value Pack": ["超值补充包", "Value Pack"],
   "Never expires": ["永不过期", "Never expires"],
@@ -4099,5 +4099,12 @@
   "Book list extraction requires at least {0} Credits (you have {1}).": ["提取全书书单至少需要 {0} Credits（当前余额 {1}）。", "Book list extraction requires at least {0} Credits (you have {1})."],
   "This action requires at least {0} Credits (current balance: {1} Credits). Please subscribe or purchase a credit pack.": ["此操作至少需要 {0} Credits（当前余额 {1} Credits），请订阅 Pro 或购买补充包。", "This action requires at least {0} Credits (current balance: {1} Credits). Please subscribe or purchase a credit pack."],
   "Your library exceeds the Free plan limit ({0} books / {1} MB). Existing books remain readable; subscribe to Pro to upload new books.": ["当前书架已超出 Free 方案上限（{0} 本 / {1} MB），现有书籍仍可正常阅读；订阅 Pro 后可继续上传新书。", "Your library exceeds the Free plan limit ({0} books / {1} MB). Existing books remain readable; subscribe to Pro to upload new books."],
-  "Subscribe to Pro": ["订阅 Pro", "Subscribe to Pro"]
+  "Subscribe to Pro": ["订阅 Pro", "Subscribe to Pro"],
+  "Pro plans": ["Pro 方案", "Pro plans"],
+  "Monthly Pass": ["月卡", "Monthly Pass"],
+  "Quarterly Pass": ["季卡", "Quarterly Pass"],
+  "Annual Pass": ["年卡", "Annual Pass"],
+  "/ 30 days": ["/ 30 天", "/ 30 days"],
+  "/ 90 days": ["/ 90 天", "/ 90 days"],
+  "/ 365 days": ["/ 365 天", "/ 365 days"]
 }

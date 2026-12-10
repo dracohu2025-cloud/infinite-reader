@@ -288,6 +288,7 @@ describe('billing & credits system', () => {
     expect(walletSession.get('payment_method_types[1]')).toBe('wechat_pay');
     expect(walletSession.get('payment_method_options[wechat_pay][client]')).toBe('web');
     expect(walletSession.get('metadata[billing_mode]')).toBe('prepaid_pass');
+    expect(walletSession.get('line_items[0][price_data][product_data][name]')).toContain('Quarterly Pass');
 
     // 3. Top-up pack supports card + wallets
     const r3 = await client.fetch('/api/billing/checkout', {
