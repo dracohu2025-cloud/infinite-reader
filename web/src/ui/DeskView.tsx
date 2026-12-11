@@ -69,7 +69,7 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
       st().finishNoteEditing(false)
       st().setPopover(null)
       scene.clearSelection()
-      setImageOverlay({ kind: 'preview', bookId: current.meta.id, book: current.parsed, path, map, scene, canRecognize: st().session.status === 'user' && getStorageMode() === 'api' })
+      setImageOverlay({ kind: 'preview', bookId: current.meta.id, book: current.parsed, path, map, scene, canRecognize: st().session.status === 'user' && getStorageMode() === 'api' && Boolean(current.meta.status) })
     }
     const scene = new ReaderScene(el, {
       onReaderTap() {
@@ -186,7 +186,7 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
 
   return <><div ref={ref} className="desk" />
     {current && scene && <AtlasDock key={`${current.meta.id}:${session.status === 'user' ? session.user.id : session.status}:${getStorageMode()}`} bookId={current.meta.id} book={current.parsed}
-      canRecognize={session.status === 'user' && getStorageMode() === 'api'} recent={recognized?.book === current.parsed ? recognized.entries : undefined}
+      canRecognize={session.status === 'user' && getStorageMode() === 'api' && Boolean(current.meta.status)} recent={recognized?.book === current.parsed ? recognized.entries : undefined}
       recentTextMaps={recentTextMaps} excludedPlaceIds={excludedPlaceIds} dockRef={localDockRef} onPlaceDeleted={onPlaceDeleted}
       onTextAtlasChange={handleTextAtlasChange} onSelectedPlaceChange={handleSelectedPlaceChange} />}
     {tagView && tagView.bookId === current?.meta.id && <TagNotesDialog tag={tagView.tag} bookId={tagView.bookId} anchor={tagView.anchor} onClose={() => setTagView(null)} />}

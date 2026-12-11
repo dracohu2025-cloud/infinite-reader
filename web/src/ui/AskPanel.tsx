@@ -47,8 +47,10 @@ export function AskPanel() {
 }
 
 function BookChat({ current }: { current: CurrentBook }) {
-  const { ask, openAsk, closeAsk, scene, session, billing, openBilling, refreshBilling, showLogin, loading, setShowLogin } = useReader()
-  const canAsk = session.status === 'user' && getStorageMode() === 'api'
+  const { ask, openAsk, closeAsk, returnToShelf, scene, session, billing, openBilling, refreshBilling, showLogin, loading, setShowLogin } = useReader()
+  const isUploadedBook = Boolean(current.meta.status)
+  const canAsk = session.status === 'user' && getStorageMode() === 'api' && isUploadedBook
+  const localSample = session.status === 'user' && getStorageMode() === 'api' && !isUploadedBook
   const aiLocked = canAsk && billing?.mode === 'enforce' && !billing.canUseAi
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [q, setQ] = useState('')
@@ -247,8 +249,9 @@ function BookChat({ current }: { current: CurrentBook }) {
             <span className="ask-book-icon">{aiLocked ? <Icon.lock size={28} /> : <Icon.book size={28} />}</span>
             <span className="ask-eyebrow">{t('YOUR READING COMPANION')}</span>
             <h3>{aiLocked ? (billing?.plan === 'pro' ? t('Out of Credits') : t('Subscribe to unlock AI')) : passage ? t("A closer look at the words.") : t("There’s more between the lines.")}</h3>
-            <p>{!canAsk ? t("Sign in to explore this book with AI and keep your conversations.") : aiLocked ? (billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('AI reading companion requires a Pro subscription or Credits.')) : t("Ask a question, connect ideas, or explore a little further.")}</p>
-            {!canAsk ? <button type="button" className="btn" onClick={() => void setShowLogin(true)}>{t("Sign in to chat")}</button>
+            <p>{localSample ? t("AI reading companion is available for books uploaded to your shelf.") : !canAsk ? t("Sign in to explore this book with AI and keep your conversations.") : aiLocked ? (billing?.plan === 'pro' ? t('Your Pro plan is active, but your available Credits have run out. Purchase a top-up pack to continue.') : t('AI reading companion requires a Pro subscription or Credits.')) : t("Ask a question, connect ideas, or explore a little further.")}</p>
+            {localSample ? <button type="button" className="btn" onClick={() => returnToShelf()}>{t("Return to shelf")}</button>
+              : !canAsk ? <button type="button" className="btn" onClick={() => void setShowLogin(true)}>{t("Sign in to chat")}</button>
               : aiLocked ? <button type="button" className="btn primary" onClick={() => openBilling({ tab: billing?.plan === 'pro' ? 'topup' : 'plans' })}>{billing?.plan === 'pro' ? t('Buy Credits') : t('Subscribe to unlock')}</button>
               : <div className="quick">{questions.map((s) => <button type="button" key={s} onClick={() => void send(t(s))}><span>{t(s)}</span><Icon.right size={14} /></button>)}</div>}
           </div>
@@ -303,7 +306,7 @@ function BookChat({ current }: { current: CurrentBook }) {
         <label className="sr-only" htmlFor="agent-question">{t("Your question")}</label>
         <textarea id="agent-question" ref={inputRef} rows={2} maxLength={4000} value={q} disabled={!canAsk || aiLocked || historyStatus !== 'ready'} onChange={(e) => setQ(e.target.value)}
           title={t('Web search is off by default. Explicitly ask “search the web” when needed.')}
-          placeholder={aiLocked ? t('Subscribe to unlock AI') : passage ? t("Ask about this passage…") : t("Ask about this book…")}
+          placeholder={localSample ? t('AI reading companion is available for books uploaded to your shelf.') : aiLocked ? t('Subscribe to unlock AI') : passage ? t("Ask about this passage…") : t("Ask about this book…")}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(q) }
           }} />

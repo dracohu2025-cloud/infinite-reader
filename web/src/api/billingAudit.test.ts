@@ -21,6 +21,7 @@ import {
 } from '../../../shared/billing.ts'
 import { ApiError, api, onBillingError, toApiError } from './http.ts'
 import { billingApi, formatBillingNotice } from './billing.ts'
+import { isLocalBookId } from '../storage/mode.ts'
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..')
 const read = (rel: string) => fs.readFileSync(path.join(repoRoot, rel), 'utf8')
@@ -439,5 +440,19 @@ describe('UI wiring contract (source-level guards; no DOM harness exists in this
     assert.match(shelfSrc, /Boolean\(billing\?\.subscription\)/)
     assert.match(shelfSrc, /Your library exceeds the Free plan limit/)
     assert.match(shelfSrc, /Subscribe to Pro/)
+  })
+
+  it('sample books always stay device-local and never upload or consume cloud shelf quota', () => {
+    assert.equal(isLocalBookId('bk_abc123'), true)
+    assert.equal(isLocalBookId('550e8400-e29b-41d4-a716-446655440000'), false)
+    const storeSrc = read('web/src/store/useReader.ts')
+    assert.match(storeSrc, /const keepLocal = Boolean\(opts\?\.sample \|\| \(knownId && isLocalBookId\(knownId\)\)\)/)
+    assert.match(storeSrc, /const targetStorage = keepLocal \? localBookStorage : storage/)
+    const storageSrc = read('web/src/storage/index.ts')
+    assert.match(storageSrc, /getBookFile: \(id\) => \(isLocalBookId\(id\) \? local : active\(\)\)\.getBookFile\(id\)/)
+    assert.match(storageSrc, /updateBook: \(id, p\) => \(isLocalBookId\(id\) \? local : active\(\)\)\.updateBook\(id, p\)/)
+    assert.match(storageSrc, /listAnnotations: \(b\) => \(isLocalBookId\(b\) \? local : active\(\)\)\.listAnnotations\(b\)/)
+    assert.match(read('web/src/ui/AskPanel.tsx'), /const canAsk = session\.status === 'user' && getStorageMode\(\) === 'api' && isUploadedBook/)
+    assert.match(read('web/src/ui/DeskView.tsx'), /getStorageMode\(\) === 'api' && Boolean\(current\.meta\.status\)/)
   })
 })

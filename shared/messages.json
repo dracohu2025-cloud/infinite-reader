@@ -4106,5 +4106,8 @@
   "Annual Pass": ["年卡", "Annual Pass"],
   "/ 30 days": ["/ 30 天", "/ 30 days"],
   "/ 90 days": ["/ 90 天", "/ 90 days"],
-  "/ 365 days": ["/ 365 天", "/ 365 days"]
+  "/ 365 days": ["/ 365 天", "/ 365 days"],
+  "AI reading companion is available for books uploaded to your shelf.": ["AI 伴读仅支持你上传到书架的云端书籍。", "AI reading companion is available for books uploaded to your shelf."],
+  "Return to shelf": ["返回书架", "Return to shelf"],
+  "仅支持已上传的云端书籍": ["仅支持已上传的云端书籍", "Uploaded cloud books only"]
 }

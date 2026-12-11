@@ -28,7 +28,7 @@ import type { ReaderScene } from '../engine/scene'
 import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, TILT_MAX, TILT_MIN, type DeskId, type EndpaperId } from '../settings'
 import { BOOK_UNAVAILABLE, bookIdFromPath } from '../route/bookPath'
 import { runHistoryNav } from '../route/historyLock'
-import { flushStorage, getAnnotationSaveState, getStorageMode, onSyncError, setStorageMode, storage } from '../storage'
+import { flushStorage, getAnnotationSaveState, getStorageMode, isLocalBookId, localBookStorage, onSyncError, setStorageMode, storage } from '../storage'
 
 export type Session =
   | { status: 'checking' }
@@ -428,8 +428,10 @@ export const useReader = create<ReaderState>((set, get) => ({
         get().say(t("Could not open the book"))
         return
       }
-      // Only ids already in this library are opened. Another account's id is not requested.
-      if (!get().library.some((b) => b.id === id)) {
+      // Only ids already in this library (or a local sample book on this device) are opened. Another account's id is not requested.
+      const inLibrary = get().library.some((b) => b.id === id)
+      const inLocalSample = !inLibrary && isLocalBookId(id) && (await localBookStorage.listBooks()).some((b) => b.id === id)
+      if (!inLibrary && !inLocalSample) {
         showUnavailable()
         return
       }
@@ -667,6 +669,8 @@ export const useReader = create<ReaderState>((set, get) => ({
       await get().setShowLogin(true)
       return
     }
+    // Sample books stay in browser IndexedDB even when signed in, so they never upload or consume cloud shelf quota.
+    const keepLocal = Boolean(opts?.sample || (knownId && isLocalBookId(knownId)))
     set({ loading: { progress: 0, label: t("Opening") }, error: null, panel: 'none', popover: null, ask: null, editingNote: null })
     try {
       const { prepareBook } = await import('../book/loader')
@@ -680,13 +684,14 @@ export const useReader = create<ReaderState>((set, get) => ({
       let h = 5381
       for (let i = 0; i < idSeed.length; i++) h = ((h << 5) + h + idSeed.charCodeAt(i)) >>> 0
       const hashId = 'bk_' + h.toString(36)
-      const known = await storage.listBooks()
+      const targetStorage = keepLocal ? localBookStorage : storage
+      const known = await targetStorage.listBooks()
       const existing = known.find((b) => b.id === (knownId ?? hashId)) ?? (name ? known.find((b) => b.size === blob.size && b.filename === name) : undefined)
       let meta: BookMeta
       if (existing) meta = existing
       else {
         set({ loading: { progress: 1, label: t("Saving") } })
-        meta = await storage.saveBook(
+        meta = await targetStorage.saveBook(
           {
             id: hashId,
             title: prepared.parsed.meta.title || name || t("Untitled"),
@@ -844,11 +849,12 @@ export const useReader = create<ReaderState>((set, get) => ({
         id: uid(), bookId: current.meta.id, locator: target.locator, quote: target.quote,
         kind: 'judou', color: lastColor, symbol: JUDOU_DEFAULT_SYMBOL, createdAt: now, updatedAt: now,
       }
+      const localBook = getStorageMode() === 'local' || isLocalBookId(current.meta.id)
       const saving = storage.putAnnotation(mark)
-      if (getStorageMode() === 'local') {
+      if (localBook) {
         await saving
         if (get().current !== current) return
-        if (getAnnotationSaveState(mark.id) === 'error') {
+        if (getAnnotationSaveState(mark.id, current.meta.id) === 'error') {
           get().say(t("保存失败，请重试"))
           return
         }
@@ -858,7 +864,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       get().scene?.setAnnotations(annotations)
       return saving
     }
-    if (getStorageMode() === 'api') return toggle()
+    if (getStorageMode() === 'api' && !isLocalBookId(current.meta.id)) return toggle()
     // Apply rapid local toggles in order so the second press sees the first committed mark.
     localJudouWrite = localJudouWrite.then(toggle, toggle)
     return localJudouWrite
@@ -877,7 +883,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     if (!current) return
     const deletion = storage.deleteAnnotation(id, current.meta.id)
     // Cloud deletes are already in the durable outbox. Local deletes need the IndexedDB commit.
-    if (getStorageMode() === 'local') {
+    if (getStorageMode() === 'local' || isLocalBookId(current.meta.id)) {
       try { await deletion } catch {
         if (get().current === current) get().say(t("保存失败，请重试"))
         return
