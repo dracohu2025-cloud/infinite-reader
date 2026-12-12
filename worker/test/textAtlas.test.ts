@@ -927,6 +927,41 @@ describe('confirmed text maps', () => {
     expect(geo.reusableTextResult({ ...saved.result, unresolved: ['釜谷里'] }, 15)).toBe(false);
   });
 
+  it('refreshes v16 unresolved Guman-ri and Wontong-ri after consent once and preserves complete v16 results', async () => {
+    const { request, user, book } = await setup();
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(lookupKorean);
+    const passage = '美第十军指挥的美第二、第七师，荷兰营和法国营以及南朝鲜第五师，位于九万里至元通里一线。';
+    const extract = vi.fn(() => Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({
+      title: '朝鲜战争第五次战役防线', period: '', region: '',
+      places: [
+        { name: '九万里', aliases: ['구만리', 'Kuman-ni'], kind: 'settlement', country: 'KR' },
+        { name: '元通里', aliases: ['원통리', 'Wontong-ni'], kind: 'settlement', country: 'KR' },
+      ],
+    }) } }], usage: { prompt_tokens: 450, completion_tokens: 80 } }));
+    restore = mockFetch({ 'https://llm.test/chat/completions': extract }).restore;
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:${passage}`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+    const old = { status: 'ready', startedAt: 1, resolverVersion: 16,
+      result: { status: 'uncertain', map: null, unresolved: ['九万里', '元通里'], createdAt: 1, cached: false, cacheId: `text-${digest}` } };
+    await env.BOOKS.put(key, JSON.stringify(old));
+    expect((await request({ text: passage, confirmed: false })).status).toBe(400);
+    expect(extract).not.toHaveBeenCalled();
+    const result = await (await request({ text: passage, confirmed: true })).json<TextAtlasResult>();
+    expect(result).toMatchObject({
+      cached: false, status: 'ready', unresolved: [],
+      map: { places: [
+        { id: 'geonames:6367685', name: '九万里', featureCode: 'PPL', countryCode: 'KR', coordinates: [127.76444, 38.09639] },
+        { id: 'geonames:1833029', name: '元通里', featureCode: 'PPL', countryCode: 'KR', coordinates: [128.20441, 38.12263] },
+      ] },
+    });
+    expect(await (await request({ text: passage, confirmed: true })).json()).toMatchObject({ cached: true, map: result.map });
+    expect(extract).toHaveBeenCalledTimes(1);
+    const saved = await (await env.BOOKS.get(key))!.json<any>();
+    expect(saved.resolverVersion).toBe(geo.TEXT_RESOLVER_VERSION);
+    expect(geo.reusableTextResult(saved.result, 16)).toBe(true);
+    expect(geo.reusableTextResult({ ...saved.result, unresolved: ['九万里', '元通里'] }, 16)).toBe(false);
+  });
+
   it('refreshes v5 unresolved Kaifeng only after consent and keeps complete v5 results cached', async () => {
     const { request, user, book } = await setup(); let calls = 0;
     const rows = kaifengRows;
@@ -1612,8 +1647,13 @@ describe('place disambiguation', () => {
     expect(korean.hangulLookupVariants(geo.normalizePlace('룡원리'))).toEqual(
       expect.arrayContaining(['용원리', '룡원리', 'yongwonni', 'yongwolli', 'yongwonri', 'ryongwonni']),
     );
+    expect(korean.hangulLookupVariants(geo.normalizePlace('구만리'))).toEqual(
+      expect.arrayContaining(['구만리', 'kumanni', 'kumalli', 'gumalli', 'gumanri']),
+    );
     expect(korean.koreanLatinFallbacks('yongwonri')).toContain('yongwonni');
     expect(korean.koreanLatinFallbacks('ryongwonni')).toContain('yongwonni');
+    expect(korean.koreanLatinFallbacks('gumanri')).toEqual(expect.arrayContaining(['kumanni', 'kumalli', 'gumalli']));
+    expect(korean.koreanLatinFallbacks('kumanni')).toContain('kumalli');
     expect(korean.koreanLatinFallbacks('gachangri')).toContain('kachangni');
     expect(korean.koreanLatinFallbacks('hoengseong')).toContain('hoengsong');
     expect(korean.koreanLatinFallbacks('pyeonggang')).toContain('pyonggang');
@@ -1621,6 +1661,8 @@ describe('place disambiguation', () => {
     expect(korean.latinToMcCune('gapri')).toBe('kamni');
     expect(korean.areCrossScriptKoreanEquivalents('삼소리', 'Samso-ri', geo.normalizePlace)).toBe(true);
     expect(korean.areCrossScriptKoreanEquivalents('룡원리', 'Yongwon-ni', geo.normalizePlace)).toBe(true);
+    expect(korean.areCrossScriptKoreanEquivalents('구만리', 'Kuman-ni', geo.normalizePlace)).toBe(true);
+    expect(korean.areCrossScriptKoreanEquivalents('구만리', 'Kumal-li', geo.normalizePlace)).toBe(true);
     expect(korean.areCrossScriptKoreanEquivalents('용원리', 'Pyongyang', geo.normalizePlace)).toBe(false);
 
     // Samso-ri + Yongwon-ni mutually disambiguate across Hangul+Latin, NK dueum Hangul, Hangul-only, and RR-only aliases.
@@ -1743,6 +1785,40 @@ describe('place disambiguation', () => {
         return cc === 'KR' && geo.normalizePlace(name) === geo.normalizePlace('부곡리') ? [...base, sameAdm2Competitor] : base;
       },
     )).unresolved).toEqual(['釜谷里']);
+
+    // Guman-ri (Kumal-li) + Wontong-ri (Wontong): disambiguates across Hangul+MR, Hangul+RR, Hangul-only, MR-only, RR-only,
+    // and mixed settlement/unknown kinds without being misled by co-located ADM4 Wontong-ri (6.53 km), distant LCTY Kumal-li (61.6 km),
+    // or adjacent Haguman (12.61 km) carrying a Romanized alias.
+    for (const kind of ['settlement', 'unknown'] as const) {
+      for (const [gumanAliases, wontongAliases] of [
+        [['구만리', 'Kuman-ni'], ['원통리', 'Wontong-ni']],
+        [['구만리', 'Guman-ri'], ['원통리', 'Wontong-ri']],
+        [['구만리'], ['원통리']],
+        [['Kuman-ni'], ['Wontong-ni']],
+        [['Guman-ri'], ['Wontong-ri']],
+        [['Kuman-ni'], ['Wontong-ri']],
+      ] as [string[], string[]][]) {
+        const res = await geo.resolveTextPlaces([
+          { name: '九万里', aliases: gumanAliases, kind, country: 'KR' },
+          { name: '元通里', aliases: wontongAliases, kind, country: 'KR' },
+        ], '', lookupKorean);
+        expect(res.unresolved, `KR/九万里+元通里/${kind}/${gumanAliases.join('+')}/${wontongAliases.join('+')}`).toEqual([]);
+        expect(res.places.find(p => p.name === '九万里')).toMatchObject({ id: 'geonames:6367685', featureCode: 'PPL' });
+        expect(res.places.find(p => p.name === '元通里')).toMatchObject({ id: 'geonames:1833029', featureCode: 'PPL' });
+      }
+      // Hyeon-ri anchor also resolves Wontong-ri after folding its 6.53 km duplicate ADM4 centroid.
+      const hyeonRes = await geo.resolveTextPlaces([
+        { name: '县里', aliases: ['현리', 'Hyeon-ri'], kind, country: 'KR' },
+        { name: '元通里', aliases: ['원통리', 'Wontong-ri'], kind, country: 'KR' },
+      ], '', lookupKorean);
+      expect(hyeonRes.unresolved, `KR/县里+元通里/${kind}`).toEqual([]);
+      expect(hyeonRes.places.map(p => p.id)).toEqual(['geonames:1884030', 'geonames:1833029']);
+    }
+    // Explicit query for Haguman still resolves directly to Haguman (1842327), while unanchored Guman-ri/Wontong-ri and conflicting aliases stay unresolved.
+    expect((await geo.resolveTextPlaces([{ name: '下九万', aliases: ['하구만', 'Haguman'], kind: 'settlement', country: 'KR' }], '', lookupKorean)).places[0]?.id).toBe('geonames:1842327');
+    expect((await geo.resolveTextPlaces([{ name: '九万里', aliases: ['구만리', 'Guman-ri'], kind: 'settlement', country: 'KR' }], '', lookupKorean)).unresolved).toEqual(['九万里']);
+    expect((await geo.resolveTextPlaces([{ name: '元通里', aliases: ['원통리', 'Wontong-ri'], kind: 'settlement', country: 'KR' }], '', lookupKorean)).unresolved).toEqual(['元通里']);
+    expect((await geo.resolveTextPlaces([{ name: '九万里', aliases: ['구만리', 'Wontong-ri'], kind: 'settlement', country: 'KR' }], '', lookupKorean)).unresolved).toEqual(['九万里']);
 
     // Negative & safety boundaries:
     // 1. Single ambiguous Samso-ri alone (without Yongwon-ni, anchor, or region) must stay unresolved.

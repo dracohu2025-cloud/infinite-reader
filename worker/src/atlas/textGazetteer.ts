@@ -7,6 +7,7 @@ import {
   groupKoreanAliases,
   hangulLookupVariants,
   hasHangul,
+  hasKoreanNasalLiquidPattern,
   isKoreanCountry,
   koreanAdminSuffixFallbacks,
   koreanCanonicalStems,
@@ -15,7 +16,7 @@ import {
 } from './koreanPlace';
 
 // Bumping clears previously cached empty/unresolved text-atlas outputs after user confirmation.
-export const TEXT_RESOLVER_VERSION = 16;
+export const TEXT_RESOLVER_VERSION = 17;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -122,12 +123,21 @@ function citySuffixes(country: string) {
 const isKoreanSettlementFallback = (r: GeoRecord) =>
   (r[4] === 'A' && (r[5] === 'ADM3' || r[5] === 'ADM4')) || (r[4] === 'L' && r[5] === 'LCTY');
 
+const hasKoreanSettlementClass = (kind: PlaceKind) => kind === 'settlement' || kind === 'unknown';
+
+function isDuplicateKoreanLocality(anchor: GeoRecord, other: GeoRecord) {
+  const sameProvince = Boolean(anchor[6] && anchor[6] !== '00' && anchor[6] === other[6]);
+  // A KP/KR rural ri/myeon ADM3/ADM4 polygon centroid often sits 6-12 km from its populated center.
+  const radius = other[4] === 'A' ? (sameProvince ? 15 : 5) : (sameProvince ? 8 : 5);
+  return distance([anchor[2], anchor[3]], [other[2], other[3]]) <= radius;
+}
+
 /** Keep Korean P settlements while preserving non-co-located ADM3/4 (then LCTY) villages across other counties. */
 function selectKoreanSettlementCandidates(pool: GeoRecord[]): GeoRecord[] {
   const ppls = pool.filter(r => r[4] === 'P');
-  const admins = pool.filter(r => r[4] === 'A').filter(a => !ppls.some(p => distance([p[2], p[3]], [a[2], a[3]]) <= 5));
+  const admins = pool.filter(r => r[4] === 'A').filter(a => !ppls.some(p => isDuplicateKoreanLocality(p, a)));
   const lctys = pool.filter(r => r[4] === 'L').filter(l =>
-    !ppls.some(p => distance([p[2], p[3]], [l[2], l[3]]) <= 5)
+    !ppls.some(p => isDuplicateKoreanLocality(p, l))
     && !admins.some(a => distance([a[2], a[3]], [l[2], l[3]]) <= 5));
   return [...ppls, ...admins, ...lctys];
 }
@@ -145,10 +155,29 @@ function collapseKoreanLocalDuplicates(rows: GeoRecord[], query: PlaceQuery): Ge
         && settlements.some(p => distance([p[2], p[3]], [r[2], r[3]]) <= 25)));
     if (allIncidental) current = settlements;
   }
+  if (hasKoreanSettlementClass(query.kind)) {
+    const ppls = current.filter(r => r[4] === 'P');
+    if (ppls.length) {
+      current = current.filter(r => !isKoreanSettlementFallback(r) || !ppls.some(p => isDuplicateKoreanLocality(p, r)));
+    }
+  }
+  const stems = koreanCanonicalStems([query.name, ...query.aliases], normalizePlace, query.kind === 'city');
+  // In KR, villages retained their historic names (unlike 1950s KP renamings). Inside a single province
+  // that already has a canonical P match, drop same-province P records whose primary name is unrelated
+  // (e.g. a neighboring Ha-prefixed hamlet carrying only a Romanized alias).
+  if (query.country === 'KR' && current.filter(r => r[4] === 'P').length > 1) {
+    const canonicalAdm1s = new Set(
+      current.filter(r => r[4] === 'P' && r[6] && r[6] !== '00' && stems.has(normalizePlace(r[1]))).map(r => r[6]),
+    );
+    if (canonicalAdm1s.size) {
+      current = current.filter(r =>
+        r[4] !== 'P' || !canonicalAdm1s.has(r[6]) || stems.has(normalizePlace(r[1])),
+      );
+    }
+  }
   // Inside a single <= 25 km locality, suppress secondary-alias or adm1='00' hamlets
   // when a unique candidate has a real ADM1 code and matches the query's canonical primary name.
   if (current.length > 1 && current.every(r => r[4] === 'P')) {
-    const stems = koreanCanonicalStems([query.name, ...query.aliases], normalizePlace, query.kind === 'city');
     const canonical = current.filter(r => r[6] && r[6] !== '00' && stems.has(normalizePlace(r[1])));
     if (canonical.length === 1) {
       const primary = canonical[0]!;
@@ -192,7 +221,13 @@ async function lookupNameGroup(
   await collect(uniqueNames.length ? uniqueNames : names);
   const needsKoreanSettlementFallback = isKoreanCountry(country) && koreanKind === 'unknown'
     && matches.size > 0 && [...matches.values()].every(isKoreanSettlementFallback);
-  let exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept)) && !needsKoreanSettlementFallback;
+  // Pure Romanized KP/KR -nri/-nni/-lli names split across MR/RR GeoNames shards even when an outer province matches.
+  const needsKoreanLiquidFallback = isKoreanCountry(country)
+    && !names.some(hasHangul)
+    && (koreanKind === 'settlement' || koreanKind === 'unknown' || koreanKind === 'city')
+    && [...seen].some(hasKoreanNasalLiquidPattern);
+  let exactSatisfied = matches.size > 0 && (!accept || [...matches.values()].some(accept))
+    && !needsKoreanSettlementFallback && !needsKoreanLiquidFallback;
   if (exactSatisfied) return { matches, formalCityRows, converted: false };
   // For KP/KR names whose exact spelling is absent or lacks compatible features
   // (e.g. RR Yongwon-ri vs MR Yongwon-ni, Kaechon-si ADM2 vs Kaechon PPL, or admin suffixes),
@@ -574,6 +609,9 @@ async function resolveSingleCountry(
   return { rows, admin1, wholePolity: matchedRegion?.wholePolity ?? false, exactSourceMissing };
 }
 
+const keepsKoreanFallbackCompetitor = (rows: GeoRecord[], d: number, bestD: number) =>
+  rows.every(r => r[4] === 'P') || (rows.some(r => r[4] === 'A') ? d <= 40 : d <= Math.max(50, bestD + 15));
+
 /** Name/type/region constraints precede proximity. Never invent a coordinate. */
 export async function resolveTextPlaces(queries: PlaceQuery[], region: string, lookup: PlaceLookup) {
   const places: TextAtlasPlace[] = [], unresolved: string[] = [];
@@ -630,10 +668,17 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
         : [];
       const nearest = ranked[0];
       const clearMargin = Boolean(nearest && nearest.d <= 50 && ranked[1] && ranked[1].d - nearest.d >= 25);
+      // Ignore distant ADM3/4 or LCTY fallbacks when a real P settlement matches cleanly.
+      const clearKoreanPrimaryP = Boolean(
+        isKoreanCountry(query.country) && nearest && nearest.d <= 50 && nearest.r[4] === 'P' && (() => {
+          const filtered = ranked.filter(x => keepsKoreanFallbackCompetitor([x.r], x.d, nearest.d));
+          return filtered.length > 0 && (!filtered[1] || filtered[1].d - filtered[0]!.d >= 25);
+        })(),
+      );
       // In KP/KR, a settlement lying right beside a localized anchor (<= 10 km) beats a homonym in another county >= 20 km and >= 3x farther away.
       const clearKoreanMicroPerimeter = Boolean(isKoreanCountry(query.country) && nearest && nearest.d <= 10 && ranked[1]
         && ranked[1].d >= Math.max(20, nearest.d * 3) && nearest.r[7] && ranked[1].r[7] && nearest.r[7] !== ranked[1].r[7]);
-      if (nearest && (clearMargin || clearKoreanMicroPerimeter)) {
+      if (nearest && (clearMargin || clearKoreanPrimaryP || clearKoreanMicroPerimeter)) {
         add(query, nearest.r);
         resolvedDeferred.add(i);
       }
@@ -651,26 +696,26 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
     for (let j = i + 1; j < remaining.length; j++) {
       const a = remaining[i]!, b = remaining[j]!;
       if (a.query.country !== b.query.country) continue;
-      let bestD = Infinity, secondD = Infinity;
-      let bestA: GeoRecord | undefined, bestB: GeoRecord | undefined;
+      const evaluated: { ra: GeoRecord; rb: GeoRecord; d: number }[] = [];
       for (const ra of a.rows) {
         for (const rb of b.rows) {
-          if (ra[0] === rb[0]) continue;
-          const d = distance([ra[2], ra[3]], [rb[2], rb[3]]);
-          if (d < bestD) {
-            if (bestA && bestB) secondD = bestD;
-            bestD = d; bestA = ra; bestB = rb;
-          } else if (d < secondD) {
-            secondD = d;
-          }
+          if (ra[0] !== rb[0]) evaluated.push({ ra, rb, d: distance([ra[2], ra[3]], [rb[2], rb[3]]) });
         }
       }
-      if (bestA && bestB && bestD <= 40 && secondD - bestD >= 25) {
-        pairs.push([a.idx, b.idx, bestA, bestB]);
+      evaluated.sort((x, y) => x.d - y.d);
+      const best = evaluated[0], second = evaluated[1];
+      let accepted = Boolean(best && best.d <= 40 && (!second || second.d - best.d >= 25));
+      if (!accepted && best && best.d <= 40 && isKoreanCountry(a.query.country)
+        && best.ra[4] === 'P' && best.rb[4] === 'P') {
+        const primaryPairs = evaluated.filter(p => keepsKoreanFallbackCompetitor([p.ra, p.rb], p.d, best.d));
+        accepted = primaryPairs.length > 0 && (!primaryPairs[1] || primaryPairs[1].d - primaryPairs[0]!.d >= 25);
+      }
+      if (accepted && best) {
+        pairs.push([a.idx, b.idx, best.ra, best.rb]);
         if (!mutualChoices.has(a.idx)) mutualChoices.set(a.idx, new Map());
         if (!mutualChoices.has(b.idx)) mutualChoices.set(b.idx, new Map());
-        mutualChoices.get(a.idx)!.set(bestA[0], bestA);
-        mutualChoices.get(b.idx)!.set(bestB[0], bestB);
+        mutualChoices.get(a.idx)!.set(best.ra[0], best.ra);
+        mutualChoices.get(b.idx)!.set(best.rb[0], best.rb);
       }
     }
   }

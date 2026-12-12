@@ -53,7 +53,7 @@ export function dueumHangulVariant(value: string): string | null {
 
 type RomanMode = 'mr' | 'rr' | 'rrLiteral';
 
-function transliterateHangul(normalized: string, mode: RomanMode): string {
+function transliterateHangul(normalized: string, mode: RomanMode, liquidizeNr = mode === 'rr'): string {
   const parts: string[] = [];
   let prevT = 0;
   let inHangulRun = false;
@@ -85,7 +85,7 @@ function transliterateHangul(normalized: string, mode: RomanMode): string {
         if (coda === 'l') {
           parts.push('ll');
         } else if (coda === 'n') {
-          parts.push(mode === 'mr' ? 'nn' : mode === 'rr' ? 'll' : 'nr');
+          parts.push(liquidizeNr ? 'll' : mode === 'mr' ? 'nn' : 'nr');
         } else if (coda === 'm' || coda === 'ng') {
           parts.push(coda + (mode === 'rrLiteral' ? 'r' : 'n'));
         } else if (coda === 'k' || coda === 'p' || coda === 't') {
@@ -136,10 +136,14 @@ export function hangulToLatinVariants(value: string): string[] {
   const out: string[] = [];
   const push = (s: string) => { if (s && !out.includes(s)) out.push(s); };
   const primary = hasNkInitial ? base! : nfc;
-  push(transliterateHangul(primary, 'mr'));
-  push(transliterateHangul(primary, 'rr'));
-  push(transliterateHangul(primary, 'rrLiteral'));
-  if (hasNkInitial) push(transliterateHangul(nfc, 'mr'));
+  push(transliterateHangul(primary, 'mr', false));
+  push(transliterateHangul(primary, 'mr', true));
+  push(transliterateHangul(primary, 'rr', true));
+  push(transliterateHangul(primary, 'rrLiteral', false));
+  if (hasNkInitial) {
+    push(transliterateHangul(nfc, 'mr', false));
+    push(transliterateHangul(nfc, 'mr', true));
+  }
   return out;
 }
 
@@ -175,9 +179,23 @@ function toggleLatinSuffixRiNi(norm: string): string | null {
   return null;
 }
 
+/** Handle Korean ㄴ+ㄹ liquid assimilation (-nri/-nni <-> -lli, e.g. gumanri/kumanni <-> kumalli). */
+function toggleLatinLiquidNr(norm: string): string[] {
+  const out: string[] = [];
+  if (/n(?:ni|ri)$/.test(norm)) out.push(norm.replace(/n(?:ni|ri)$/, 'lli'));
+  else if (/lli$/.test(norm)) {
+    out.push(norm.replace(/lli$/, 'nni'));
+    out.push(norm.replace(/lli$/, 'nri'));
+  }
+  return out;
+}
+
+export const hasKoreanNasalLiquidPattern = (norm: string) =>
+  LATIN_ONLY_RE.test(norm) && /(?:n(?:ni|ri)|lli)$/.test(norm);
+
 /**
  * Korean Hangul spelling variants for a query name (used for both initial lookup and union):
- * - `[normalized, dueumHangulVariant?, mr, rr, rrLiteral]` (deduped, compact).
+ * - `[normalized, dueumHangulVariant?, mr, mrLiquid?, rr, rrLiteral]` (deduped, compact).
  */
 export function hangulLookupVariants(value: string): string[] {
   const nfc = value.normalize('NFC');
@@ -195,9 +213,11 @@ export function koreanLatinFallbacks(normalized: string): string[] {
   const push = (s: string | null | undefined) => { if (s && s !== normalized && !out.includes(s)) out.push(s); };
   const mr = latinToMcCune(normalized);
   push(mr);
+  for (const liq of toggleLatinLiquidNr(mr)) push(liq);
   const toggled = toggleLatinSuffixRiNi(normalized);
   push(toggled);
   if (toggled) push(latinToMcCune(toggled));
+  for (const liq of toggleLatinLiquidNr(normalized)) push(liq);
   push(stripLatinDueum(normalized));
   if (mr !== normalized) push(toggleLatinSuffixRiNi(mr));
   return out;
@@ -209,7 +229,10 @@ function koreanPhoneticSignatures(raw: string, normalize: (s: string) => string,
   if (!norm) return sigs;
   const addStems = (s: string) => {
     sigs.add(s);
-    sigs.add(latinToMcCune(s));
+    const mr = latinToMcCune(s);
+    sigs.add(mr);
+    for (const liq of toggleLatinLiquidNr(s)) sigs.add(liq);
+    for (const liq of toggleLatinLiquidNr(mr)) sigs.add(liq);
     if (stripCitySuffix && /^[a-z]{4,}si$/.test(s)) {
       const bare = s.slice(0, -2);
       sigs.add(bare);
