@@ -38,7 +38,9 @@ export function TextAtlasPlaces({ bookId, places, selected, onSelect, onDeleted 
           <button className="text-atlas-delete" aria-label={t('删除地点“{0}”', p.name)} title={t('删除地点“{0}”', p.name)}
             onClick={() => { setDeleteError(''); setDeleting(p) }}>{t('删除')}</button>
         </div>
-        <a className="text-atlas-source" href={p.sourceUrl} target="_blank" rel="noreferrer">{p.source} · {t('查看来源')}</a>
+        {p.sourceUrl
+          ? <a className="text-atlas-source" href={p.sourceUrl} target="_blank" rel="noreferrer">{p.source} · {t('查看来源')}</a>
+          : <span className="text-atlas-source">{t('经纬网格计算')}</span>}
       </div>)}
     </div>
     {deleting && <DeletePlaceConfirmation name={deleting.name} busy={deleteBusy} error={deleteError}

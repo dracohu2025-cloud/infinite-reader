@@ -10,6 +10,7 @@ import koreanFixtureRaw from './fixtures/korean-geonames.json';
 import * as korean from '../src/atlas/koreanPlace';
 import { atlasPrefix } from '../src/atlas/cache';
 import { parseTextPlacesResponse, textMapExtent } from '../src/atlas/textRecognition';
+import { parseGeoLine, textMayContainGeoLine } from '../src/atlas/geoLine';
 import { gzipSync, strToU8 } from 'fflate';
 import { sha256Hex } from '../src/lib/util';
 import { excludeTextPlaces, mergeTextMaps, type TextAtlasResult } from '../../shared/textAtlas';
@@ -1873,5 +1874,128 @@ describe('global shard IO and viewport', () => {
       expect(result.bounds[1][1]).toBeGreaterThan(result.bounds[0][1]);
       expect(Math.abs(result.center[1])).toBeLessThanOrEqual(85);
     }
+  });
+});
+
+describe('latitude and longitude graticule lines', () => {
+  it('deterministically resolves canonical parallels, meridians, and explicit DMS/decimal coordinates while rejecting non-graticule boundaries', () => {
+    expect(parseGeoLine('三八线')).toMatchObject({ id: 'geoline:lat:38', axis: 'lat', degree: 38, modernName: '38°N', anchorCountries: ['KP', 'KR'] });
+    expect(parseGeoLine('三八線', ['38th parallel north'])).toMatchObject({ id: 'geoline:lat:38', axis: 'lat', degree: 38 });
+    expect(parseGeoLine('一七线')).toMatchObject({ id: 'geoline:lat:17', axis: 'lat', degree: 17, anchorCountries: ['VN'] });
+    expect(parseGeoLine('赤道', ['Equator'])).toMatchObject({ id: 'geoline:lat:0', axis: 'lat', degree: 0, modernName: '0°' });
+    expect(parseGeoLine('北回归线', ['Tropic of Cancer'])).toMatchObject({ id: 'geoline:lat:23.436', axis: 'lat', degree: 23.436, modernName: '23.436°N' });
+    expect(parseGeoLine('南极圈', ['Antarctic Circle'])).toMatchObject({ id: 'geoline:lat:-66.564', axis: 'lat', degree: -66.564, modernName: '66.564°S' });
+    expect(parseGeoLine('本初子午线', ['Prime Meridian'])).toMatchObject({ id: 'geoline:lon:0', axis: 'lon', degree: 0, modernName: '0°' });
+    expect(parseGeoLine('180度经线')).toMatchObject({ id: 'geoline:lon:180', axis: 'lon', degree: 180, modernName: '180°' });
+    expect(parseGeoLine('北纬38度线')).toMatchObject({ id: 'geoline:lat:38', axis: 'lat', degree: 38 });
+    expect(parseGeoLine('北纬三十八度')).toMatchObject({ id: 'geoline:lat:38', axis: 'lat', degree: 38 });
+    expect(parseGeoLine('北纬38°15′')).toMatchObject({ id: 'geoline:lat:38.25', axis: 'lat', degree: 38.25, modernName: '38.25°N' });
+    expect(parseGeoLine('南纬23.5°')).toMatchObject({ id: 'geoline:lat:-23.5', axis: 'lat', degree: -23.5, modernName: '23.5°S' });
+    expect(parseGeoLine('东经120度')).toMatchObject({ id: 'geoline:lon:120', axis: 'lon', degree: 120, modernName: '120°E' });
+    expect(parseGeoLine('西经75°')).toMatchObject({ id: 'geoline:lon:-75', axis: 'lon', degree: -75, modernName: '75°W' });
+    expect(parseGeoLine('120th meridian west')).toMatchObject({ id: 'geoline:lon:-120', axis: 'lon', degree: -120, modernName: '120°W' });
+
+    // Non-graticule frontlines, ambiguous/unitless numbers, out-of-range coordinates, and conflicting aliases must stay rejected.
+    expect(parseGeoLine('堪萨斯线')).toBeNull();
+    expect(parseGeoLine('怀俄明线')).toBeNull();
+    expect(parseGeoLine('马奇诺防线')).toBeNull();
+    expect(parseGeoLine('胡焕庸线')).toBeNull();
+    expect(parseGeoLine('38°')).toBeNull();
+    expect(parseGeoLine('38°C')).toBeNull();
+    expect(parseGeoLine('北纬90°')).toBeNull();
+    expect(parseGeoLine('东经181°')).toBeNull();
+    expect(parseGeoLine('北纬38°', ['38°S'])).toBeNull();
+    expect(textMayContainGeoLine('而后沿着三八线南侧连接永平')).toBe(true);
+    expect(textMayContainGeoLine('从堪萨斯线向北推进')).toBe(false);
+  });
+
+  it('allows global geo_line queries with empty country in LLM parsing while still rejecting vague countryless places', () => {
+    const parsed = parseTextPlacesResponse(JSON.stringify({
+      title: '三八线攻防',
+      period: '',
+      region: '',
+      places: [
+        { name: '三八线', aliases: ['38th Parallel North'], kind: 'parallel', country: '' },
+        { name: '赤道', aliases: ['Equator'], kind: 'unknown', country: '' },
+        { name: '太平洋', aliases: [], kind: 'ocean', country: '' },
+      ],
+    }));
+    expect(parsed.places).toEqual([
+      { name: '三八线', aliases: ['38th Parallel North'], kind: 'geo_line', country: '' },
+      { name: '赤道', aliases: ['Equator'], kind: 'geo_line', country: '' },
+    ]);
+  });
+
+  it('resolves 三八线 alongside Korean settlements, anchors extent locally, deletes geoline IDs, and refreshes pre-v18 caches missing a parallel', async () => {
+    const { request, user, book, client } = await setup();
+    const koreanTowns: Record<string, geo.GeoRecord[]> = {
+      'KR:永平': [['1833290', 'Yongp’yŏng', 127.2036, 38.0119, 'P', 'PPL', '13', '', 'KR', []]],
+      'KR:华川': [['1843841', 'Hwacheon', 127.7086, 38.1061, 'P', 'PPLA2', '06', '', 'KR', []]],
+      'KR:杨口': [['1832957', 'Yanggu', 127.9894, 38.1058, 'P', 'PPLA2', '06', '', 'KR', []]],
+    };
+    vi.mocked(geo.gazetteerLookup).mockReturnValue(async (name, country) => koreanTowns[`${country}:${name}`] ?? []);
+
+    const passage = '“堪萨斯线”是“撕裂作战”没有达成的一条战线目标，即从涟川而后沿着三八线南侧连接永平、华川、杨口所构成的一条防御线。';
+    const digest = await sha256Hex(`v2-global:${manifest.sha256}:${passage}`);
+    const key = `${atlasPrefix(user.id, book.id)}text/${digest}.json`;
+
+    // Pre-v18 complete cache without the 38th parallel must become eligible for refresh once confirmed.
+    const oldResult: TextAtlasResult = {
+      cacheId: `text-${digest}`, status: 'ready', cached: false, unresolved: [], createdAt: 1,
+      map: {
+        id: `text-${digest}`, title: '防御线', period: '', number: '',
+        bounds: [[127, 37.9], [128.2, 38.2]], center: [127.6, 38.05],
+        places: [{ id: 'geonames:1833290', name: '永平', modernName: 'Yongp’yŏng', coordinates: [127.2036, 38.0119], imagePoint: null, source: 'GeoNames', sourceUrl: 'https://www.geonames.org/1833290/', featureCode: 'PPL', countryCode: 'KR' }],
+      },
+    };
+    await env.BOOKS.put(key, JSON.stringify({ status: 'ready', startedAt: 1, resolverVersion: 17, result: oldResult }));
+    expect(geo.reusableTextResult(oldResult, 17, passage)).toBe(false);
+    expect(geo.reusableTextResult(oldResult, 17, '没有任何经纬线提及的普通段落')).toBe(true);
+
+    restore = mockFetch({
+      'https://llm.test/chat/completions': () => Response.json({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              title: '三八线防御线',
+              period: '',
+              region: '',
+              places: [
+                { name: '三八线', aliases: ['38th Parallel North'], kind: 'geo_line', country: '' },
+                { name: '永平', aliases: [], kind: 'settlement', country: 'KR' },
+                { name: '华川', aliases: [], kind: 'city', country: 'KR' },
+                { name: '杨口', aliases: [], kind: 'city', country: 'KR' },
+              ],
+            }),
+          },
+        }],
+        usage: { prompt_tokens: 180, completion_tokens: 90 },
+      }),
+    }).restore;
+
+    const refreshed = await (await request({ text: passage, confirmed: true })).json<TextAtlasResult>();
+    expect(refreshed.status).toBe('ready');
+    expect(refreshed.cached).toBe(false);
+    expect(refreshed.map?.places.map(p => p.id)).toEqual([
+      'geoline:lat:38', 'geonames:1833290', 'geonames:1843841', 'geonames:1832957',
+    ]);
+    const parallel = refreshed.map!.places.find(p => p.id === 'geoline:lat:38')!;
+    expect(parallel.source).toBe('Geographic Grid');
+    expect(parallel.sourceUrl).toBeUndefined();
+    expect(parallel.line?.axis).toBe('lat');
+    expect(parallel.line?.degree).toBe(38);
+    expect(parallel.line?.focusSpan?.[0]).toBeLessThan(127);
+    expect(parallel.line?.focusSpan?.[1]).toBeGreaterThan(128);
+    // Bounds remain tightly centered around central Korea rather than stretching globally.
+    expect(refreshed.map!.bounds[1][0] - refreshed.map!.bounds[0][0]).toBeLessThan(2);
+
+    // Invalid geoline ID rejected with 400; valid geoline ID deletes cleanly.
+    expect((await client.fetch(`/api/books/${book.id}/text-atlas/places/geoline%3Alat%3Abad`, { method: 'DELETE', json: { confirmed: true } })).status).toBe(400);
+    expect((await client.fetch(`/api/books/${book.id}/text-atlas/places/geoline%3Alat%3A38`, { method: 'DELETE', json: { confirmed: true } })).status).toBe(200);
+    const afterDelete = await (await request({ text: passage, confirmed: true })).json<TextAtlasResult>();
+    expect(afterDelete.cached).toBe(true);
+    expect(afterDelete.map?.places.some(p => p.id === 'geoline:lat:38')).toBe(false);
+    expect(afterDelete.map?.places.some(p => p.id === 'geonames:1833290')).toBe(true);
   });
 });

@@ -47,7 +47,7 @@ atlas.post('/:id/text-atlas', async c => {
   const digest = await sha256Hex(`${TEXT_ATLAS_VERSION}:${gazetteer.sha256}:${text}`);
   const key = `${atlasPrefix(userId, book.id)}text/${digest}.json`;
   const old = await c.env.BOOKS.get(key), previous = old ? await old.json<TextJob>() : null;
-  if (previous?.status === 'ready' && previous.result && reusableTextResult(previous.result, previous.resolverVersion)) {
+  if (previous?.status === 'ready' && previous.result && reusableTextResult(previous.result, previous.resolverVersion, text)) {
     let cachedResult = previous.result.cacheId ? previous.result : { ...previous.result, cacheId: `text-${digest}` };
     const hasLocator = locator && cachedResult.locators?.some((l) => l.chapter === locator.chapter && l.start === locator.start && l.end === locator.end);
     if (locator && !hasLocator && (cachedResult.locators?.length ?? 0) < 64) {
@@ -100,7 +100,7 @@ atlas.post('/:id/text-atlas', async c => {
 atlas.delete('/:id/text-atlas/places/:placeId', async c => {
   const book = await ownedBook(c, c.req.param('id'));
   await parseBody(c, z.object({ confirmed: z.literal(true) }).strict());
-  const placeId = z.string().regex(/^geonames:\d{1,12}$/).safeParse(c.req.param('placeId'));
+  const placeId = z.string().regex(/^(?:geonames:\d{1,12}|geoline:(?:lat|lon):-?\d+(?:\.\d+)?)$/).safeParse(c.req.param('placeId'));
   if (!placeId.success) throw new HttpError(400, 'invalid_place', '无效的地点。');
   const userId = c.get('user').id;
   await enforceRateLimit(c.env.DB, `text-atlas:delete:${userId}`, 30, 60);

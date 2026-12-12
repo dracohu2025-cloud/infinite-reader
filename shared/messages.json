@@ -4109,5 +4109,8 @@
   "/ 365 days": ["/ 365 天", "/ 365 days"],
   "AI reading companion is available for books uploaded to your shelf.": ["AI 伴读仅支持你上传到书架的云端书籍。", "AI reading companion is available for books uploaded to your shelf."],
   "Return to shelf": ["返回书架", "Return to shelf"],
-  "仅支持已上传的云端书籍": ["仅支持已上传的云端书籍", "Uploaded cloud books only"]
+  "仅支持已上传的云端书籍": ["仅支持已上传的云端书籍", "Uploaded cloud books only"],
+  "经纬网格计算": ["经纬网格计算", "Geographic Grid"],
+  "纬线：{0}": ["纬线：{0}", "Parallel: {0}"],
+  "经线：{0}": ["经线：{0}", "Meridian: {0}"]
 }

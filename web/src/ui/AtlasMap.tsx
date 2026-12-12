@@ -4,6 +4,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { Map as GlobeMap } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { BookMap } from '../atlas/catalog'
+import { formatGeoLineBadge, GRATICULE_HIT_LAYER, GRATICULE_SOURCE, buildGraticuleFeatureCollection, graticuleFocusTarget, graticuleLayers } from '../atlas/graticule'
 import { WATER_DETAIL_SOURCE, watchWaterDetail } from '../atlas/hydrology'
 import { atlasStyle } from '../atlas/mapStyle'
 import { ATLAS_MAX_ZOOM, findTerrainFocus, TERRAIN_VIEW } from '../atlas/terrainView'
@@ -11,7 +12,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(workerUrl)
 
-export interface AtlasMapProps { atlas: Omit<BookMap, 'image'>; selected: string | null; onSelect: (id: string | null) => void; compact?: boolean; readingMap?: boolean; focusPlace?: Pick<BookMap['places'][number], 'id' | 'coordinates'> }
+export interface AtlasMapProps { atlas: Omit<BookMap, 'image'>; selected: string | null; onSelect: (id: string | null) => void; compact?: boolean; readingMap?: boolean; focusPlace?: Pick<BookMap['places'][number], 'id' | 'coordinates' | 'line'> }
 
 const RECOGNIZED_PLACE_ZOOM = 9
 
@@ -68,9 +69,29 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
       const current = map
       stopWaterDetail = watchWaterDetail(current, setWaterLimited)
       current.on('load', () => {
+        const graticules = buildGraticuleFeatureCollection(atlas.places)
+        if (graticules.features.length > 0) {
+          current.addSource(GRATICULE_SOURCE, { type: 'geojson', data: graticules })
+          for (const layer of graticuleLayers()) current.addLayer(layer)
+          current.on('click', GRATICULE_HIT_LAYER, (event) => {
+            const placeId = event.features?.[0]?.properties?.placeId
+            if (typeof placeId === 'string' && placeId) select.current(placeId)
+          })
+          current.on('mouseenter', GRATICULE_HIT_LAYER, () => { current.getCanvas().style.cursor = 'pointer' })
+          current.on('mouseleave', GRATICULE_HIT_LAYER, () => { current.getCanvas().style.cursor = '' })
+        }
         setReady(true)
         const focus = requestedFocus.current
-        if (focus) current.flyTo({ center: focus.coordinates, zoom: RECOGNIZED_PLACE_ZOOM, duration: motion() ? 1200 : 0 })
+        if (focus) {
+          const targetPlace = atlas.places.find((p) => p.id === focus.id) ?? focus
+          if (targetPlace.line) {
+            const target = graticuleFocusTarget(targetPlace, compact)
+            if (target.mode === 'bounds') current.fitBounds(target.bounds, { ...target.options, duration: motion() ? 1200 : 0 })
+            else current.flyTo({ center: target.center, zoom: target.zoom, duration: motion() ? 1200 : 0 })
+          } else {
+            current.flyTo({ center: targetPlace.coordinates, zoom: RECOGNIZED_PLACE_ZOOM, duration: motion() ? 1200 : 0 })
+          }
+        }
         else current.fitBounds(atlas.bounds, { padding: 64, duration: motion() ? 1500 : 0, maxZoom: readingMap ? 10 : 5.7 })
       })
       current.on('error', (event) => {
@@ -119,11 +140,21 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
       for (const place of atlas.places) {
         const button = document.createElement('button')
         button.type = 'button'
-        button.className = 'atlas-marker'
-        button.setAttribute('aria-label', t("定位{0}", place.name))
-        const dot = document.createElement('i'), label = document.createElement('span')
-        label.textContent = place.name
-        button.append(dot, label)
+        if (place.line) {
+          const badge = formatGeoLineBadge(place)
+          button.className = 'atlas-marker atlas-marker-line'
+          button.dataset.axis = place.line.axis
+          button.setAttribute('aria-label', t('定位{0}', badge))
+          const tick = document.createElement('i'), label = document.createElement('span')
+          label.textContent = badge
+          button.append(tick, label)
+        } else {
+          button.className = 'atlas-marker'
+          button.setAttribute('aria-label', t('定位{0}', place.name))
+          const dot = document.createElement('i'), label = document.createElement('span')
+          label.textContent = place.name
+          button.append(dot, label)
+        }
         button.onclick = () => select.current(place.id)
         buttons.set(place.id, button)
         new maplibregl.Marker({ element: button, anchor: 'center' }).setLngLat(place.coordinates).addTo(current)
@@ -203,6 +234,9 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
   useEffect(() => {
     const map = mapRef.current
     if (!map || !ready) return
+    if (map.getSource(GRATICULE_SOURCE)) {
+      map.setGlobalStateProperty('selectedGeoLine', selected ?? '')
+    }
     for (const [id, button] of markers.current) {
       button.classList.toggle('selected', id === selected)
       button.setAttribute('aria-pressed', String(id === selected))
@@ -212,10 +246,19 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
       // Synchronize the external map's pending camera request with the newly selected location.
       // eslint-disable-next-line react/set-state-in-effect
       cancelTerrainFlight()
-      const minimumZoom = focusPlace?.id === place.id ? RECOGNIZED_PLACE_ZOOM : 5.3
-      map.flyTo({ center: place.coordinates, zoom: Math.max(map.getZoom(), map.getTerrain() ? TERRAIN_VIEW.zoom : minimumZoom), duration: motion() ? 1200 : 0 })
+      if (place.line && !map.getTerrain()) {
+        const target = graticuleFocusTarget(place, compact)
+        if (target.mode === 'bounds') {
+          map.fitBounds(target.bounds, { ...target.options, duration: motion() ? 1200 : 0 })
+        } else {
+          map.flyTo({ center: target.center, zoom: target.zoom, duration: motion() ? 1200 : 0 })
+        }
+      } else {
+        const minimumZoom = focusPlace?.id === place.id ? RECOGNIZED_PLACE_ZOOM : 5.3
+        map.flyTo({ center: place.coordinates, zoom: Math.max(map.getZoom(), map.getTerrain() ? TERRAIN_VIEW.zoom : minimumZoom), duration: motion() ? 1200 : 0 })
+      }
     }
-  }, [selected, atlas, ready, cancelTerrainFlight, focusPlace])
+  }, [selected, atlas, ready, cancelTerrainFlight, focusPlace, compact])
 
   const exitTerrain = () => {
     cancelTerrainFlight()

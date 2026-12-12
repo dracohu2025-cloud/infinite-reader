@@ -52,7 +52,7 @@ export function AtlasDock({ bookId, book, canRecognize, recent, recentTextMaps, 
       const knownIds = new Set(textMap?.map?.places.map(place => place.id))
       const target = visible.map.places.find(place => !knownIds.has(place.id)) ?? visible.map.places[0]
       if (view === 'closed') setExpanded(true)
-      setSelected(target.id); setFocusPlace({ id: target.id, coordinates: target.coordinates }); setView('text')
+      setSelected(target.id); setFocusPlace({ id: target.id, coordinates: target.coordinates, line: target.line }); setView('text')
       return true
     },
     focusTextPlace(place) {
@@ -60,7 +60,7 @@ export function AtlasDock({ bookId, book, canRecognize, recent, recentTextMaps, 
       if (!visible) return false
       if (view !== 'text') setExpanded(false)
       setSelected(visible.id)
-      setFocusPlace({ id: visible.id, coordinates: [...visible.coordinates] })
+      setFocusPlace({ id: visible.id, coordinates: [...visible.coordinates], line: visible.line })
       setView('text')
       return true
     },

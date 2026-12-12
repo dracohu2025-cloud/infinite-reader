@@ -249,6 +249,38 @@ test('excludes deleted places and keeps longer match on overlapping ranges', () 
   assert.deepEqual([...touchedPlacePages(pag, beforeDelete, afterDelete)], [1])
 })
 
+test('highlights canonical and explicit graticule line names alongside nearby settlements', () => {
+  const chapters = [makeChapter(0, ['“堪萨斯线”是一条战线目标，即从临津江口向东到涟川，而后沿着三八线南侧连接永平、华川、杨口，再参照北纬38°标注。'])]
+  const places: TextAtlasPlace[] = [
+    makePlace('geonames:10', '涟川'),
+    {
+      id: 'geoline:lat:38',
+      name: '三八线',
+      modernName: '38°N',
+      coordinates: [127.5, 38],
+      imagePoint: null,
+      source: 'Geographic Grid',
+      featureCode: 'LAT',
+      line: { axis: 'lat', degree: 38, focusSpan: [124.2, 129.6] },
+    },
+    makePlace('geonames:11', '永平'),
+    makePlace('geonames:12', '华川'),
+    makePlace('geonames:13', '杨口'),
+  ]
+  const result: TextAtlasResult = {
+    cacheId: 'text-parallel',
+    status: 'ready',
+    createdAt: 1,
+    cached: false,
+    unresolved: [],
+    locators: [{ chapter: 0, start: 0, end: chapters[0]!.textLength }],
+    map: { id: 'text-parallel', title: '三八线防线', period: '', number: '', bounds: [[127, 37.9], [128, 38.2]], center: [127.5, 38], places },
+  }
+  const marks = resolveBookPlaceMarks([result], chapters)
+  assert.deepEqual(marks.map((m) => m.place.name), ['涟川', '三八线', '永平', '华川', '杨口'])
+  assert.equal(marks.some((m) => chapters[0]!.blocks[0]!.text.slice(m.locator.start, m.locator.end) === '堪萨斯线'), false)
+})
+
 test('computes place line font size from matching words', () => {
   const line: Line = {
     y: 0,

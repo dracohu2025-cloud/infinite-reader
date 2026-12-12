@@ -67,6 +67,12 @@
 .atlas-marker:hover, .atlas-marker.selected { z-index: 1; }
 .atlas-marker:hover i, .atlas-marker.selected i { background: #a3633f; box-shadow: 0 0 0 5px #8e613d30; }
 .atlas-marker.selected span { background: #fdf5e2; color: #8c4e2e; }
+.atlas-marker-line { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
+.atlas-marker-line[data-axis="lat"] i { width: 15px; height: 2.5px; margin: 0; border: 0; border-radius: 2px; background: #8f5236; box-shadow: 0 0 0 1.5px #fcf5dcdd; }
+.atlas-marker-line[data-axis="lon"] i { width: 2.5px; height: 15px; margin: 0; border: 0; border-radius: 2px; background: #8f5236; box-shadow: 0 0 0 1.5px #fcf5dcdd; }
+.atlas-marker-line span { top: 19px; border: 1px solid #8f523640; color: #6c3c27; font-size: 11px; letter-spacing: .02em; }
+.atlas-marker-line:hover i, .atlas-marker-line.selected i { background: #a3633f; box-shadow: 0 0 0 3px #c97b4b45, 0 0 0 1.5px #fcf5dc; }
+.atlas-marker-line.selected span { border-color: #a3633f75; background: #fdf5e2; color: #8c4e2e; }
 .atlas-marker[data-label-hidden=true]:not(.selected):not(:hover):not(:focus-visible) span { visibility: hidden; }
 .atlas-map-canvas[data-labels=hidden] .atlas-marker:not(.selected):not(:focus-visible) span { display: none; }
 .book-atlas .maplibregl-ctrl-group { background: #f7f5e9ea; border-radius: 12px; box-shadow: 0 3px 15px #2a443424; }

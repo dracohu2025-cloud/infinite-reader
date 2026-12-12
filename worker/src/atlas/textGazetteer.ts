@@ -1,7 +1,8 @@
 import { gunzipSync } from 'fflate';
-import type { TextAtlasPlace, TextAtlasResult } from '../../../shared/textAtlas';
+import { frameTextAtlasPlaces, type TextAtlasPlace, type TextAtlasResult } from '../../../shared/textAtlas';
 import { sha256Hex, HttpError } from '../lib/util';
 import manifest from './data/text-gazetteer.json';
+import { parseGeoLine, textMayContainGeoLine } from './geoLine';
 import { alternateHanSpellings } from './hanSpellings';
 import {
   groupKoreanAliases,
@@ -16,7 +17,7 @@ import {
 } from './koreanPlace';
 
 // Bumping clears previously cached empty/unresolved text-atlas outputs after user confirmation.
-export const TEXT_RESOLVER_VERSION = 17;
+export const TEXT_RESOLVER_VERSION = 18;
 const MOUNTAIN_CODES = ['MT', 'MTS', 'PK', 'VLC'];
 const ISLAND_CODES = ['ISL', 'ISLS', 'ATOL', 'ISLX'];
 const DEPENDENT_TERRITORY_CODES = ['PCLD', 'PCLF', 'PCLS', 'PCLIX', 'TERR'];
@@ -35,7 +36,10 @@ const FORMAL_PLACE_SUFFIX = /[州省市县縣区區道府郡乡鄉镇鎮村岛�
 const FORMAL_CITY_SUFFIX_BLOCK = /[省市县縣区區道府郡乡鄉镇鎮村城岛島群]$/;
 
 /** Refresh affected legacy results only after explicit generation consent. */
-export function reusableTextResult(result: TextAtlasResult, resolverVersion?: number) {
+export function reusableTextResult(result: TextAtlasResult, resolverVersion?: number, text?: string) {
+  if ((resolverVersion ?? 0) < 18 && text && textMayContainGeoLine(text) && !result.map?.places.some(p => !!p.line)) {
+    return false;
+  }
   const hasMountainFix = resolverVersion !== undefined && resolverVersion >= 2 && resolverVersion < TEXT_RESOLVER_VERSION;
   return resolverVersion === TEXT_RESOLVER_VERSION || (result.status === 'ready' && !result.unresolved.length
     && !!result.map && (hasMountainFix || result.map.places.every(p => !MOUNTAIN_CODES.includes(p.featureCode))));
@@ -44,7 +48,7 @@ export function reusableTextResult(result: TextAtlasResult, resolverVersion?: nu
 // Alias metadata: language code, historical flag, valid-from, valid-to (source strings).
 export type GeoAlias = [string, boolean, string, string];
 export type GeoRecord = [string, string, number, number, string, string, string, string, string, GeoAlias[]];
-export type PlaceKind = 'pass' | 'city' | 'settlement' | 'admin' | 'island' | 'harbor_bay' | 'mountain' | 'mountain_range' | 'river' | 'site' | 'unknown';
+export type PlaceKind = 'pass' | 'city' | 'settlement' | 'admin' | 'island' | 'harbor_bay' | 'mountain' | 'mountain_range' | 'river' | 'site' | 'geo_line' | 'unknown';
 export interface PlaceQuery { name: string; aliases: string[]; kind: PlaceKind; country: string; region?: string }
 export const normalizePlace = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const nameVariants = (name: string, query: PlaceQuery) => {
@@ -625,6 +629,33 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
     });
   };
   for (const query of queries) {
+    if (query.kind === 'geo_line' || !/^[A-Z]{2}$/.test(query.country)) {
+      const line = parseGeoLine(query.name, query.aliases);
+      if (line) {
+        if (!places.some(p => p.id === line.id)) {
+          places.push({
+            id: line.id,
+            name: query.name,
+            modernName: line.modernName,
+            coordinates: line.defaultCoordinates,
+            imagePoint: null,
+            source: 'Geographic Grid',
+            featureCode: line.axis === 'lat' ? 'LAT' : 'LON',
+            line: {
+              axis: line.axis,
+              degree: line.degree,
+              ...(line.defaultFocusSpan ? { focusSpan: line.defaultFocusSpan } : {}),
+            },
+            ...(line.anchorCountries ? { anchorCountries: line.anchorCountries } : {}),
+          });
+        }
+        continue;
+      }
+      if (query.kind === 'geo_line') {
+        unresolved.push(query.name);
+        continue;
+      }
+    }
     const effectiveRegion = query.region?.trim() || region;
     const primary = await resolveSingleCountry(query, effectiveRegion, lookup, regions);
     let { rows } = primary;
@@ -730,5 +761,6 @@ export async function resolveTextPlaces(queries: PlaceQuery[], region: string, l
   for (let i = 0; i < deferred.length; i++) {
     if (!resolvedDeferred.has(i)) unresolved.push(deferred[i]!.query.name);
   }
-  return { places, unresolved: [...new Set(unresolved)] };
+  const framed = frameTextAtlasPlaces(places);
+  return { places: framed.places, unresolved: [...new Set(unresolved)] };
 }

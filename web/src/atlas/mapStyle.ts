@@ -9,7 +9,7 @@ const WATER = WATER_COLOR
 
 export function atlasStyle(origin: string, locale = 'zh-CN'): StyleSpecification {
   return {
-    version: 8, state: { waterDetailReady: { default: false } }, projection: { type: 'globe' },
+    version: 8, state: { waterDetailReady: { default: false }, selectedGeoLine: { default: '' } }, projection: { type: 'globe' },
     sky: { 'sky-color': '#dce7e5', 'horizon-color': '#edf0e4', 'fog-color': '#eef0e5', 'atmosphere-blend': 0.65 },
     sources: {
       ...hydrologySources(origin),

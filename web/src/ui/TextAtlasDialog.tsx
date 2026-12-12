@@ -110,10 +110,16 @@ export function TextAtlasDialog({ bookId, text, locator, scene, onClose, exclude
       <p>{t('请核对本次匹配结果，再前往地图查看。')}</p>
       <ol className="text-atlas-review-list">{map.places.map(place => <li key={place.id}>
         <strong>{place.name}</strong>
-        <span>{t('匹配名称：{0}', place.modernName)}</span>
-        <span>{place.countryCode && /^[A-Z]{2}$/.test(place.countryCode) ? `${regionNames.of(place.countryCode)} · ` : ''}{t('坐标：{0}', `${place.coordinates[1].toFixed(4)}, ${place.coordinates[0].toFixed(4)}`)}</span>
+        {place.line
+          ? <span>{t(place.line.axis === 'lat' ? '纬线：{0}' : '经线：{0}', place.modernName)}</span>
+          : <>
+              <span>{t('匹配名称：{0}', place.modernName)}</span>
+              <span>{place.countryCode && /^[A-Z]{2}$/.test(place.countryCode) ? `${regionNames.of(place.countryCode)} · ` : ''}{t('坐标：{0}', `${place.coordinates[1].toFixed(4)}, ${place.coordinates[0].toFixed(4)}`)}</span>
+            </>}
         {place.historicalAlias && <small>{t('历史别名；标注为地名库中的对应位置')}</small>}
-        <a href={place.sourceUrl} target="_blank" rel="noreferrer">{place.source} · {t('查看来源')}</a>
+        {place.sourceUrl
+          ? <a href={place.sourceUrl} target="_blank" rel="noreferrer">{place.source} · {t('查看来源')}</a>
+          : <span>{t('经纬网格计算')}</span>}
       </li>)}</ol>
       {!!displayed!.unresolved.length && <div className="text-atlas-unresolved"><strong>{t('暂未匹配：')}</strong><p>{displayed!.unresolved.join('、')}</p><small>{t('这些地点不会标注在地图上。')}</small></div>}
       <details><summary>{t('所选原文')}</summary><blockquote>{text}</blockquote></details>

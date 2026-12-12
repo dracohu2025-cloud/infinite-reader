@@ -1,3 +1,10 @@
+export interface AtlasGeoLine {
+  axis: 'lat' | 'lon'
+  degree: number
+  /** Perpendicular axis span [min, max] emphasized around local passage context. */
+  focusSpan?: [number, number]
+}
+
 export interface AtlasPlace {
   id: string
   name: string
@@ -5,6 +12,8 @@ export interface AtlasPlace {
   coordinates: [number, number]
   /** Location in the original, unrotated image. AI anchors are approximate. */
   imagePoint: [number, number] | null
+  /** Present when this place is a latitude parallel or longitude meridian line. */
+  line?: AtlasGeoLine
 }
 
 export interface BookMap {
