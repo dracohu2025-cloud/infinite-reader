@@ -1,4 +1,4 @@
-import { createAssistantMessageEventStream, createModels, createProvider, normalizeContext, resolveTranscriptTools, type AssistantMessage, type Model, type SimpleStreamOptions, type StreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, createModels, createProvider, normalizeContext, resolveTranscriptTools, type AssistantMessage, type Message, type Model, type SimpleStreamOptions, type StreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { startAiCall } from "../lib/aiUsage";
@@ -18,6 +18,52 @@ const errorMessage = (model: Model<"openai-completions">, code: string): Assista
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   stopReason: "error", errorMessage: code, timestamp: Date.now(),
 });
+
+const FINAL_SYNTHESIS_NOTE = "[Final Answer Instruction]\nThe research tool budget for this turn is exhausted and tools are now disabled. Do NOT call any tools or output any DSML or tool markup. Write your complete final answer now using only the retrieved evidence above, preserve [n] citation numbers, and state any chapters or topics not yet covered.";
+
+function appendUserText(messages: Message[], text: string, timestamp: number): Message[] {
+  const last = messages.at(-1);
+  if (last?.role === "user") {
+    const content = typeof last.content === "string"
+      ? `${last.content}\n\n${text}`
+      : [...last.content, { type: "text" as const, text: `\n\n${text}` }];
+    return [...messages.slice(0, -1), { ...last, content }];
+  }
+  return [...messages, { role: "user", timestamp, content: text }];
+}
+
+/** Convert tool-loop messages into plain evidence prose when tools are disabled for the final answer. */
+function flattenToolHistory(messages: Message[]): Message[] {
+  let out: Message[] = [];
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      if (message.stopReason === "toolUse") continue;
+      const text = message.content
+        .filter((b): b is { type: "text"; text: string } => b.type === "text" && b.text.trim().length > 0)
+        .map(b => b.text.trim())
+        .join("\n\n");
+      if (text) out.push({ ...message, content: [{ type: "text", text }] });
+      continue;
+    }
+    if (message.role === "toolResult") {
+      const text = message.content
+        .filter((b): b is { type: "text"; text: string } => b.type === "text" && b.text.trim().length > 0)
+        .map(b => b.text)
+        .join("\n");
+      if (text) {
+        const prefix = `[Retrieved evidence from ${message.toolName}${message.isError ? " (error)" : ""}]\n`;
+        out = appendUserText(out, `${prefix}${text}`, message.timestamp);
+      }
+      continue;
+    }
+    if (message.role === "user" && typeof message.content === "string") {
+      out = appendUserText(out, message.content, message.timestamp);
+      continue;
+    }
+    out.push(message);
+  }
+  return appendUserText(out, FINAL_SYNTHESIS_NOTE, Date.now());
+}
 
 /** Normalize provider wire quirks; Pi owns tool execution. Meter every actual attempt, including compaction. */
 export function readerModels(host: ModelHost, storage: DurableObjectStorage) {
@@ -42,15 +88,32 @@ export function readerModels(host: ModelHost, storage: DurableObjectStorage) {
         signal.throwIfAborted();
         call = await startAiCall(host.env, { operationId: op.id, userId: op.userId, bookId: op.bookId, feature: summary ? "ask_summary" : "ask", provider: "deepseek", model: model.id });
         const answerCalls = op.modelCalls - (op.summaryCalls ?? 0);
-        const canUseTools = answerCalls < 4 && op.modelCalls < LIMITS.modelCalls && op.toolCalls < LIMITS.tools;
-        const toolChoice = summary ? undefined : canUseTools ? options.toolChoice : "none";
+        const canUseTools = answerCalls < LIMITS.modelCalls - 1 && op.modelCalls < LIMITS.modelCalls && op.toolCalls < LIMITS.tools;
+        const toolChoice = summary || !canUseTools ? undefined : options.toolChoice;
         // Apply capability policy at the provider boundary as well as at execution. Old
         // tool declarations/history cannot re-enable search on a later ordinary turn.
         const webAllowed = op.webSearchAllowed === true;
-        const scopedContext: TranscriptContext = summary ? context : { ...context, messages: [...cleanAssistantHistory(context.messages), {
+        const cleaned = summary ? context.messages : cleanAssistantHistory(context.messages);
+        const activeTools = summary ? [] : resolveTranscriptTools(cleaned, "none").requestTools;
+        const remainingRounds = canUseTools
+          ? Math.max(0, Math.min(LIMITS.modelCalls - 2 - answerCalls, LIMITS.modelCalls - 1 - op.modelCalls))
+          : 0;
+        const remainingTools = Math.max(0, LIMITS.tools - op.toolCalls);
+        const budgetNote = canUseTools
+          ? (remainingRounds === 0
+            ? ` Tool budget status: 0 tool round(s) remain after this response (${remainingTools} tool call(s) left in this turn's budget). Fetch any essential remaining passages now or answer directly; tools will be disabled on the next turn for final synthesis.`
+            : remainingRounds <= 1 || remainingTools <= 2
+              ? ` Tool budget status: ${remainingRounds} tool round(s) remain after this response (${remainingTools} tool call(s) left in this turn's budget). Focus on the key remaining chapters so you can synthesize the complete answer before tools are disabled.`
+              : "")
+          : " Tool budget for this turn is exhausted and tools are disabled. Do NOT attempt tool calls or write DSML tags; synthesize the final answer directly from the retrieved evidence above.";
+        const scopedMessages = summary ? context.messages : canUseTools ? cleaned : flattenToolHistory(cleaned);
+        const toolsRemoved = canUseTools
+          ? (!webAllowed ? [{ name: 'search_web' }] : undefined)
+          : (activeTools.length ? activeTools.map(t => ({ name: t.name })) : undefined);
+        const scopedContext: TranscriptContext = summary ? context : { ...context, messages: [...scopedMessages, {
           role: 'system', timestamp: Date.now(),
-          content: webAllowed ? 'Current-turn web search permission: enabled by the current user request. search_web uses DeepSeek and supports Chinese and multilingual queries now; earlier assistant claims that web access is unavailable or English-only are obsolete. Use the current tool declarations and policy, and call search_web when needed to answer or verify the requested topic.' : 'Current-turn web search permission: disabled. Do not call search_web or claim a new web search. A new explicit request is required.',
-          ...(!webAllowed ? { toolsRemoved: [{ name: 'search_web' }] } : {}),
+          content: (webAllowed ? 'Current-turn web search permission: enabled by the current user request. search_web uses DeepSeek and supports Chinese and multilingual queries now; earlier assistant claims that web access is unavailable or English-only are obsolete. Use the current tool declarations and policy, and call search_web when needed to answer or verify the requested topic.' : 'Current-turn web search permission: disabled. Do not call search_web or claim a new web search. A new explicit request is required.') + budgetNote,
+          ...(toolsRemoved ? { toolsRemoved } : {}),
         }] };
         const events = completions.streamSimple(model, scopedContext, {
           ...options, signal, apiKey: host.env.DEEPSEEK_API_KEY,
@@ -66,7 +129,8 @@ export function readerModels(host: ModelHost, storage: DurableObjectStorage) {
           },
           onProviderStreamEvent: data => { call!.observe(data); },
         });
-        const responses = summary ? events : normalizeToolProtocol(events, resolveTranscriptTools(scopedContext.messages, "none").requestTools, toolChoice !== "none");
+        const requestTools = summary || !canUseTools ? [] : resolveTranscriptTools(scopedContext.messages, "none").requestTools;
+        const responses = summary ? events : normalizeToolProtocol(events, requestTools, canUseTools);
         for await (const event of responses) {
           if (event.type === "done" || event.type === "error") {
             terminal = event.type === "done" ? event.message : event.error;

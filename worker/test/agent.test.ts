@@ -406,4 +406,88 @@ describe("Pi reader harness", () => {
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ feature: "ask", input_tokens: 10, output_tokens: 5, status: "succeeded", usage_status: "reported" });
   });
+
+  it("allows four tool rounds and switches to tool-free synthesis without emitting DSML errors", async () => {
+    const { client, bookId } = await setup();
+    const requests: any[] = [];
+    restore = mockFetch({ "https://llm.test/chat/completions": async req => {
+      const body = await req.json() as any;
+      requests.push(body);
+      const turn = requests.length;
+      if (turn === 1) return toolStream("get_book_outline", {}, "round-1");
+      if (turn === 2) return toolStream("read_book_passage", { chapter: 0, start: 0 }, "round-2");
+      if (turn === 3) return toolStream("read_book_passage", { chapter: 1, start: 0 }, "round-3");
+      if (turn === 4) return toolStream("search_book", { query: "volcanoes" }, "round-4");
+      return sseStream(["Combined answer across all four rounds [1][2]."]);
+    } }).restore;
+
+    const response = await client.fetch("/api/ask", { method: "POST", json: { bookId, question: "Summarize every campaign", operationId: "four-rounds" } });
+    const events = parseSse(await response.text());
+    expect(events.at(-1)).toMatchObject({ event: "done", data: { status: "done" } });
+    expect(events.filter(e => e.event === "answer").at(-1)?.data.text).toBe("Combined answer across all four rounds [1][2].");
+    expect(requests).toHaveLength(5);
+
+    // Call 4 must still keep tools enabled and warn that it is the final tool round.
+    expect(requests[3].tools.map((t: any) => t.function.name)).toContain("read_book_passage");
+    expect(requests[3].tool_choice).not.toBe("none");
+    expect(requests[3].messages[0].content).toContain("0 tool round(s)");
+
+    // Call 5 enters clean tool-free final synthesis: no tools, no tool_choice, no tool_calls/tool role history, trailing instruction present.
+    expect(requests[4].tools).toBeUndefined();
+    expect(requests[4].tool_choice).toBeUndefined();
+    expect(requests[4].messages.some((m: any) => m.role === "tool" || m.tool_calls)).toBe(false);
+    const lastUser = requests[4].messages.at(-1);
+    expect(lastUser.role).toBe("user");
+    expect(lastUser.content).toContain("[Retrieved evidence from read_book_passage]");
+    expect(lastUser.content).toContain("[Retrieved evidence from search_book]");
+    expect(lastUser.content).toContain("[Final Answer Instruction]");
+  });
+
+  it("switches to tool-free synthesis once LIMITS.tools (8) calls have been reached", async () => {
+    const { client, bookId } = await setup();
+    const requests: any[] = [];
+    const eightCalls = '<｜DSML｜calls>' + Array.from({ length: 8 }, () =>
+      '<｜DSML｜invoke name="get_book_outline"></｜DSML｜invoke>'
+    ).join('') + '</｜DSML｜calls>';
+    restore = mockFetch({ "https://llm.test/chat/completions": async req => {
+      const body = await req.json() as any;
+      requests.push(body);
+      if (requests.length === 1) return sseStream([eightCalls]);
+      return sseStream(["Synthesized after hitting the 8-tool cap."]);
+    } }).restore;
+
+    const response = await client.fetch("/api/ask", { method: "POST", json: { bookId, question: "Outline everything", operationId: "eight-tools-cap" } });
+    const events = parseSse(await response.text());
+    expect(events.at(-1)).toMatchObject({ event: "done", data: { status: "done" } });
+    expect(events.filter(e => e.event === "answer").at(-1)?.data.text).toBe("Synthesized after hitting the 8-tool cap.");
+    expect(requests).toHaveLength(2);
+    expect(requests[1].tools).toBeUndefined();
+    expect(requests[1].tool_choice).toBeUndefined();
+    expect(requests[1].messages.at(-1).content).toContain("[Final Answer Instruction]");
+  });
+
+  it("still fails closed with llm_tool_protocol if the provider emits DSML when tools are disabled", async () => {
+    const { client, bookId } = await setup();
+    const eightCalls = '<｜DSML｜calls>' + Array.from({ length: 8 }, () =>
+      '<｜DSML｜invoke name="get_book_outline"></｜DSML｜invoke>'
+    ).join('') + '</｜DSML｜calls>';
+    let calls = 0;
+    restore = mockFetch({ "https://llm.test/chat/completions": () => {
+      if (++calls === 1) return sseStream([eightCalls]);
+      return sseStream(['Trying another read.\n<｜DSML｜calls><｜DSML｜invoke name="get_book_outline"></｜DSML｜invoke></｜DSML｜calls>']);
+    } }).restore;
+
+    const response = await client.fetch("/api/ask", { method: "POST", json: { bookId, question: "Outline again", operationId: "disabled-dsml" } });
+    const text = await response.text();
+    expect(text).not.toContain("DSML");
+    const events = parseSse(text);
+    expect(events.filter(e => e.event === "answer").at(-1)?.data.text.trimEnd()).toBe("Trying another read.");
+    expect(events.at(-1)).toMatchObject({ event: "error", data: { code: "llm_tool_protocol" } });
+    expect(calls).toBe(2);
+    const { results } = await env.DB.prepare("SELECT status, error_code FROM ai_usage WHERE operation_id = 'disabled-dsml' ORDER BY started_at").all<any>();
+    expect(results).toEqual([
+      { status: "succeeded", error_code: null },
+      { status: "failed", error_code: "llm_tool_protocol" },
+    ]);
+  });
 });

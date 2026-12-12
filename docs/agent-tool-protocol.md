@@ -33,3 +33,18 @@ malformed-call errors, path/index disagreement, right-page selection context, an
 saved-answer rendering. Model responses are mocked: tests do not spend API credits
 or change production user conversations. Upstream generation remains variable;
 unsupported protocol variants fail explicitly rather than being executed loosely.
+
+## Tool-budget handoff to prose synthesis
+
+Multi-chapter synthesis queries could previously trip `llm_tool_protocol` mid-answer
+when `answerCalls < 4` cut off after three tool rounds while still sending declared
+tool schemas and `tool_choice: "none"` without a trailing synthesis notice. Because
+the provider compatibility layer folds system messages to the head of the transcript
+(`supportsMidConvoSystemMessages: false`), DeepSeek could emit `<｜DSML｜calls>` in
+prose while tools were disallowed. `readerModels` now permits up to four tool rounds
+(`answerCalls < LIMITS.modelCalls - 1`, leaving calls 5–6 inside `LIMITS.modelCalls`
+for synthesis/compaction), warns the model on its final tool round, and on `!canUseTools`
+removes active tool schemas, omits `tool_choice`, flattens prior `tool_calls`/`tool`
+entries into plain retrieved-evidence user turns, and appends a trailing synthesis
+instruction at the end of the conversation. Any DSML emitted while tools are
+disabled continues to fail closed with `llm_tool_protocol`.
