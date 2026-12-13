@@ -8,6 +8,7 @@ import { MindmapDialog } from './MindmapDialog'
 import { t, localeUrl } from '../i18n'
 import { NOTE_FONTS, noteFontIdOf, noteFontFamily } from '../book/noteFontCatalog'
 import { ensureInlineNoteFont } from '../book/fonts'
+import { copyTextToClipboard, formatPassageAnchorMarkdown } from '../book/passageAnchor'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -214,6 +215,29 @@ export function MarkPopover({ onTextMap }: { onTextMap: (text: string, locator?:
         onClick={() => void openMap()}>
         <Icon.mindmap size={20} />
         {ready && <span className="toc-mindmap-check" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="m2.5 6 2.2 2.2 4.8-4.8" /></svg></span>}
+      </button>
+      <button
+        type="button"
+        className="ib"
+        data-copy-anchor
+        title={t('复制跨书锚点')}
+        aria-label={t('复制跨书锚点')}
+        onClick={() => {
+          if (!current) return
+          const anchorMd = formatPassageAnchorMarkdown({
+            bookId: a.bookId || current.meta.id,
+            bookTitle: current.meta.title,
+            quote: a.quote,
+            locator: a.locator,
+            origin: location.origin,
+            fallbackLabel: t('书籍段落锚点'),
+          })
+          void copyTextToClipboard(anchorMd).then((copied) => {
+            say(t(copied ? '已复制跨书锚点' : '复制失败，请重试'))
+          })
+        }}
+      >
+        <Icon.anchor />
       </button>
       <button className="ib danger" title={t("Remove mark")} onClick={() => void removeMark(a.id)}>
         <Icon.trash />

@@ -27,6 +27,7 @@ import type { BookMeta, ParsedBook } from '../book/types'
 import type { ReaderScene } from '../engine/scene'
 import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, TILT_MAX, TILT_MIN, type DeskId, type EndpaperId } from '../settings'
 import { BOOK_UNAVAILABLE, bookIdFromPath } from '../route/bookPath'
+import { passageFromHash, validatePassage } from '../route/passage'
 import { runHistoryNav } from '../route/historyLock'
 import { flushStorage, getAnnotationSaveState, getStorageMode, isLocalBookId, localBookStorage, onSyncError, setStorageMode, storage } from '../storage'
 
@@ -731,6 +732,11 @@ export const useReader = create<ReaderState>((set, get) => ({
           turned = restoreReadingPosition(saved, meta.lastLeaf ?? 0, pag) ?? turned
         } catch { /* Ignore missing, stale or malformed device-local progress. */ }
         prepared.loaded = { ...prepared.loaded, progressPag: desktop, pag }
+      }
+      const requestedPassage = bookIdFromPath(location.pathname) === id ? passageFromHash(location.hash) : null
+      const initialPassage = requestedPassage && validatePassage(requestedPassage, prepared.parsed.chapters)
+      if (initialPassage) {
+        turned = scene.pageToLeafTurned(prepared.loaded.pag.pageForOffset(initialPassage.chapter, initialPassage.start))
       }
       scene?.setAnnotations(annotations)
       scene?.setTextAtlasResults([], prepared.parsed.chapters)

@@ -3,6 +3,7 @@ import type { TextAtlasPlace } from '../../../shared/textAtlas.ts'
 import { measure, type LayoutConfig, type Page } from '../book/layout'
 import { contentOrigin, markBand, markUnderPoint, rangeRects } from '../book/pageRender'
 import { placeLineFontSize, TEXT_PIN_ICON, type PlaceHighlight } from '../book/placeHighlights'
+import { openPassageAnchorHref } from '../book/passageAnchor'
 import type { Footnote } from '../book/types'
 import type { Annotation, Locator } from '../book/annotations'
 import { localInProjectedBox } from './projectedBox'
@@ -226,7 +227,7 @@ export class TextLayer {
         const groups: (typeof line.words)[] = []
         for (const word of line.words) {
           const last = groups.at(-1)
-          if (word.noteLink && last?.at(-1)?.noteLink === word.noteLink) last.push(word)
+          if (word.noteLink && !word.noteAnchor && !last?.at(-1)?.noteAnchor && last?.at(-1)?.noteLink === word.noteLink) last.push(word)
           else groups.push([word])
         }
         for (const words of groups) {
@@ -235,16 +236,20 @@ export class TextLayer {
           const width = last.x + last.w - first.x
           const target = document.createElement('button')
           target.type = 'button'
-          target.className = 'inline-note-link-hit'
+          target.className = first.noteAnchor ? 'inline-note-link-hit inline-note-anchor-hit' : 'inline-note-link-hit'
           target.dataset.ui = ''
           target.dataset.noteLink = first.noteLink
-          target.setAttribute('aria-label', words.map(word => word.text + (word.space ? ' ' : '')).join(''))
-          target.title = first.noteLink
+          const label = first.noteAnchor ?? words.map(word => word.text + (word.space ? ' ' : '')).join('')
+          target.setAttribute('aria-label', first.noteAnchor ? t('在新标签页打开：{0}', label) : label)
+          target.title = first.noteAnchor ? t('在新标签页打开：{0}', first.noteAnchor) : first.noteLink
           Object.assign(target.style, { position: 'absolute', left: '0', top: '0', transformOrigin: '0 0', width: `${width}px`, height: `${line.h}px` })
           target.onpointerdown = target.onmousedown = target.ondblclick = event => event.stopPropagation()
           target.onclick = event => {
             event.stopPropagation()
-            if (this.visible && this.interactive) window.open(first.noteLink, '_blank', 'noopener,noreferrer')
+            if (this.visible && this.interactive) {
+              const targetUrl = openPassageAnchorHref(first.noteLink!, location.origin) || first.noteLink!
+              window.open(targetUrl, '_blank', 'noopener,noreferrer')
+            }
           }
           s.tags.push({ el: target, x: o.x + note.x + first.x, y: o.y + note.y + line.y, w: width, h: line.h })
           frag.appendChild(target)

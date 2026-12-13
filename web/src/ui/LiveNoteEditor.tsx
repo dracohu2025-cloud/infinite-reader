@@ -5,10 +5,11 @@ import { gfm } from '@milkdown/kit/preset/gfm'
 import { clipboard } from '@milkdown/kit/plugin/clipboard'
 import { history } from '@milkdown/kit/plugin/history'
 import { Plugin, Selection } from '@milkdown/kit/prose/state'
-import { $prose } from '@milkdown/kit/utils'
+import { $nodeSchema, $prose } from '@milkdown/kit/utils'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import type { Node as ProseNode } from '@milkdown/kit/prose/model'
 import { noteLink } from '../book/noteMarkdown'
+import { openPassageAnchorHref, parsePassageAnchor } from '../book/passageAnchor'
 import { t, useLocale } from '../i18n'
 import './note-markdown.css'
 import './live-note-editor.css'
@@ -17,6 +18,97 @@ const externalChange = 'note:external-change'
 // Standard Markdown blank lines, not HTML <br> placeholders in saved notes.
 const noteCommonmark = commonmark.filter(plugin => !remarkPreserveEmptyLinePlugin.includes(plugin))
 const empty = (doc: ProseNode) => doc.childCount === 1 && doc.firstChild?.type.name === 'paragraph' && doc.firstChild.content.size === 0
+
+function collectMdastText(node: unknown): string {
+  if (!node || typeof node !== 'object') return ''
+  const rec = node as { value?: unknown; children?: unknown[] }
+  if (typeof rec.value === 'string') return rec.value
+  return Array.isArray(rec.children) ? rec.children.map(collectMdastText).join('') : ''
+}
+
+function openAnchorElement(target: EventTarget | null): boolean {
+  const anchorEl = target instanceof Element ? target.closest('[data-passage-anchor]') : null
+  if (!anchorEl) return false
+  const raw = anchorEl.getAttribute('data-passage-anchor') ?? ''
+  const href = openPassageAnchorHref(raw, typeof window !== 'undefined' ? window.location.origin : undefined)
+  if (!href) return false
+  window.open(href, '_blank', 'noopener,noreferrer')
+  return true
+}
+
+const passageAnchorSchema = $nodeSchema('passageAnchor', () => ({
+  inline: true,
+  group: 'inline',
+  atom: true,
+  selectable: true,
+  draggable: false,
+  marks: '',
+  attrs: {
+    href: { default: '', validate: 'string' },
+    label: { default: '', validate: 'string' },
+  },
+  parseDOM: [
+    {
+      tag: 'span[data-passage-anchor]',
+      priority: 60,
+      getAttrs: (dom) => {
+        if (!(dom instanceof HTMLElement)) return false
+        const parsed = parsePassageAnchor(dom.getAttribute('data-passage-anchor') ?? '')
+        if (!parsed) return false
+        return { href: parsed.url, label: dom.getAttribute('data-passage-label') ?? '' }
+      },
+    },
+    {
+      tag: 'a[href]',
+      priority: 60,
+      getAttrs: (dom) => {
+        if (!(dom instanceof HTMLElement)) return false
+        const raw = dom.getAttribute('data-passage-anchor') ?? dom.getAttribute('href') ?? ''
+        const parsed = parsePassageAnchor(raw)
+        if (!parsed) return false
+        return {
+          href: parsed.url,
+          label: dom.getAttribute('data-passage-label') || dom.textContent?.trim() || parsed.url,
+        }
+      },
+    },
+  ],
+  toDOM: (node) => {
+    const label = String(node.attrs.label || node.attrs.href || t('书籍段落锚点'))
+    const tip = t('在新标签页打开：{0}', label)
+    return [
+      'span',
+      {
+        class: 'note-passage-anchor',
+        role: 'link',
+        tabindex: '0',
+        contenteditable: 'false',
+        'data-passage-anchor': String(node.attrs.href || ''),
+        'data-passage-label': label,
+        title: tip,
+        'aria-label': tip,
+      },
+      ['span', { class: 'note-passage-anchor-glyph', 'aria-hidden': 'true' }],
+    ]
+  },
+  parseMarkdown: {
+    match: (node) => node.type === 'link' && typeof node.url === 'string' && parsePassageAnchor(node.url) !== null,
+    runner: (state, node, type) => {
+      const url = node.url as string
+      const parsed = parsePassageAnchor(url)
+      const label = collectMdastText(node).trim() || (parsed?.url ?? url)
+      state.addNode(type, { href: parsed?.url ?? url, label })
+    },
+  },
+  toMarkdown: {
+    match: (node) => node.type.name === 'passageAnchor',
+    runner: (state, node) => {
+      const url = String(node.attrs.href || '')
+      const label = String(node.attrs.label || '') || url
+      state.openNode('link', undefined, { url }).addNode('text', undefined, label).closeNode()
+    },
+  },
+}))
 
 export interface LiveNoteEditorHandle { focus(): void }
 /** Milkdown owns parsing, input rules, caret movement, lists, history and composition.
@@ -70,7 +162,34 @@ export function LiveNoteEditor({ value, onChange, onClose, ref }: {
           if (markdown !== source.current) { source.current = markdown; callbacks.current.onChange(markdown) }
         },
       })
-    }).use(noteCommonmark).use(gfm).use(history).use(clipboard).use($prose(ctx => new Plugin({
+    }).use(noteCommonmark).use(gfm).use(passageAnchorSchema).use(history).use(clipboard).use($prose(ctx => new Plugin({
+      props: {
+        handleDOMEvents: {
+          click(_view, event) {
+            if (!openAnchorElement(event.target)) return false
+            event.preventDefault()
+            event.stopPropagation()
+            return true
+          },
+          keydown(_view, event) {
+            if (event.key !== 'Enter' && event.key !== ' ') return false
+            if (!openAnchorElement(event.target)) return false
+            event.preventDefault()
+            event.stopPropagation()
+            return true
+          },
+        },
+        handlePaste(view, event) {
+          const text = event.clipboardData?.getData('text/plain')?.trim()
+          if (!text || !text.startsWith('/book/')) return false
+          const parsed = parsePassageAnchor(text)
+          if (!parsed) return false
+          const nodeType = passageAnchorSchema.type(ctx)
+          view.dispatch(view.state.tr.replaceSelectionWith(nodeType.create({ href: parsed.url, label: parsed.url })))
+          event.preventDefault()
+          return true
+        },
+      },
       filterTransaction(transaction) {
         return !transaction.docChanged || !!transaction.getMeta(externalChange) || ctx.get(serializerCtx)(transaction.doc).replace(/\n$/, '').length <= 10000
       },

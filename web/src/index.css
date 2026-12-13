@@ -746,6 +746,7 @@ ul.books .meta em.st.failed { color: #ff9c8c; }
 .note-editor .note-font-menu a { display: block; padding: 7px 9px; font-size: 10px; color: #62584b; text-decoration: underline; }
 
 .inline-note-tag-hit, .inline-note-link-hit { padding: 0; margin: 0; border: 0; background: transparent; cursor: pointer; user-select: none; border-radius: 3px; }
+.inline-note-link-hit.inline-note-anchor-hit { border-radius: 5px; }
 .inline-note-tag-hit:hover, .inline-note-link-hit:hover { background: #85705718; }
 .inline-note-tag-hit:focus-visible, .inline-note-link-hit:focus-visible { outline: 2px solid #857057; outline-offset: 2px; }
 

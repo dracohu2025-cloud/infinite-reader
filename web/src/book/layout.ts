@@ -43,6 +43,7 @@ export interface Word {
   /** Clickable tag identity for note ink; never a source-text offset. */
   noteTag?: string
   noteLink?: string
+  noteAnchor?: string
   noteStrike?: boolean
   noteCode?: boolean
   footnote?: Footnote
@@ -308,6 +309,12 @@ function tokenize(b: Block, st: BlockStyle, cfg: LayoutConfig, avail: number, cj
       const size = st.size * 0.82
       tokens.push({ text: run.text, footnote: run.footnote, w: size + 4, font: fontString(cfg, size, {}), s: offset, e: offset + run.text.length, space: false, spaceW: 0, size, breakAfter: true, cjk: true, gap: 0, hang: false })
       offset += run.text.length
+      continue
+    }
+    if ((run as NoteRun).anchor) {
+      const size = st.size
+      tokens.push({ text: '\uFFFC', w: size * 1.2 + 6, font: fontString(cfg, size, {}), s: offset, e: offset + 1, space: false, spaceW: 0, size, breakAfter: true, cjk: true, gap: 0, hang: false })
+      offset += 1
       continue
     }
     const size = run.sup ? st.size * 0.62 : st.size
@@ -579,8 +586,9 @@ export async function paginate(
     }
     const rows: LaidLine[] = []
     const layRuns = (runs: NoteRun[], st: BlockStyle, code = false): LaidLine[] => {
-      const text = runs.map(run => run.text).join('')
-      const block: Block = { kind: 'pre', text, start: 0, runs }
+      const tokenRuns = code ? runs : runs.map(run => run.anchor ? { ...run, text: '\uFFFC' } : run)
+      const text = tokenRuns.map(run => run.text).join('')
+      const block: Block = { kind: 'pre', text, start: 0, runs: tokenRuns }
       const available = Math.max(st.size, width - st.leftPad - st.rightPad)
       const leading = code ? /^ */.exec(text)![0].length : 0
       const codeIndent = Math.min(measure(fontString(noteConfig, st.size, { mono: true }), ' '.repeat(leading)), available / 2)
@@ -597,10 +605,10 @@ export async function paginate(
       const lines = breakLines(tokens, st, width, noteConfig)
       if (!lines.length) lines.push({ words: [], h: st.lineH, baseline: st.lineH * 0.8, gap: 0 })
       let offset = 0
-      const spans = runs.map(run => { const start = offset; offset += run.text.length; return { run, start, end: offset } })
+      const spans = tokenRuns.map(run => { const start = offset; offset += run.text.length; return { run, start, end: offset } })
       return lines.map(line => ({ ...line, words: line.words.map(word => {
         const run = spans.find(span => word.s >= span.start && word.s < span.end)?.run
-        return { ...word, noteLink: run?.href, noteStrike: run?.strike, noteCode: run?.code, s: -1, e: -1 }
+        return { ...word, noteLink: run?.href, noteAnchor: run?.anchor, noteStrike: run?.strike, noteCode: run?.code, s: -1, e: -1 }
       }) }))
     }
     const appendBlock = (block: NoteBlock) => {

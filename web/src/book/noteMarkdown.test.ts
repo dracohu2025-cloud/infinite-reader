@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseNoteMarkdown, noteLink } from './noteMarkdown.ts'
+import { parseNoteMarkdown, noteLink, noteMarkdownSummary } from './noteMarkdown.ts'
 
 test('CommonMark and GFM structures preserve text and nested emphasis', () => {
   const source = '# 标题\n\n**粗体 *斜体*** 与 ~~删除~~、`code`\n\n3. 第一项\n4. 第二项\n   - 子项\n\n- [x] 完成\n- [ ] 待办\n\n> 引用\n\n---\n\n```js\n  const x = 1\n```'
@@ -33,4 +33,18 @@ test('safe reference links resolve; HTML, images and unsafe URLs cannot execute'
   assert.equal(blocks.at(-1)?.runs[0].text, '<script>alert(1)</script>')
   for (const url of ['javascript:alert(1)', 'data:text/html,x', '/relative', '#fragment', 'file:///tmp/a']) assert.equal(noteLink(url), undefined)
   assert.equal(noteLink('mailto:reader@example.com'), 'mailto:reader@example.com')
+  assert.equal(
+    noteLink('/book/070a45b5-7a9b-4e38-b88e-3f9cd7bb2ee0#passage=2:10:40'),
+    '/book/070a45b5-7a9b-4e38-b88e-3f9cd7bb2ee0#passage=2:10:40',
+  )
+})
+
+test('parses cross-book passage anchors from Markdown links and bare GFM URLs', () => {
+  const bookUrl = 'https://ereader.space/book/070a45b5-7a9b-4e38-b88e-3f9cd7bb2ee0#passage=12:100:130'
+  const blocks = parseNoteMarkdown(`参见 [《朝鲜战争》·“三八线”](${bookUrl}) 以及 ${bookUrl}`)
+  const runs = blocks[0].runs.filter(r => r.anchor)
+  assert.equal(runs.length, 2)
+  assert.deepEqual(runs[0], { text: '《朝鲜战争》·“三八线”', href: bookUrl, anchor: '《朝鲜战争》·“三八线”' })
+  assert.deepEqual(runs[1], { text: bookUrl, href: bookUrl, anchor: bookUrl })
+  assert.ok(noteMarkdownSummary(`[《朝鲜战争》](${bookUrl})`).includes('⚓ 《朝鲜战争》'))
 })

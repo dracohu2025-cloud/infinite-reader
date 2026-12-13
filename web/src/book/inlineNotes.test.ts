@@ -269,3 +269,21 @@ test('long Markdown cells and code wrap across small pages without dropping cont
     }
   }
 })
+
+test('cross-book passage anchors render as fixed-width inline icon words in notes', async () => {
+  const source = book([['笔记宿主页原文。'.repeat(10)]])
+  const anchorUrl = 'https://ereader.space/book/070a45b5-7a9b-4e38-b88e-3f9cd7bb2ee0#passage=3:10:50'
+  const a = note('cross-book', 0, 4, `对比 [《朝鲜战争》·“三八线”](${anchorUrl}) 可见端倪`)
+  const result = await paginate(source, cfg, undefined, [a])
+  const words = fragments(result).flatMap(n => n.lines.flatMap(l => l.words))
+  const anchorWord = words.find(w => w.noteAnchor)
+  assert.ok(anchorWord)
+  assert.equal(anchorWord.text, '\uFFFC')
+  assert.equal(anchorWord.noteAnchor, '《朝鲜战争》·“三八线”')
+  assert.equal(anchorWord.noteLink, anchorUrl)
+  assert.equal(anchorWord.space, true)
+  // The full anchor label stays in metadata instead of overflowing note ink width.
+  assert.equal(words.some(w => w.text.includes('朝鲜战争')), false)
+  assert.ok(words.some(w => w.text === '对') && words.some(w => w.text === '比'))
+  assert.ok(words.some(w => w.text === '可') && words.some(w => w.text === '见'))
+})

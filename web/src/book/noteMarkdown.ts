@@ -3,11 +3,14 @@ import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
 import type { RootContent, PhrasingContent, Definition } from 'mdast'
 import type { TextRun } from './types.ts'
+import { parsePassageAnchor } from './passageAnchor.ts'
 
 export interface NoteRun extends TextRun {
   strike?: boolean
   code?: boolean
   href?: string
+  /** Tooltip/label for an inline cross-book passage anchor rendered as an icon chip. */
+  anchor?: string
 }
 export interface NoteBlock {
   kind: 'paragraph' | 'heading' | 'code' | 'rule' | 'table'
@@ -23,9 +26,19 @@ export interface NoteBlock {
 
 const parser = unified().use(remarkParse).use(remarkGfm)
 
-/** Notes have no base URL: only explicit, safe external links are navigable. */
+/** Notes have no base URL: only explicit external URLs and validated book-passage anchors are navigable. */
 export function noteLink(url: string): string | undefined {
-  return /^(https?:\/\/|mailto:)/i.test(url.trim()) ? url.trim() : undefined
+  const trimmed = url.trim()
+  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) return trimmed
+  return parsePassageAnchor(trimmed)?.url
+}
+
+function anchorRuns(children: NoteRun[], href: string | undefined, style: Omit<NoteRun, 'text'>): NoteRun[] | null {
+  if (!href) return null
+  const anchor = parsePassageAnchor(href)
+  if (!anchor) return null
+  const label = children.map(run => run.text).join('').trim() || anchor.url
+  return [{ ...style, text: label, href: anchor.url, anchor: label }]
 }
 
 /** Shared by book-page ink and the editor preview; never executes embedded HTML. */
@@ -46,8 +59,16 @@ export function parseNoteMarkdown(source: string): NoteBlock[] {
       case 'delete': return inline(node.children, { ...style, strike: true })
       case 'inlineCode': return [{ ...style, text: node.value, mono: true, code: true }]
       case 'break': return [{ ...style, text: '\n' }]
-      case 'link': return inline(node.children, { ...style, href: noteLink(node.url) })
-      case 'linkReference': return inline(node.children, { ...style, href: noteLink(definitions.get(node.identifier.toLowerCase())?.url ?? '') })
+      case 'link': {
+        const href = noteLink(node.url)
+        const children = inline(node.children, { ...style, href })
+        return anchorRuns(children, href, style) ?? children
+      }
+      case 'linkReference': {
+        const href = noteLink(definitions.get(node.identifier.toLowerCase())?.url ?? '')
+        const children = inline(node.children, { ...style, href })
+        return anchorRuns(children, href, style) ?? children
+      }
       // Image references stay readable in printed book pages, without remote requests.
       case 'image': return [{ ...style, text: node.alt || node.url, href: noteLink(node.url) }]
       case 'imageReference': return [{ ...style, text: node.alt || node.label || node.identifier, href: noteLink(definitions.get(node.identifier.toLowerCase())?.url ?? '') }]
@@ -92,6 +113,7 @@ export function parseNoteMarkdown(source: string): NoteBlock[] {
 
 /** Plain summary for compact sidebar cards; full notes retain rich book-page rendering. */
 export function noteMarkdownSummary(source: string): string {
+  const formatRun = (run: NoteRun) => run.anchor ? `⚓ ${run.anchor}` : run.text
   return parseNoteMarkdown(source).map(block => (block.marker ? block.marker + ' ' : '') +
-    (block.cells ? block.cells.map(cell => cell.map(run => run.text).join('')).join(' · ') : block.runs.map(run => run.text).join(''))).join('\n')
+    (block.cells ? block.cells.map(cell => cell.map(formatRun).join('')).join(' · ') : block.runs.map(formatRun).join(''))).join('\n')
 }

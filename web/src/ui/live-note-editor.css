@@ -17,3 +17,31 @@
 .note-rich-content .ProseMirror-gapcursor::after { content: ''; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid currentColor; animation: note-cursor-blink 1.1s steps(2,start) infinite; }
 @keyframes note-cursor-blink { to { visibility: hidden; } }
 .note-live-editor > textarea { width: 100%; min-height: 150px; border: 0; background: transparent; color: inherit; font: inherit; }
+.note-passage-anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.38em;
+  height: 1.24em;
+  margin: 0 .14em;
+  vertical-align: -0.2em;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--note-text, currentColor) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--note-text, currentColor) 30%, transparent);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.note-passage-anchor:hover, .note-passage-anchor:focus-visible {
+  background: color-mix(in srgb, var(--note-text, currentColor) 18%, transparent);
+  border-color: color-mix(in srgb, var(--note-text, currentColor) 55%, transparent);
+  outline: none;
+}
+.note-passage-anchor-glyph {
+  width: .88em;
+  height: .88em;
+  background-color: var(--note-text, currentColor);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='5.5' r='2.2'/%3E%3Cpath d='M12 7.7V20M8.5 11h7M5 13a7 7 0 0 0 14 0M3.6 14.1 5 12.6l1.5 1.5M17.5 14.1 19 12.6l1.4 1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='5.5' r='2.2'/%3E%3Cpath d='M12 7.7V20M8.5 11h7M5 13a7 7 0 0 0 14 0M3.6 14.1 5 12.6l1.5 1.5M17.5 14.1 19 12.6l1.4 1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  pointer-events: none;
+}

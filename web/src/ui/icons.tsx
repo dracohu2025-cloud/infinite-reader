@@ -159,4 +159,10 @@ export const Icon = {
       <rect x="6" y="6" width="12" height="12" rx="2" />
     </I>
   ),
+  anchor: (p: { size?: number }) => (
+    <I {...p}>
+      <circle cx="12" cy="5.5" r="2.2" />
+      <path d="M12 7.7V20M8.5 11h7M5 13a7 7 0 0 0 14 0M3.6 14.1 5 12.6l1.5 1.5M17.5 14.1 19 12.6l1.4 1.5" />
+    </I>
+  ),
 }

@@ -444,6 +444,10 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
         c.globalAlpha = 1
       }
       for (const word of line.words) {
+        if (word.noteAnchor) {
+          paintPassageAnchorIcon(c, word, line, NOTE_TEXT_COLORS[note.textColor].ink)
+          continue
+        }
         if (word.noteCode) {
           c.globalAlpha = 0.08
           c.fillRect(word.x - 1, line.y + 2, word.w + 2, line.h - 4)
@@ -494,4 +498,50 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
     c.fillText(page.label, origin.x + (cfg.pageW - cfg.marginInner - cfg.marginOuter) / 2, cfg.pageH - cfg.marginBottom * 0.5 - 4)
   }
   return canvas
+}
+
+/** Draw an inline cross-book passage anchor pill with a crisp vector anchor emblem. */
+function paintPassageAnchorIcon(c: Ctx, word: Word, line: Line, ink: string) {
+  c.save()
+  const boxH = Math.min(line.h - 4, word.size * 1.18)
+  const boxW = Math.max(boxH, word.w - 4)
+  const bx = word.x + (word.w - boxW) / 2
+  const cy = line.y + line.baseline - word.size * 0.36
+  const by = cy - boxH / 2
+  c.fillStyle = ink
+  c.strokeStyle = ink
+  c.globalAlpha = 0.1
+  c.beginPath()
+  c.roundRect(bx, by, boxW, boxH, 4.5)
+  c.fill()
+  c.globalAlpha = 0.28
+  c.lineWidth = 0.9
+  c.stroke()
+
+  const s = (boxH * 0.72) / 24
+  const ox = word.x + word.w / 2 - 12 * s
+  const oy = cy - 12 * s
+  c.globalAlpha = 0.9
+  c.lineWidth = Math.max(1.2, 1.9 * s)
+  c.lineCap = 'round'
+  c.lineJoin = 'round'
+  c.beginPath()
+  c.arc(ox + 12 * s, oy + 5.5 * s, 2.2 * s, 0, Math.PI * 2)
+  c.moveTo(ox + 12 * s, oy + 7.7 * s)
+  c.lineTo(ox + 12 * s, oy + 20 * s)
+  c.moveTo(ox + 8.5 * s, oy + 11 * s)
+  c.lineTo(ox + 15.5 * s, oy + 11 * s)
+  c.stroke()
+  c.beginPath()
+  c.arc(ox + 12 * s, oy + 13 * s, 7 * s, 0, Math.PI)
+  c.stroke()
+  c.beginPath()
+  c.moveTo(ox + 3.6 * s, oy + 14.1 * s)
+  c.lineTo(ox + 5 * s, oy + 12.6 * s)
+  c.lineTo(ox + 6.5 * s, oy + 14.1 * s)
+  c.moveTo(ox + 17.5 * s, oy + 14.1 * s)
+  c.lineTo(ox + 19 * s, oy + 12.6 * s)
+  c.lineTo(ox + 20.4 * s, oy + 14.1 * s)
+  c.stroke()
+  c.restore()
 }
