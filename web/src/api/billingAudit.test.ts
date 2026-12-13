@@ -98,21 +98,18 @@ describe('billingApi wire contract', () => {
 })
 
 describe('billing error interceptor', () => {
-  it('fires for 402 with any code, and for the 403 shelf-limit codes', async () => {
+  it('fires for 402 with any code and does NOT open billing modal for 403 storage_limit_reached', async () => {
     const seen: string[] = []
     const off = onBillingError((e) => seen.push(`${e.status}:${e.code}`))
     try {
       await toApiError(jsonResponse(402, { error: { code: 'insufficient_credits', message: 'x' } }))
       await toApiError(jsonResponse(402, { error: { code: 'something_new', message: 'x' } }))
       await toApiError(new Response('not json', { status: 402 }))
-      await toApiError(jsonResponse(403, { error: { code: 'book_limit_reached', message: 'x' } }))
       await toApiError(jsonResponse(403, { error: { code: 'storage_limit_reached', message: 'x' } }))
       assert.deepEqual(seen, [
         '402:insufficient_credits',
         '402:something_new',
         '402:http_402',
-        '403:book_limit_reached',
-        '403:storage_limit_reached',
       ])
     } finally {
       off()
@@ -255,9 +252,9 @@ describe('shared billing helpers', () => {
       assert.equal(s.durationDays, 0)
       assert.equal(s.months, 0)
     }
-    assert.ok(SHELF_LIMITS.pro.maxBooks > SHELF_LIMITS.free.maxBooks)
-    assert.ok(SHELF_LIMITS.pro.maxStorageBytes > SHELF_LIMITS.free.maxStorageBytes)
-    assert.equal(SHELF_LIMITS.free.maxStorageBytes, 100 * 1024 * 1024)
+    assert.equal(SHELF_LIMITS.free.maxBooks, null)
+    assert.equal(SHELF_LIMITS.pro.maxBooks, null)
+    assert.equal(SHELF_LIMITS.free.maxStorageBytes, 5 * 1024 ** 3)
     assert.equal(SHELF_LIMITS.pro.maxStorageBytes, 5 * 1024 ** 3)
   })
 
@@ -284,8 +281,8 @@ describe('docs/billing.md <-> shared catalog drift', () => {
       assert.equal(Number(credits.replace(/,/g, '')), spec.credits, `${sku} credits`)
     }
     assert.match(doc, /3,000 Credits/)
-    assert.match(doc, /Up to 3 books \/ 100 MB/)
-    assert.match(doc, /200 books \/ 5 GB/)
+    assert.match(doc, /Unlimited book count \(5 GB storage cap\)/)
+    assert.match(doc, /unlimited book count/)
   })
 
   it('the Stripe webhook event list in docs is exactly what the handler implements', () => {
@@ -435,11 +432,9 @@ describe('UI wiring contract (source-level guards; no DOM harness exists in this
     assert.equal(formatBillingNotice(quotaErr), 'Shelf limit reached')
   })
 
-  it('Shelf distinguishes expired Pro users from never-Pro over-quota free users', () => {
+  it('Shelf does not show an artificial Free book-count paywall banner', () => {
     const shelfSrc = read('web/src/ui/Shelf.tsx')
-    assert.match(shelfSrc, /Boolean\(billing\?\.subscription\)/)
-    assert.match(shelfSrc, /Your library exceeds the Free plan limit/)
-    assert.match(shelfSrc, /Subscribe to Pro/)
+    assert.ok(!shelfSrc.includes('overFreeQuota'))
   })
 
   it('sample books always stay device-local and never upload or consume cloud shelf quota', () => {

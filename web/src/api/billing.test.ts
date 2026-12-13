@@ -21,8 +21,10 @@ describe('shared billing catalog and helpers', () => {
     assert.ok(crPerUsd('topup_large') < crPerUsd('sub_monthly'))
     assert.ok(crPerUsd('sub_monthly') < crPerUsd('sub_quarterly'))
     assert.ok(crPerUsd('sub_quarterly') < crPerUsd('sub_annual'))
-    assert.equal(SHELF_LIMITS.free.maxBooks, 3)
-    assert.equal(SHELF_LIMITS.pro.maxBooks, 200)
+    assert.equal(SHELF_LIMITS.free.maxBooks, null)
+    assert.equal(SHELF_LIMITS.pro.maxBooks, null)
+    assert.equal(SHELF_LIMITS.free.maxStorageBytes, 5 * 1024 ** 3)
+    assert.equal(SHELF_LIMITS.pro.maxStorageBytes, 5 * 1024 ** 3)
   })
 
   it('converts USD peak costs to integer micro-credits without float drift', () => {
@@ -36,7 +38,7 @@ describe('shared billing catalog and helpers', () => {
     assert.equal(formatCredits(38400.9), '38,400')
   })
 
-  it('notifies billing error listeners on 402 insufficient_credits and 403 book_limit_reached', async () => {
+  it('notifies billing error listeners on 402 insufficient_credits and ignores non-paywall errors', async () => {
     const seen: { status: number; code: string; required?: unknown }[] = []
     const unsub = onBillingError((err) => {
       seen.push({ status: err.status, code: err.code, required: err.extra?.requiredCredits })
@@ -51,7 +53,7 @@ describe('shared billing catalog and helpers', () => {
       assert.equal(err1.code, 'insufficient_credits')
 
       const r403 = new Response(
-        JSON.stringify({ error: { code: 'book_limit_reached', message: 'Limit reached' } }),
+        JSON.stringify({ error: { code: 'storage_limit_reached', message: 'Storage limit reached' } }),
         { status: 403, headers: { 'content-type': 'application/json' } },
       )
       await toApiError(r403)
@@ -64,7 +66,6 @@ describe('shared billing catalog and helpers', () => {
 
       assert.deepEqual(seen, [
         { status: 402, code: 'insufficient_credits', required: 10 },
-        { status: 403, code: 'book_limit_reached', required: undefined },
       ])
     } finally {
       unsub()

@@ -4112,5 +4112,10 @@
   "仅支持已上传的云端书籍": ["仅支持已上传的云端书籍", "Uploaded cloud books only"],
   "经纬网格计算": ["经纬网格计算", "Geographic Grid"],
   "纬线：{0}": ["纬线：{0}", "Parallel: {0}"],
-  "经线：{0}": ["经线：{0}", "Meridian: {0}"]
+  "经线：{0}": ["经线：{0}", "Meridian: {0}"],
+  "Subscribe or buy Credits to unlock AI reading tools and automatic cloud indexing.": ["订阅或购买 Credits 补充包，解锁 AI 伴读工具与自动云端检索索引。", "Subscribe or buy Credits to unlock AI reading tools and automatic cloud indexing."],
+  "Top-up Credits active · AI tools unlocked": ["补充包 Credits 生效中 · 已解锁全部 AI 功能", "Top-up Credits active · AI tools unlocked"],
+  "{0} MB used · {1} GB limit": ["已用 {0} MB · 上限 {1} GB", "{0} MB used · {1} GB limit"],
+  "Pro includes upfront period Credits, automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits.": ["Pro 包含周期内一次性到账 Credits、自动云端索引、AI 伴读问答、联网搜索、阅读地图、思维导图、章节幻灯片与书单提取。周期 Credits 到账即可使用并在周期末清零；已缓存结果重复查看始终消耗 0 Credits。", "Pro includes upfront period Credits, automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits."],
+  "You have reached the cloud storage limit. Please delete older books to free up space.": ["已达到云端存储空间上限（5 GB），请删除部分旧书以释放空间。", "You have reached the cloud storage limit. Please delete older books to free up space."]
 }

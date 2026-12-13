@@ -219,7 +219,7 @@ function BillingDialogInner() {
   }
 
   const usedMb = billing ? (billing.limits.usedStorageBytes / (1024 * 1024)).toFixed(1) : '0'
-  const maxMb = billing ? Math.round(billing.limits.maxStorageBytes / (1024 * 1024)) : 100
+  const maxGb = billing ? (billing.limits.maxStorageBytes / (1024 * 1024 * 1024)).toFixed(0) : '5'
 
   return (
     <dialog
@@ -244,7 +244,7 @@ function BillingDialogInner() {
       <header className="billing-header">
         <div className="billing-heading">
           <h2 id="billing-title">{t('Subscription & Credits')}</h2>
-          <p>{t('Subscribe to unlock AI reading tools, cloud indexing, and an expanded bookshelf.')}</p>
+          <p>{t('Subscribe or buy Credits to unlock AI reading tools and automatic cloud indexing.')}</p>
         </div>
         <button type="button" className="ib" aria-label={t('Close')} title={t('Close')} onClick={closeBilling}>
           <Icon.close size={18} />
@@ -270,7 +270,7 @@ function BillingDialogInner() {
                   : billing.bypassed
                     ? t('Complimentary access')
                     : billing.canUseAi
-                      ? t('Top-up Credits active · Upgrade for Pro bookshelf')
+                      ? t('Top-up Credits active · AI tools unlocked')
                       : t('AI tools are locked on the Free plan')}
             </span>
           </div>
@@ -289,9 +289,13 @@ function BillingDialogInner() {
           <div className="billing-stat">
             <span className="billing-stat-label">{t('Cloud bookshelf')}</span>
             <div className="billing-stat-val">
-              <span>{t('{0} / {1} books', billing.limits.usedBooks, billing.limits.maxBooks)}</span>
+              <span>
+                {billing.limits.maxBooks != null
+                  ? t('{0} / {1} books', billing.limits.usedBooks, billing.limits.maxBooks)
+                  : t('{0} books', billing.limits.usedBooks)}
+              </span>
             </div>
-            <span className="billing-stat-sub">{t('{0} / {1} MB used', usedMb, maxMb)}</span>
+            <span className="billing-stat-sub">{t('{0} MB used · {1} GB limit', usedMb, maxGb)}</span>
           </div>
         </section>
       )}
@@ -425,7 +429,7 @@ function BillingDialogInner() {
               {t('Rough guide: 3,200 Credits covers ~300+ AI questions or ~60+ chapter mind maps/slides. Billed in USD; live FX rates apply at checkout.')}
             </p>
             <p className="billing-footnote">
-              {t('Pro includes up to 200 books (5 GB), automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits.')}
+              {t('Pro includes upfront period Credits, automatic cloud indexing, AI reading companion, web search, reading atlas, mind maps, chapter slides, and book list extraction. Full-period Credits arrive immediately and expire at the end of the billing period. Cached results always cost 0 Credits.')}
             </p>
           </>
         )}

@@ -149,7 +149,7 @@ books.post("/", async (c) => {
         .prepare(
           `INSERT INTO books (id, user_id, title, filename, size_bytes, file_key, status, created_at, updated_at)
            SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'uploaded', ?7, ?7
-           WHERE (SELECT COUNT(*) FROM books WHERE user_id = ?2 AND status != 'deleting') + 1 <= ?8
+           WHERE (?8 IS NULL OR (SELECT COUNT(*) FROM books WHERE user_id = ?2 AND status != 'deleting') + 1 <= ?8)
              AND (SELECT COALESCE(SUM(size_bytes), 0) FROM books WHERE user_id = ?2 AND status != 'deleting') + ?5 <= ?9`,
         )
         .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t, quota.maxBooks, quota.maxStorageBytes)
@@ -165,7 +165,7 @@ books.post("/", async (c) => {
   if (quota.enforced && inserted.meta.changes !== 1) {
     c.executionCtx.waitUntil(c.env.BOOKS.delete(fileKey).catch(() => undefined));
     await assertShelfQuota(c.env, user, data.byteLength);
-    throw new HttpError(403, 'book_limit_reached', 'You have reached your bookshelf limit. Subscribe to Pro for more space.');
+    throw new HttpError(403, 'storage_limit_reached', 'You have reached the cloud storage limit. Please delete older books to free up space.');
   }
 
   enqueue(c.env, c.executionCtx, [{ type: "parse", bookId: id, fileKey }]);

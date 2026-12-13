@@ -747,35 +747,26 @@ describe('billing status', () => {
   });
 });
 
-describe('shelf quota (free vs pro) and lazy embedding', () => {
-  it('free: 100 MB boundary is inclusive (used+incoming == max passes, +1 byte fails) and the error carries usage details', async () => {
+describe('shelf quota (unlimited book count + 5 GB storage safety cap) and lazy embedding', () => {
+  it('free & pro: book count is unlimited while the 5 GB storage boundary is inclusive and excludes "deleting" rows', async () => {
     const te = enforceEnv();
     const { user } = await seedUser(te, 'storage@example.com');
-    await insertBooks(te, user.id, 1, 40 * 1024 * 1024);
-    const max = SHELF_LIMITS.free.maxStorageBytes;
-    await expect(assertShelfQuota(te.env, user, max - 40 * 1024 * 1024)).resolves.toBeUndefined();
-    const err = await assertShelfQuota(te.env, user, max - 40 * 1024 * 1024 + 1).catch((e) => e);
-    expect(err).toMatchObject({ status: 403, code: 'storage_limit_reached' });
-    expect(err.extra).toMatchObject({ plan: 'free', usedBooks: 1, maxBooks: 3, usedStorageBytes: 40 * 1024 * 1024, maxStorageBytes: max });
-  });
-
-  it('pro: 200-book cap and 5 GB cap are enforced, rows in "deleting" state do not count', async () => {
-    const te = enforceEnv();
-    const { user } = await seedUser(te, 'pro-cap@example.com');
-    await activatePrepaidPass(te.env.DB, { userId: user.id, planCode: 'sub_annual', checkoutSessionId: 'cs_cap' });
-    await insertBooks(te, user.id, 199, 10);
-    await expect(assertShelfQuota(te.env, user, 10)).resolves.toBeUndefined(); // 200th book fits
-    await insertBooks(te, user.id, 1, 10);
-    const err = await assertShelfQuota(te.env, user, 10).catch((e) => e);
-    expect(err).toMatchObject({ status: 403, code: 'book_limit_reached' });
-    expect(err.extra).toMatchObject({ plan: 'pro', usedBooks: 200, maxBooks: 200 });
-    await insertBooks(te, user.id, 5, 10, 'deleting');
-    expect((await assertShelfQuota(te.env, user, 10).catch((e) => e)).extra.usedBooks).toBe(200);
+    await insertBooks(te, user.id, 250, 10);
+    await expect(assertShelfQuota(te.env, user, 10)).resolves.toBeUndefined(); // >200 books still allowed on Free
 
     await te.env.DB.prepare('DELETE FROM books WHERE user_id = ?1').bind(user.id).run();
-    await insertBooks(te, user.id, 1, SHELF_LIMITS.pro.maxStorageBytes - 5);
-    await expect(assertShelfQuota(te.env, user, 5)).resolves.toBeUndefined();
-    await expect(assertShelfQuota(te.env, user, 6)).rejects.toMatchObject({ status: 403, code: 'storage_limit_reached' });
+    const max = SHELF_LIMITS.free.maxStorageBytes;
+    await insertBooks(te, user.id, 1, max - 50);
+    await insertBooks(te, user.id, 5, 1000, 'deleting');
+    await expect(assertShelfQuota(te.env, user, 50)).resolves.toBeUndefined();
+    const err = await assertShelfQuota(te.env, user, 51).catch((e) => e);
+    expect(err).toMatchObject({ status: 403, code: 'storage_limit_reached' });
+    expect(err.extra).toMatchObject({ plan: 'free', usedBooks: 1, maxBooks: null, usedStorageBytes: max - 50, maxStorageBytes: max });
+
+    // Pro has the exact same unlimited book count and 5 GB storage cap
+    await activatePrepaidPass(te.env.DB, { userId: user.id, planCode: 'sub_annual', checkoutSessionId: 'cs_cap' });
+    await expect(assertShelfQuota(te.env, user, 50)).resolves.toBeUndefined();
+    await expect(assertShelfQuota(te.env, user, 51)).rejects.toMatchObject({ status: 403, code: 'storage_limit_reached' });
   });
 
   it('off / shadow never enforce shelf limits; bypass accounts skip every limit', async () => {
@@ -788,12 +779,11 @@ describe('shelf quota (free vs pro) and lazy embedding', () => {
     const te = enforceEnv({ BILLING_BYPASS_EMAILS: 'vip-shelf@example.com' });
     const { user } = await seedUser(te, 'vip-shelf@example.com');
     await insertBooks(te, user.id, 5, 1000);
-    // CHARACTERIZATION (Low): bypass skips even the Pro caps although /status advertises Pro limits.
     await expect(assertShelfQuota(te.env, user, SHELF_LIMITS.pro.maxStorageBytes * 2)).resolves.toBeUndefined();
-    expect((await getBillingStatus(te.env, user)).limits.maxStorageBytes).toBe(SHELF_LIMITS.pro.maxStorageBytes);
+    expect((await getBillingStatus(te.env, user)).limits).toMatchObject({ maxBooks: null, maxStorageBytes: SHELF_LIMITS.pro.maxStorageBytes });
   });
 
-  it('expired Pro user with >3 books keeps read access, is blocked from new uploads until back under the free cap', async () => {
+  it('expired Pro or free user with many books keeps read access and can continue uploading freely within 5 GB', async () => {
     const te = enforceEnv();
     const { client, user } = await seedUser(te, 'lapsed@example.com');
     await insertBooks(te, user.id, 5, 1000);
@@ -801,38 +791,30 @@ describe('shelf quota (free vs pro) and lazy embedding', () => {
     const count = Array.isArray(list) ? list.length : list.books?.length;
     expect(count).toBe(5);
 
-    let res = await uploadBook(client, 'Blocked 1');
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('book_limit_reached');
-
-    await te.env.DB.prepare("DELETE FROM books WHERE id IN (SELECT id FROM books WHERE user_id = ?1 LIMIT 2)").bind(user.id).run(); // 3 left
-    expect((await uploadBook(client, 'Blocked 2')).status).toBe(403);
-    await te.env.DB.prepare("DELETE FROM books WHERE id IN (SELECT id FROM books WHERE user_id = ?1 LIMIT 1)").bind(user.id).run(); // 2 left
-    res = await uploadBook(client, 'Allowed');
+    const res = await uploadBook(client, 'Still Allowed');
     expect(res.status).toBe(202);
   });
 
-  it('parallel uploads cannot bypass the shelf cap (atomic quota insert, M7 fix)', async () => {
+  it('parallel uploads cannot bypass the 5 GB storage safety cap (atomic quota insert)', async () => {
     const te = enforceEnv();
-    const { client } = await seedUser(te, 'upload-race@example.com');
-    await uploadBook(client, 'seed-a');
-    await uploadBook(client, 'seed-b');
+    const { client, user } = await seedUser(te, 'upload-race@example.com');
+    // Seed storage right below 5 GB so only 1 sample EPUB (~500 bytes) fits, while 3 concurrent ones must be rejected.
+    const sampleSize = buildEpub({ title: 'c' }).byteLength;
+    await insertBooks(te, user.id, 1, SHELF_LIMITS.free.maxStorageBytes - Math.floor(sampleSize * 1.5));
     const results = await Promise.all(['c', 'd', 'e', 'f'].map((t) => uploadBook(client, t)));
     const accepted = results.filter((r) => r.status === 202).length;
     const rejected = results.filter((r) => r.status === 403).length;
-    const total = (await te.env.DB.prepare('SELECT COUNT(*) AS n FROM books').first<{ n: number }>())!.n;
     expect(accepted).toBe(1);
     expect(rejected).toBe(3);
-    expect(total).toBe(SHELF_LIMITS.free.maxBooks);
   });
 
-  it('CHARACTERIZATION: a top-up-only user (no subscription) keeps FREE shelf limits but DOES get embeddings', async () => {
+  it('top-up-only user has unlimited book uploads (5 GB cap) and gets automatic BGE-M3 embeddings', async () => {
     const te = enforceEnv();
     const { client, user } = await seedUser(te, 'topup-only@example.com');
     await grantCredits(te.env.DB, { userId: user.id, kind: 'topup', sourceRef: 'to:1', credits: 50, expiresAt: null });
     expect(await canEmbedBooks(te.env, user.id)).toBe(true);
-    const st = (await (await client.fetch('/api/billing/status')).json()) as { plan: string; limits: { maxBooks: number } };
-    expect(st).toMatchObject({ plan: 'free', limits: { maxBooks: 3 } });
+    const st = (await (await client.fetch('/api/billing/status')).json()) as { plan: string; limits: { maxBooks: number | null; maxStorageBytes: number } };
+    expect(st).toMatchObject({ plan: 'free', limits: { maxBooks: null, maxStorageBytes: SHELF_LIMITS.free.maxStorageBytes } });
     const up = await uploadBook(client, 'Topup Book');
     const { book } = (await up.json()) as { book: { id: string } };
     const s = (await (await client.fetch(`/api/books/${book.id}/status`)).json()) as { status: string; chunkCount: number; indexedChunks: number };

@@ -242,7 +242,7 @@ export async function getShelfQuotaLimits(
   env: Pick<Env, 'DB' | 'BILLING_MODE'> & Partial<Pick<Env, 'BILLING_BYPASS_EMAILS' | 'BILLING_ENFORCE_EMAILS'>>,
   user: { id: string; email: string },
   at = now(),
-): Promise<{ enforced: boolean; plan: 'free' | 'pro'; maxBooks: number; maxStorageBytes: number }> {
+): Promise<{ enforced: boolean; plan: 'free' | 'pro'; maxBooks: number | null; maxStorageBytes: number }> {
   if (effectiveBillingMode(env, user.email) !== 'enforce' || isBillingBypassed(user.email, env)) {
     return { enforced: false, plan: 'pro', ...SHELF_LIMITS.pro };
   }
@@ -267,7 +267,7 @@ export async function assertShelfQuota(
     .first<{ books: number; bytes: number }>();
   const usedBooks = usage?.books ?? 0;
   const usedBytes = usage?.bytes ?? 0;
-  if (usedBooks + 1 > quota.maxBooks) {
+  if (quota.maxBooks !== null && usedBooks + 1 > quota.maxBooks) {
     throw new HttpError(403, 'book_limit_reached', 'You have reached your bookshelf limit. Subscribe to Pro for more space.', {
       plan: quota.plan,
       usedBooks,
@@ -277,7 +277,7 @@ export async function assertShelfQuota(
     });
   }
   if (usedBytes + incomingBytes > quota.maxStorageBytes) {
-    throw new HttpError(403, 'storage_limit_reached', 'You have reached your cloud storage limit. Subscribe to Pro for more space.', {
+    throw new HttpError(403, 'storage_limit_reached', 'You have reached the cloud storage limit. Please delete older books to free up space.', {
       plan: quota.plan,
       usedBooks,
       maxBooks: quota.maxBooks,

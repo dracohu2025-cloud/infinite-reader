@@ -81,9 +81,10 @@ export const BILLING_CATALOG: Readonly<Record<BillingSku, SkuSpec>> = {
 export const PLAN_SKUS: readonly PlanCode[] = ['sub_monthly', 'sub_quarterly', 'sub_annual'];
 export const TOPUP_SKUS: readonly TopupCode[] = ['topup_small', 'topup_large'];
 
+/** Uniform per-account cloud storage anti-abuse cap; book count is unlimited across all plans. */
 export const SHELF_LIMITS = {
-  free: { maxBooks: 3, maxStorageBytes: 100 * 1024 * 1024 },
-  pro: { maxBooks: 200, maxStorageBytes: 5 * 1024 * 1024 * 1024 },
+  free: { maxBooks: null as number | null, maxStorageBytes: 5 * 1024 * 1024 * 1024 },
+  pro: { maxBooks: null as number | null, maxStorageBytes: 5 * 1024 * 1024 * 1024 },
 } as const;
 
 /** Minimum available credits required before admitting a new uncached paid AI request. */
@@ -144,7 +145,7 @@ export interface BillingStatus {
     nextExpiryAt: number | null;
   };
   limits: {
-    maxBooks: number;
+    maxBooks: number | null;
     maxStorageBytes: number;
     usedBooks: number;
     usedStorageBytes: number;

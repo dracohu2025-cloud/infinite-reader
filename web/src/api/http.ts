@@ -19,7 +19,7 @@ export function onBillingError(listener: (err: ApiError) => void): () => void {
   billingErrorListeners.add(listener)
   return () => { billingErrorListeners.delete(listener) }
 }
-const BILLING_ERROR_CODES = new Set(['insufficient_credits', 'book_limit_reached', 'storage_limit_reached'])
+const BILLING_ERROR_CODES = new Set(['insufficient_credits'])
 
 const BASE = '/api'
 

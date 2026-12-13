@@ -137,7 +137,7 @@ describe('billing & credits system', () => {
     expect(st.indexedChunks).toBe(st.chunkCount);
   });
 
-  it('enforces zero-token free tier: 3-book limit, skips BGE-M3 embedding, and locks all AI endpoints with 402', async () => {
+  it('enforces zero-token free tier: unlimited book uploads without BGE-M3 embedding, and locks all AI endpoints with 402', async () => {
     const te = makeEnv({
       BILLING_MODE: 'enforce',
       BOOKLIST_ENABLED: 'true',
@@ -156,17 +156,18 @@ describe('billing & credits system', () => {
     const { user } = await client.login('free@example.com');
 
     const status = await (await client.fetch('/api/billing/status')).json() as {
-      mode: string; plan: string; canUseAi: boolean; credits: { total: number }; limits: { maxBooks: number };
+      mode: string; plan: string; canUseAi: boolean; credits: { total: number }; limits: { maxBooks: number | null; maxStorageBytes: number };
     };
     expect(status.mode).toBe('enforce');
     expect(status.plan).toBe('free');
     expect(status.canUseAi).toBe(false);
     expect(status.credits.total).toBe(0);
-    expect(status.limits.maxBooks).toBe(SHELF_LIMITS.free.maxBooks);
+    expect(status.limits.maxBooks).toBeNull();
+    expect(status.limits.maxStorageBytes).toBe(SHELF_LIMITS.free.maxStorageBytes);
 
-    // Upload 3 books: all parse cleanly to ready with 0 index_embedding AI calls!
+    // Upload 4 books on Free: no book-count limit, all parse cleanly to ready with 0 index_embedding AI calls!
     const ids: string[] = [];
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 4; i++) {
       const res = await uploadBook(client, `Free Book ${i}`);
       expect(res.status).toBe(202);
       const { book } = (await res.json()) as { book: { id: string } };
@@ -184,11 +185,6 @@ describe('billing & credits system', () => {
       .bind(user.id)
       .first<{ n: number }>();
     expect(embedCalls?.n).toBe(0);
-
-    // 4th book is blocked by free shelf quota
-    const fourth = await uploadBook(client, 'Free Book 4');
-    expect(fourth.status).toBe(403);
-    expect(((await fourth.json()) as { error: { code: string } }).error.code).toBe('book_limit_reached');
 
     // All token-consuming AI endpoints return 402 insufficient_credits without touching upstream fetch
     const mocked = mockFetch({});
@@ -359,7 +355,7 @@ describe('billing & credits system', () => {
     let status = await (await client.fetch('/api/billing/status')).json() as {
       plan: string; canUseAi: boolean; hasCustomerPortal: boolean;
       credits: { total: number; subscription: number; topup: number };
-      limits: { maxBooks: number };
+      limits: { maxBooks: number | null; maxStorageBytes: number };
     };
     expect(status.plan).toBe('pro');
     expect(status.canUseAi).toBe(true);
@@ -367,7 +363,8 @@ describe('billing & credits system', () => {
     expect(status.credits.total).toBe(38400);
     expect(status.credits.subscription).toBe(38400);
     expect(status.credits.topup).toBe(0);
-    expect(status.limits.maxBooks).toBe(SHELF_LIMITS.pro.maxBooks);
+    expect(status.limits.maxBooks).toBeNull();
+    expect(status.limits.maxStorageBytes).toBe(SHELF_LIMITS.pro.maxStorageBytes);
 
     bk = (await (await client.fetch(`/api/books/${book.id}/status`)).json()) as { status: string; chunkCount: number; indexedChunks: number };
     expect(bk.status).toBe('ready');
