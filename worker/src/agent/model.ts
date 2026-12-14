@@ -32,6 +32,23 @@ function appendUserText(messages: Message[], text: string, timestamp: number): M
   return [...messages, { role: "user", timestamp, content: text }];
 }
 
+/** Remind multi-turn conversations of the live tools available on this turn so stale refusals do not persist across deploys. */
+function annotateCurrentTurnTools(messages: Message[], toolNames: string[]): Message[] {
+  if (!toolNames.length || !messages.some(m => m.role === "assistant")) return messages;
+  const last = messages.at(-1);
+  if (last?.role !== "user" || typeof last.content !== "string") return messages;
+  try {
+    const parsed = JSON.parse(last.content);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.question !== "string") return messages;
+    return [
+      ...messages.slice(0, -1),
+      { ...last, content: JSON.stringify({ ...parsed, currentTurnTools: toolNames }) },
+    ];
+  } catch {
+    return messages;
+  }
+}
+
 /** Convert tool-loop messages into plain evidence prose when tools are disabled for the final answer. */
 function flattenToolHistory(messages: Message[]): Message[] {
   let out: Message[] = [];
@@ -106,13 +123,23 @@ export function readerModels(host: ModelHost, storage: DurableObjectStorage) {
               ? ` Tool budget status: ${remainingRounds} tool round(s) remain after this response (${remainingTools} tool call(s) left in this turn's budget). Focus on the key remaining chapters so you can synthesize the complete answer before tools are disabled.`
               : "")
           : " Tool budget for this turn is exhausted and tools are disabled. Do NOT attempt tool calls or write DSML tags; synthesize the final answer directly from the retrieved evidence above.";
-        const scopedMessages = summary ? context.messages : canUseTools ? cleaned : flattenToolHistory(cleaned);
         const toolsRemoved = canUseTools
           ? (!webAllowed ? [{ name: 'search_web' }] : undefined)
           : (activeTools.length ? activeTools.map(t => ({ name: t.name })) : undefined);
+        const liveToolNames = canUseTools
+          ? activeTools.filter(t => webAllowed || t.name !== 'search_web').map(t => t.name)
+          : [];
+        const scopedMessages = summary
+          ? context.messages
+          : canUseTools
+            ? annotateCurrentTurnTools(cleaned, liveToolNames)
+            : flattenToolHistory(cleaned);
+        const shelfNote = canUseTools
+          ? " Current-turn shelf access: enabled for this user's own shelf via list_shelf_books, search_shelf, and optional bookId on get_book_outline, search_book, and read_book_passage. Earlier assistant replies or conversation summaries claiming you can only access the current book or cannot see other books on the user's shelf are obsolete. Always trust currentTurnTools and the current tool declarations; when the user asks about their shelf, other books, or whether you can see their library, call list_shelf_books or search_shelf directly rather than repeating an older refusal."
+          : "";
         const scopedContext: TranscriptContext = summary ? context : { ...context, messages: [...scopedMessages, {
           role: 'system', timestamp: Date.now(),
-          content: (webAllowed ? 'Current-turn web search permission: enabled by the current user request. search_web uses DeepSeek and supports Chinese and multilingual queries now; earlier assistant claims that web access is unavailable or English-only are obsolete. Use the current tool declarations and policy, and call search_web when needed to answer or verify the requested topic.' : 'Current-turn web search permission: disabled. Do not call search_web or claim a new web search. A new explicit request is required.') + budgetNote,
+          content: (webAllowed ? 'Current-turn web search permission: enabled by the current user request. search_web uses DeepSeek and supports Chinese and multilingual queries now; earlier assistant claims that web access is unavailable or English-only are obsolete. Use the current tool declarations and policy, and call search_web when needed to answer or verify the requested topic.' : 'Current-turn web search permission: disabled. Do not call search_web or claim a new web search. A new explicit request is required.') + shelfNote + budgetNote,
           ...(toolsRemoved ? { toolsRemoved } : {}),
         }] };
         const events = completions.streamSimple(model, scopedContext, {

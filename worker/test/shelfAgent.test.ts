@@ -238,4 +238,54 @@ describe("user-scoped shelf vector indexing and cross-book agent tools", () => {
       .first<{ n: number }>();
     expect(embedUsage!.n).toBe(1);
   });
+
+  it("overrides stale shelf refusals in existing multi-turn conversations with live tool policy and currentTurnTools", async () => {
+    const te = makeEnv();
+    const client = new Client(te);
+    const { user } = await client.login("follow-up@example.com");
+    const book = await uploadBook(client, { title: "Pacific War", ch1Topic: "midway", ch2Topic: "carriers" });
+
+    const scope = { userId: user.id, bookId: book.id, threadId: "default" };
+    await runInDurableObject(readerAgent(te.env, scope), (instance) => {
+      Object.assign((instance as unknown as { env: Env }).env, te.env);
+    });
+
+    const seenRequests: Array<{ system: string; lastUser: Record<string, unknown>; toolNames: string[] }> = [];
+    let callNum = 0;
+    restore = mockFetch({
+      "https://llm.test/chat/completions": async (req) => {
+        const body = (await req.json()) as {
+          messages: Array<{ role: string; content: string }>;
+          tools?: Array<{ function: { name: string } }>;
+        };
+        seenRequests.push({
+          system: body.messages[0]?.content ?? "",
+          lastUser: JSON.parse(body.messages.at(-1)!.content),
+          toolNames: (body.tools ?? []).map((t) => t.function.name),
+        });
+        callNum++;
+        if (callNum === 1) return sseStream(["看不到，我没有你的书架清单。"]);
+        return sseStream(["我现在可以通过 list_shelf_books 查看你的书架。"]);
+      },
+    }).restore;
+
+    const first = await client.fetch("/api/ask", {
+      method: "POST",
+      json: { bookId: book.id, question: "你能看到我书架里其他书吗？" },
+    });
+    expect(parseSse(await first.text()).at(-1)?.event).toBe("done");
+
+    const second = await client.fetch("/api/ask", {
+      method: "POST",
+      json: { bookId: book.id, question: "我更新了后端，现在能读到我书架里的书了吗？" },
+    });
+    expect(parseSse(await second.text()).at(-1)?.event).toBe("done");
+
+    expect(seenRequests).toHaveLength(2);
+    expect(seenRequests[0]!.lastUser.currentTurnTools).toBeUndefined();
+    expect(seenRequests[1]!.system).toContain("Current-turn shelf access: enabled");
+    expect(seenRequests[1]!.system).toContain("are obsolete");
+    expect(seenRequests[1]!.toolNames).toEqual(["list_shelf_books", "search_shelf", "get_book_outline", "search_book", "read_book_passage"]);
+    expect(seenRequests[1]!.lastUser.currentTurnTools).toEqual(["list_shelf_books", "search_shelf", "get_book_outline", "search_book", "read_book_passage"]);
+  });
 });
