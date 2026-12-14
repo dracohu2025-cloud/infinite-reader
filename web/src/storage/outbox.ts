@@ -14,6 +14,8 @@ export interface OutboxEntry {
   bookId: string
   op: 'put' | 'delete'
   a?: Annotation
+  /** Remember note deletion across reloads when a previously-synced sticky note was cleared offline. */
+  clearNote?: boolean
   /** monotonically increasing version (ms timestamp) so a stale removal never drops a newer write */
   v: number
 }
@@ -24,10 +26,22 @@ export class Outbox {
   private mem = new Map<string, OutboxEntry>()
   private handle: IDBPDatabase | null = null
   private seq = 0
+  private listeners = new Set<() => void>()
   readonly ready: Promise<void>
 
   constructor(name = 'infinite-reader-outbox') {
     this.ready = this.load(name)
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private emit() {
+    for (const listener of this.listeners) {
+      try { listener() } catch { /* Ignore subscriber failure. */ }
+    }
   }
 
   private async load(name: string) {
@@ -49,6 +63,7 @@ export class Outbox {
     } catch {
       /* private mode etc.: localStorage mirror still works */
     }
+    this.emit()
   }
 
   nextVersion() {
@@ -68,6 +83,7 @@ export class Outbox {
     this.mem.set(e.id, e)
     this.mirror()
     if (this.handle) void this.handle.put('entries', e).catch(() => undefined)
+    this.emit()
   }
 
   /** drop an entry once the server has it; a newer write to the same id is kept */
@@ -77,9 +93,14 @@ export class Outbox {
     this.mem.delete(id)
     this.mirror()
     if (this.handle) void this.handle.delete('entries', id).catch(() => undefined)
+    this.emit()
   }
 
   snapshot(bookId?: string): OutboxEntry[] {
     return [...this.mem.values()].filter((e) => !bookId || e.bookId === bookId)
+  }
+
+  size(bookId?: string): number {
+    return bookId ? this.snapshot(bookId).length : this.mem.size
   }
 }

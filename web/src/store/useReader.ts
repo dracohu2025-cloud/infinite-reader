@@ -29,7 +29,28 @@ import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, TILT_MAX, TILT_MIN, type 
 import { BOOK_UNAVAILABLE, bookIdFromPath } from '../route/bookPath'
 import { passageFromHash, validatePassage } from '../route/passage'
 import { runHistoryNav } from '../route/historyLock'
-import { flushStorage, getAnnotationSaveState, getStorageMode, isLocalBookId, localBookStorage, onSyncError, setStorageMode, storage } from '../storage'
+import {
+  clearCloudOfflineCache,
+  downloadCloudBookOffline,
+  flushStorage,
+  getAnnotationSaveState,
+  getPendingCloudSyncCount,
+  getStorageMode,
+  isLocalBookId,
+  listCloudOfflineBooks,
+  localBookStorage,
+  onSyncError,
+  removeCloudOfflineBook,
+  replayCloudStorage,
+  setCloudUserId,
+  setStorageMode,
+  storage,
+  subscribeCloudOfflineCache,
+  subscribePendingCloudSync,
+} from '../storage'
+import type { OfflineBookInfo } from '../storage/offlineCache'
+import { clearOfflineUser, isBrowserOnline, loadOfflineUser, saveOfflineUser } from '../storage/offlineSession'
+import { warmServiceWorkerUrls } from '../pwa/register'
 
 export type Session =
   | { status: 'checking' }
@@ -54,6 +75,8 @@ interface Popover {
   text?: string
   id?: string
 }
+
+export type OfflineDownloadStage = 'file' | 'annotations' | 'fonts'
 
 interface ReaderState {
   scene: ReaderScene | null
@@ -82,6 +105,11 @@ interface ReaderState {
   lastKind: MarkKind
   toast: string | null
   session: Session
+  online: boolean
+  offlineBooks: Record<string, OfflineBookInfo>
+  offlineDownloads: Record<string, OfflineDownloadStage>
+  bulkOfflineDownloading: boolean
+  pendingSyncCount: number
   billing: BillingStatus | null
   billingOpen: boolean
   billingTab: 'plans' | 'topup' | 'history'
@@ -93,6 +121,11 @@ interface ReaderState {
   urlLock: UrlLock
 
   initSession(): Promise<void>
+  refreshOfflineBooks(): Promise<void>
+  downloadBookOffline(id: string, opts?: { silent?: boolean }): Promise<boolean>
+  removeBookOffline(id: string): Promise<void>
+  downloadAllOffline(): Promise<void>
+  cancelOfflineDownloads(): void
   /** Open the book named in the address, or the ?sample= book, once the session can read it. */
   resolveRoute(): Promise<void>
   /** Open a stored book by the id already in the address. Unknown ids stay on the shelf. */
@@ -151,6 +184,18 @@ let toastTimer = 0
 let libraryTimer = 0
 let billingTimers: number[] = []
 let localJudouWrite = Promise.resolve()
+const offlineDownloadControllers = new Map<string, AbortController>()
+let bulkOfflineController: AbortController | null = null
+let reconnecting = false
+
+function isQuotaError(err: unknown): boolean {
+  return err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED')
+}
+
+function requestPersistentStorage() {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) return
+  void navigator.storage.persist().catch(() => undefined)
+}
 
 function clearBillingTimers() {
   for (const id of billingTimers) window.clearTimeout(id)
@@ -238,6 +283,10 @@ export function canImportBook() {
 
 onSyncError((err) => {
   const offline = err instanceof ApiError && err.status === 0
+  if (offline && !isBrowserOnline()) {
+    useReader.setState({ online: false })
+    return
+  }
   const unavailable = err instanceof ApiError && err.status >= 500
   useReader.getState().say(offline ? t("Offline - changes will not sync") : unavailable ? t("Cloud sync is temporarily unavailable. Changes have not reached the server.") : t("Could not sync a change"))
 })
@@ -277,6 +326,11 @@ export const useReader = create<ReaderState>((set, get) => ({
   lastKind: 'highlight',
   toast: null,
   session: { status: 'checking' },
+  online: isBrowserOnline(),
+  offlineBooks: {},
+  offlineDownloads: {},
+  bulkOfflineDownloading: false,
+  pendingSyncCount: 0,
   billing: null,
   billingOpen: false,
   billingTab: 'plans',
@@ -304,14 +358,41 @@ export const useReader = create<ReaderState>((set, get) => ({
     }
     try {
       if (import.meta.env.VITE_BACKEND === 'local') {
+        setCloudUserId(null)
         setStorageMode('local')
-        set({ session: { status: 'local' }, loading: pendingBookLoading() })
+        set({ session: { status: 'local' }, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, loading: pendingBookLoading() })
         await get().refreshLibrary()
         await get().resolveRoute()
         return
       }
+      const enterOfflineUser = async (user: User) => {
+        setStorageMode('api')
+        setCloudUserId(user.id)
+        clearSessionReads()
+        set({
+          urlLock: 'hold',
+          online: isBrowserOnline(),
+          session: { status: 'user', user },
+          showLogin: false,
+          authError: null,
+          current: null,
+          annotations: [],
+          open: false,
+          library: [],
+          loading: pendingBookLoading(),
+        })
+        await get().refreshOfflineBooks()
+        await get().refreshLibrary()
+        await get().resolveRoute()
+      }
+      const cachedUser = loadOfflineUser()
+      if (!isBrowserOnline() && cachedUser) {
+        await enterOfflineUser(cachedUser)
+        return
+      }
       try {
         const user = await authApi.me(AbortSignal.timeout(8000))
+        set({ online: true })
         await get().loggedIn(user)
         if (billingReturn === 'success') {
           const startCredits = get().billing?.credits.total ?? 0
@@ -364,6 +445,8 @@ export const useReader = create<ReaderState>((set, get) => ({
         }
       } catch (err) {
         if (err instanceof ApiError && (err.status === 401 || err.code === 'terms_required')) {
+          clearOfflineUser()
+          setCloudUserId(null)
           if (err.code === 'terms_required') set({ authError: 'terms_required', showLogin: true })
           // Only an already-visible sign-in form needs provider configuration.
           if (get().showLogin) void authApi.providers().then(providers => set({ providers })).catch(() => undefined)
@@ -374,22 +457,25 @@ export const useReader = create<ReaderState>((set, get) => ({
           if (id) {
             const listed = await get().refreshLibrary()
             if (listed === 'ok' && get().library.some((b) => b.id === id)) {
-              set({ session: { status: 'local' }, loading: { progress: 0, label: t("Opening") } })
+              set({ session: { status: 'local' }, offlineBooks: {}, pendingSyncCount: 0, loading: { progress: 0, label: t("Opening") } })
               await get().resolveRoute()
               return
             }
             // A server id that is not on this device keeps the address and asks for sign-in.
-            set({ session: { status: 'anon' }, library: [] })
+            set({ session: { status: 'anon' }, library: [], offlineBooks: {}, pendingSyncCount: 0 })
             void authApi.providers().then(providers => set({ providers })).catch(() => undefined)
             return
           }
           // `/shelf` is the shelf. Signed-out visitors see books already in this browser.
           await get().refreshLibrary()
-          set({ session: { status: 'local' } })
+          set({ session: { status: 'local' }, offlineBooks: {}, pendingSyncCount: 0 })
           await get().resolveRoute()
+        } else if (cachedUser) {
+          await enterOfflineUser(cachedUser)
         } else {
+          setCloudUserId(null)
           setStorageMode('local')
-          set({ session: { status: 'local' }, loading: pendingBookLoading() })
+          set({ session: { status: 'local' }, offlineBooks: {}, pendingSyncCount: 0, loading: pendingBookLoading() })
           await get().refreshLibrary()
           await get().resolveRoute()
         }
@@ -438,7 +524,14 @@ export const useReader = create<ReaderState>((set, get) => ({
       }
       await get().openFromLibrary(id, { quiet: true })
       if (get().session.status === 'anon' || get().session.status === 'checking') return
-      if (get().current?.meta.id !== id || !get().open) showUnavailable()
+      if (get().current?.meta.id !== id || !get().open) {
+        if (!isBrowserOnline() && inLibrary) {
+          set({ urlLock: 'keep', loading: null, error: t("当前处于离线状态，这本书尚未缓存到本地。") })
+          get().say(t("当前处于离线状态，这本书尚未缓存到本地。"))
+        } else {
+          showUnavailable()
+        }
+      }
     } finally {
       if (!held) releaseUrlLock()
     }
@@ -461,11 +554,14 @@ export const useReader = create<ReaderState>((set, get) => ({
   },
 
   async loggedIn(user) {
+    saveOfflineUser(user)
+    setCloudUserId(user.id)
     setStorageMode('api')
     clearSessionReads()
     get().scene?.clearBook()
     set({
       urlLock: 'hold',
+      online: isBrowserOnline(),
       session: { status: 'user', user },
       showLogin: false,
       authError: null,
@@ -477,6 +573,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     })
     try {
       void get().refreshBilling()
+      await get().refreshOfflineBooks()
       await get().refreshLibrary()
       await get().resolveRoute()
     } finally {
@@ -486,21 +583,164 @@ export const useReader = create<ReaderState>((set, get) => ({
 
   async logout() {
     clearBillingTimers()
+    get().cancelOfflineDownloads()
+    const currentSession = get().session
+    const prevUserId = currentSession.status === 'user' ? currentSession.user.id : null
     await flushStorage().catch(() => undefined)
     await authApi.logout().catch(() => undefined)
+    clearOfflineUser()
+    setCloudUserId(null)
+    if (prevUserId) await clearCloudOfflineCache(prevUserId).catch(() => undefined)
     clearSessionReads()
     get().scene?.clearBook()
     const providers = await authApi.providers().catch(() => ({ email: true, google: false }))
     setStorageMode('local')
     // The book id stays in the address so the next sign-in can reopen it.
-    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null })
+    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null })
+  },
+
+  async refreshOfflineBooks() {
+    const session = get().session
+    if (session.status !== 'user' || getStorageMode() !== 'api') {
+      set({ offlineBooks: {}, pendingSyncCount: 0 })
+      return
+    }
+    const [offlineBooks, pendingSyncCount] = await Promise.all([
+      listCloudOfflineBooks(session.user.id),
+      getPendingCloudSyncCount(),
+    ])
+    const latest = get().session
+    if (latest.status === 'user' && latest.user.id === session.user.id) {
+      set({ offlineBooks, pendingSyncCount })
+    }
+  },
+
+  async downloadBookOffline(id, opts) {
+    const session = get().session
+    if (session.status !== 'user' || getStorageMode() !== 'api' || isLocalBookId(id)) return false
+    if (!isBrowserOnline()) {
+      if (!opts?.silent) get().say(t("当前处于离线状态，联网后才能下载离线副本。"))
+      return false
+    }
+    if (offlineDownloadControllers.has(id)) return false
+    const controller = new AbortController()
+    offlineDownloadControllers.set(id, controller)
+    const setStage = (stage: OfflineDownloadStage) => {
+      set((s) => ({ offlineDownloads: { ...s.offlineDownloads, [id]: stage } }))
+    }
+    const clearStage = () => {
+      set((s) => {
+        const next = { ...s.offlineDownloads }
+        delete next[id]
+        return { offlineDownloads: next }
+      })
+    }
+    setStage('file')
+    try {
+      const meta = get().library.find((b) => b.id === id)
+      const { blob, annotations } = await downloadCloudBookOffline(id, {
+        hasCover: Boolean(meta?.coverDataUrl),
+        signal: controller.signal,
+        onStage: setStage,
+      })
+      if (controller.signal.aborted) return false
+      setStage('fonts')
+      try {
+        const [{ parseEpub }, { ensureBookFonts }, { ensureFonts }] = await Promise.all([
+          import('../book/epub'),
+          import('../book/fonts'),
+          import('../book/loader'),
+        ])
+        if (!controller.signal.aborted) {
+          await ensureFonts()
+          const parsed = await parseEpub(blob)
+          const { readerFont, quoteFont } = get()
+          const text = bookAndNoteText(parsed, annotations)
+          const fonts = await ensureBookFonts(readerFont, text, annotations, { id: quoteFont, book: parsed }, { allowOfflineFallback: true })
+          warmServiceWorkerUrls(fonts.map((f) => f.url))
+        }
+      } catch {
+        /* EPUB + annotations are already safely stored; font pre-warming is best-effort. */
+      }
+      requestPersistentStorage()
+      await get().refreshOfflineBooks()
+      if (!opts?.silent) get().say(t("已离线保存，断网也可阅读"))
+      return true
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return false
+      if (err instanceof ApiError && err.status === 401) {
+        clearOfflineUser()
+        set({ session: { status: 'anon' } })
+        return false
+      }
+      if (!opts?.silent) {
+        get().say(isQuotaError(err) ? t("设备存储空间不足，无法离线保存本书。") : err instanceof Error ? err.message : t("离线保存失败，请重试。"))
+      }
+      return false
+    } finally {
+      offlineDownloadControllers.delete(id)
+      clearStage()
+    }
+  },
+
+  async removeBookOffline(id) {
+    const session = get().session
+    if (session.status !== 'user' || getStorageMode() !== 'api' || isLocalBookId(id)) return
+    const active = offlineDownloadControllers.get(id)
+    if (active) active.abort()
+    await removeCloudOfflineBook(session.user.id, id)
+    await get().refreshOfflineBooks()
+    get().say(t("已移除本书的离线缓存"))
+  },
+
+  async downloadAllOffline() {
+    const session = get().session
+    if (session.status !== 'user' || getStorageMode() !== 'api') return
+    if (get().bulkOfflineDownloading) return
+    if (!isBrowserOnline()) {
+      get().say(t("当前处于离线状态，联网后才能下载离线副本。"))
+      return
+    }
+    const targets = get().library.filter((b) => !isLocalBookId(b.id) && !get().offlineBooks[b.id])
+    if (!targets.length) {
+      get().say(t("全部云端书籍均已离线缓存"))
+      return
+    }
+    const batch = new AbortController()
+    bulkOfflineController = batch
+    set({ bulkOfflineDownloading: true })
+    let ok = 0
+    try {
+      for (const book of targets) {
+        if (batch.signal.aborted || get().session.status !== 'user') break
+        if (await get().downloadBookOffline(book.id, { silent: true })) ok++
+      }
+      if (!batch.signal.aborted) {
+        if (ok === targets.length) get().say(t("已完成 {0} 本书的离线缓存", ok))
+        else if (ok > 0) get().say(t("已完成 {0}/{1} 本书的离线缓存", ok, targets.length))
+        else get().say(t("离线保存失败，请重试。"))
+      }
+    } finally {
+      if (bulkOfflineController === batch) bulkOfflineController = null
+      set({ bulkOfflineDownloading: false })
+    }
+  },
+
+  cancelOfflineDownloads() {
+    bulkOfflineController?.abort()
+    bulkOfflineController = null
+    for (const ctl of offlineDownloadControllers.values()) ctl.abort()
+    offlineDownloadControllers.clear()
+    set({ bulkOfflineDownloading: false, offlineDownloads: {} })
   },
 
   goOffline() {
+    clearOfflineUser()
+    setCloudUserId(null)
     setStorageMode('local')
     clearSessionReads()
     get().scene?.clearBook()
-    set({ urlLock: 'hold', session: { status: 'local' }, showLogin: false, current: null, annotations: [], open: false, loading: pendingBookLoading() })
+    set({ urlLock: 'hold', session: { status: 'local' }, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, showLogin: false, current: null, annotations: [], open: false, loading: pendingBookLoading() })
     void (async () => {
       try {
         await get().refreshLibrary()
@@ -653,11 +893,13 @@ export const useReader = create<ReaderState>((set, get) => ({
       const library = orderLibrary(mergeReadTimes(await storage.listBooks(), sessionReadAt))
       set({ library })
       window.clearTimeout(libraryTimer)
-      if (library.some((b) => b.status && b.status !== 'ready' && b.status !== 'failed')) libraryTimer = window.setTimeout(() => void get().refreshLibrary(), 4000)
+      if (library.some((b) => b.status && b.status !== 'ready' && b.status !== 'failed') && isBrowserOnline()) libraryTimer = window.setTimeout(() => void get().refreshLibrary(), 4000)
       return 'ok' as const
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        set({ session: { status: 'anon' }, library: [] })
+        clearOfflineUser()
+        setCloudUserId(null)
+        set({ session: { status: 'anon' }, library: [], offlineBooks: {}, pendingSyncCount: 0 })
         return 'anon' as const
       }
       return 'error' as const
@@ -711,7 +953,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       const annotations = await storage.listAnnotations(id)
       if (annotations.some((a) => a.note)) {
         const [{ ensureBookFonts }, { paginate }] = await Promise.all([import('../book/fonts'), import('../book/layout')])
-        const fonts = await ensureBookFonts(get().readerFont, bookAndNoteText(prepared.parsed, annotations), annotations, { id: get().quoteFont, book: prepared.parsed })
+        const fonts = await ensureBookFonts(get().readerFont, bookAndNoteText(prepared.parsed, annotations), annotations, { id: get().quoteFont, book: prepared.parsed }, { allowOfflineFallback: true })
         prepared.loaded.pag = await paginate(prepared.parsed, prepared.loaded.pag.config, undefined, annotations)
         prepared.loaded.pag.fonts = fonts
       }
@@ -987,7 +1229,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       // Body fonts are already loaded for the existing pagination. Only notes can
       // introduce new characters here; avoid scanning the entire book again.
       const noteText = '笔记·续写下你的想法Note continued Write your thoughts' + annotations.map(a => a.note ? a.note.text + (a.note.tags ?? []).join('') : '').join('')
-      const noteFonts = await ensureBookFonts(readerFont, noteText, annotations)
+      const noteFonts = await ensureBookFonts(readerFont, noteText, annotations, undefined, { allowOfflineFallback: true })
       const fonts = [...new Map([...(previous.fonts ?? []), ...noteFonts].map(font => [font.url, font])).values()]
       const pag = await paginate(current.parsed, config, undefined, annotations, previous)
       if (version !== noteLayoutVersion || get().current !== current || get().scene !== scene) return
@@ -1116,4 +1358,55 @@ export const useReader = create<ReaderState>((set, get) => ({
 
 export function colorOf(c: MarkColor) {
   return MARK_COLORS[c]
+}
+
+if (typeof window !== 'undefined') {
+  subscribeCloudOfflineCache(() => {
+    void useReader.getState().refreshOfflineBooks()
+  })
+  subscribePendingCloudSync(() => {
+    void getPendingCloudSyncCount().then((pendingSyncCount) => {
+      if (useReader.getState().pendingSyncCount !== pendingSyncCount) {
+        useReader.setState({ pendingSyncCount })
+      }
+    }).catch(() => undefined)
+  })
+  window.addEventListener('offline', () => {
+    useReader.setState({ online: false })
+  })
+  window.addEventListener('online', () => {
+    useReader.setState({ online: true })
+    const state = useReader.getState()
+    if (state.session.status !== 'user' || getStorageMode() !== 'api' || reconnecting) return
+    reconnecting = true
+    const currentUserId = state.session.user.id
+    void (async () => {
+      try {
+        const before = await getPendingCloudSyncCount()
+        const user = await authApi.me(AbortSignal.timeout(8000))
+        if (user.id !== currentUserId) {
+          await useReader.getState().loggedIn(user)
+          return
+        }
+        saveOfflineUser(user)
+        setCloudUserId(user.id)
+        await replayCloudStorage()
+        const after = await getPendingCloudSyncCount()
+        await useReader.getState().refreshOfflineBooks()
+        void useReader.getState().refreshLibrary()
+        void useReader.getState().refreshBilling()
+        if (before > 0 && after < before) {
+          useReader.getState().say(t("已恢复联网，离线更改已同步"))
+        }
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.code === 'terms_required')) {
+          clearOfflineUser()
+          useReader.getState().say(t("登录已过期，重新登录后将自动同步离线更改"))
+          void useReader.getState().setShowLogin(true)
+        }
+      } finally {
+        reconnecting = false
+      }
+    })()
+  })
 }

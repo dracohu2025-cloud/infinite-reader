@@ -13,7 +13,7 @@ import { DEFAULT_LAYOUT, paginate, type LayoutConfig } from './layout'
 import type { ParsedBook } from './types'
 
 export async function ensureFonts() {
-  await Promise.all([
+  await Promise.allSettled([
     document.fonts.load('440 22px "EB Garamond Variable"'),
     document.fonts.load('italic 440 22px "EB Garamond Variable"'),
     document.fonts.load('660 22px "EB Garamond Variable"'),
@@ -59,7 +59,7 @@ export async function prepareBook(
   const parsed = await parseEpub(data)
   const { readerFont: fontId, quoteFont } = loadPrefs()
   onProgress?.(0.15, t("Loading typeface"))
-  const fonts = await ensureBookFonts(fontId, parsed.chapters.map((ch) => ch.blocks.map((b) => b.text).join('')).join('') + parsed.meta.title + parsed.meta.author, [], { id: quoteFont, book: parsed })
+  const fonts = await ensureBookFonts(fontId, parsed.chapters.map((ch) => ch.blocks.map((b) => b.text).join('')).join('') + parsed.meta.title + parsed.meta.author, [], { id: quoteFont, book: parsed }, { allowOfflineFallback: true })
   cfg = { ...cfg, family: readerFontFamily(fontId), quoteFamily: quoteFontFamily(quoteFont) }
   onProgress?.(0.2, t("Typesetting"))
   const pag = await paginate(parsed, cfg, (p) => onProgress?.(0.2 + p * 0.65, t("Typesetting")))

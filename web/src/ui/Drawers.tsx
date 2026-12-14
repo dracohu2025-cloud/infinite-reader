@@ -9,6 +9,7 @@ import { activeTocIndex } from '../book/activeToc'
 import { inferFlatTocLevels } from '../book/tocHierarchy'
 import type { TocItem } from '../book/types'
 import { canImportBook, useReader } from '../store/useReader'
+import { getStorageMode, isLocalBookId } from '../storage/mode'
 import { Icon } from './icons'
 import { MindmapDialog } from './MindmapDialog'
 import { useReadyMindmaps } from '../api/mindmaps'
@@ -35,9 +36,10 @@ function Drawer({ title, tabs, onClose, children, side = 'left', bodyRef }: {
 }
 
 export function LibraryDrawer() {
-  const { library, current, openFromLibrary, removeBook, openBlob, openSample, setPanel, session, setShowLogin } = useReader()
+  const { library, current, openFromLibrary, removeBook, openBlob, openSample, setPanel, session, online, offlineBooks, setShowLogin, say } = useReader()
   const input = useRef<HTMLInputElement>(null)
   const canAdd = session.status === 'user' && canImportBook()
+  const isCloud = session.status === 'user' && getStorageMode() === 'api'
   return (
     <Drawer title={t("Library")} onClose={() => setPanel('none')}>
       <div className="lib-actions">
@@ -46,6 +48,10 @@ export function LibraryDrawer() {
           onClick={() => {
             if (!canImportBook()) {
               void setShowLogin(true)
+              return
+            }
+            if (!online) {
+              say(t("当前处于离线状态，联网后才能上传新书。"))
               return
             }
             input.current?.click()
@@ -69,23 +75,29 @@ export function LibraryDrawer() {
       </div>
       <p className="hint">{canAdd ? t("Drop an .epub file anywhere on the desk to add it.") : t("Sign in to add a book.")}</p>
       <ul className="books">
-        {library.map((b) => (
-          <li key={b.id} className={current?.meta.id === b.id ? 'cur' : ''}>
-            <button className="bk" onClick={() => void openFromLibrary(b.id)}>
-              <span className="cv" style={b.coverDataUrl ? { backgroundImage: `url(${b.coverDataUrl})` } : undefined}>
-                {!b.coverDataUrl && <em>{b.title.slice(0, 1)}</em>}
-              </span>
-              <span className="meta">
-                <b>{b.title}</b>
-                <i>{b.author}</i>
-                {b.status && b.status !== 'ready' && <em className={'st ' + b.status}>{b.status === 'failed' ? t("Indexing failed") : t("Indexing for AI{0}", b.indexPercent ? ' ' + b.indexPercent + '%' : '…')}</em>}
-              </span>
-            </button>
-            <button className="ib sm del" title={t("Remove from library")} onClick={() => { if (window.confirm(t("Delete “{0}” and its EPUB, highlights, notes, AI conversations and search data permanently?", b.title))) void removeBook(b.id).catch(() => useReader.getState().say(t("Could not delete this book. Please try again."))) }}>
-              <Icon.trash size={15} />
-            </button>
-          </li>
-        ))}
+        {library.map((b) => {
+          const cloudBook = isCloud && !isLocalBookId(b.id)
+          const cached = !cloudBook || Boolean(offlineBooks[b.id])
+          return (
+            <li key={b.id} className={current?.meta.id === b.id ? 'cur' : ''} data-offline={!online && !cached ? 'unavailable' : undefined}>
+              <button className="bk" onClick={() => void openFromLibrary(b.id)}>
+                <span className="cv" style={b.coverDataUrl ? { backgroundImage: `url(${b.coverDataUrl})` } : undefined}>
+                  {!b.coverDataUrl && <em>{b.title.slice(0, 1)}</em>}
+                </span>
+                <span className="meta">
+                  <b>{b.title}</b>
+                  <i>{b.author}</i>
+                  {cloudBook && cached && <em className="st ready">{t("可离线")}</em>}
+                  {cloudBook && !online && !cached && <em className="st">{t("需联网")}</em>}
+                  {b.status && b.status !== 'ready' && <em className={'st ' + b.status}>{b.status === 'failed' ? t("Indexing failed") : t("Indexing for AI{0}", b.indexPercent ? ' ' + b.indexPercent + '%' : '…')}</em>}
+                </span>
+              </button>
+              <button className="ib sm del" title={t("Remove from library")} disabled={cloudBook && !online} onClick={() => { if (window.confirm(t("Delete “{0}” and its EPUB, highlights, notes, AI conversations and search data permanently?", b.title))) void removeBook(b.id).catch(() => useReader.getState().say(t("Could not delete this book. Please try again."))) }}>
+                <Icon.trash size={15} />
+              </button>
+            </li>
+          )
+        })}
         {!library.length && <li className="empty">{t("Nothing here yet.")}</li>}
       </ul>
     </Drawer>

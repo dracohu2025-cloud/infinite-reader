@@ -3,6 +3,15 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# Service Worker must always revalidate so offline shell updates activate promptly.
+/sw.js
+  Cache-Control: no-cache
+  X-Robots-Tag: noindex, nofollow
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=3600
+
 # Reader/account routes are useful application URLs, not public search results.
 /shelf
   X-Robots-Tag: noindex, follow

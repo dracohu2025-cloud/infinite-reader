@@ -2,9 +2,10 @@ import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { t, localeUrl, errorText } from '../i18n'
 import { TERMS_VERSION, TERMS_URL } from '../../../shared/terms'
 import { formatCredits } from '../../../shared/billing'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { authApi } from '../api/auth'
 import { ApiError } from '../api/http'
+import { canInstallPwa, promptPwaInstall, subscribePwaInstall } from '../pwa/register'
 import { useReader } from '../store/useReader'
 import { Icon } from './icons'
 
@@ -191,7 +192,8 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
   onOpenChange?: (open: boolean) => void
   onOpenCosts?: () => void
 }) {
-  const { session, billing, logout, setShowLogin, openBilling } = useReader()
+  const { session, online, pendingSyncCount, billing, logout, setShowLogin, openBilling } = useReader()
+  const installable = useSyncExternalStore(subscribePwaInstall, canInstallPwa, () => false)
   const [localOpen, setLocalOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -260,10 +262,17 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
       >
         {u.avatar_url ? <img src={u.avatar_url} alt="" referrerPolicy="no-referrer" /> : <span className="av" aria-hidden="true">{label.slice(0, 1).toUpperCase()}</span>}
         <span className="nm">{label}</span>
+        {!online && <span className="dot off" title={t("离线模式")} aria-label={t("离线模式")} />}
       </button>
       {menuOpen && (
         <div className="menu" id={menuId}>
           <div className="em">{u.email}</div>
+          {!online && (
+            <div className="account-offline-row" role="status">
+              <Icon.cloudOff size={13} />
+              <span>{pendingSyncCount > 0 ? t("离线模式 · {0} 项待同步", pendingSyncCount) : t("离线模式")}</span>
+            </div>
+          )}
           {billing && billing.mode !== 'off' && (
             <div className="account-credits-row">
               <span>{billing.plan === 'pro' ? t('Pro') : t('Free')}</span>
@@ -271,6 +280,11 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
             </div>
           )}
           {!embedded && <div className="account-language"><LanguageSwitch /></div>}
+          {installable && (
+            <button type="button" onClick={() => { changeMenu(false); void promptPwaInstall() }}>
+              {t("安装应用（离线阅读）")}
+            </button>
+          )}
           {billing && billing.mode !== 'off' && (
             <button type="button" onClick={() => { changeMenu(false); openBilling() }}>
               {t('Subscription & Credits')}

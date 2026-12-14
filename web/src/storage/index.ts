@@ -73,3 +73,42 @@ export function subscribeAnnotationSaves(listener: () => void) {
 export function flushAnnotation(id: string, bookId?: string) {
   return getStorageMode() === 'api' && !(bookId && isLocalBookId(bookId)) ? remote.flushAnnotation(id) : Promise.resolve()
 }
+
+export function setCloudUserId(userId: string | null) {
+  remote.setUserId(userId)
+}
+
+export function replayCloudStorage() {
+  return remote.replay()
+}
+
+export function clearCloudOfflineCache(userId?: string | null) {
+  return remote.clearUserOfflineCache(userId)
+}
+
+export function downloadCloudBookOffline(
+  id: string,
+  opts?: Parameters<ApiAdapter['downloadBookForOffline']>[1],
+) {
+  return remote.downloadBookForOffline(id, opts)
+}
+
+export function listCloudOfflineBooks(userId: string) {
+  return remote.cache.listCachedFiles(userId)
+}
+
+export function removeCloudOfflineBook(userId: string, bookId: string) {
+  return remote.cache.removeBookFile(userId, bookId)
+}
+
+export function subscribeCloudOfflineCache(listener: () => void) {
+  return remote.cache.subscribe(listener)
+}
+
+export function subscribePendingCloudSync(listener: () => void) {
+  return remote.subscribePendingSync(listener)
+}
+
+export function getPendingCloudSyncCount() {
+  return remote.pendingSyncCount()
+}

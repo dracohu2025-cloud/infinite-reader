@@ -6,6 +6,13 @@ import { isSourceQuote } from './typography'
 import type { ParsedBook } from './types'
 import { SERIF_STACK, clearMeasureCache } from './layout'
 import { createFontDownloadCache, fetchFontBytes } from './fontDownloads'
+import { isBrowserOnline } from '../storage/offlineSession'
+import { warmServiceWorkerUrls } from '../pwa/register'
+
+export interface FontLoadOptions {
+  /** While offline, retain cached subsets and fall back to system glyphs instead of blocking reading/notes. */
+  allowOfflineFallback?: boolean
+}
 
 const cssLoaders = {
   'noto-serif': () => import('@fontsource-variable/noto-serif-sc/index.css?inline'),
@@ -37,18 +44,19 @@ export function quoteFontFamily(id: QuoteFontId) {
   return id === 'inherit' ? undefined : readerFontFamily(id)
 }
 
-async function ensureQuoteFont(id: QuoteFontId, book: ParsedBook): Promise<FontAsset[]> {
+async function ensureQuoteFont(id: QuoteFontId, book: ParsedBook, opts?: FontLoadOptions): Promise<FontAsset[]> {
   if (id === 'inherit') return []
   const text = book.chapters.flatMap(ch => ch.blocks.filter(isSourceQuote).map(b => b.text)).join('')
-  return text ? ensureReaderFont(id, text) : []
+  return text ? ensureReaderFont(id, text, opts) : []
 }
 
 /** Load only the chosen face and subsets needed by this book, before measuring any text. */
-export async function ensureReaderFont(id: ReaderFontId, text: string): Promise<FontAsset[]> {
-  return id === 'classic' ? [] : ensureFont(id, text)
+export async function ensureReaderFont(id: ReaderFontId, text: string, opts?: FontLoadOptions): Promise<FontAsset[]> {
+  return id === 'classic' ? [] : ensureFont(id, text, opts)
 }
 
-async function ensureFont(id: keyof typeof cssLoaders, text: string): Promise<FontAsset[]> {
+async function ensureFont(id: keyof typeof cssLoaders, text: string, opts?: FontLoadOptions): Promise<FontAsset[]> {
+  const offlineFallback = Boolean(opts?.allowOfflineFallback && !isBrowserOnline())
   // Only the stylesheet import has a total deadline. A large Chinese book can need
   // many subsets: downloads have independent deadlines and a bounded shared queue.
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -60,25 +68,49 @@ async function ensureFont(id: keyof typeof cssLoaders, text: string): Promise<Fo
         timer = setTimeout(() => reject(new Error(t("字体加载超时，请检查网络后重试。"))), 30_000)
       }),
     ])
+  } catch (error) {
+    if (offlineFallback) return []
+    if (!isBrowserOnline()) throw new Error(t("当前处于离线状态，该字体尚未缓存到本地。"), { cause: error })
+    throw error
   } finally { clearTimeout(timer) }
   const codepoints = [...new Set(Array.from(text + '0123456789 Read on the desk 在桌面上阅读').map((c) => c.codePointAt(0)!))]
   const assets = fontAssetsFromCss(css).filter((asset) => fontRangeIntersects(asset.range, codepoints))
   if (!assets.length || assets.some((asset) => !asset.url || !asset.family)) throw new Error(t("字体资源不可用，请重试。"))
-  await Promise.all(assets.map(asset => loadFace(asset.url, asset)))
+  if (offlineFallback) {
+    const settled = await Promise.allSettled(assets.map(asset => loadFace(asset.url, asset)))
+    const loaded = assets.filter((_, index) => settled[index]?.status === 'fulfilled')
+    if (loaded.length) clearMeasureCache()
+    return loaded
+  }
+  try {
+    await Promise.all(assets.map(asset => loadFace(asset.url, asset)))
+  } catch (error) {
+    if (!isBrowserOnline()) throw new Error(t("当前处于离线状态，该字体尚未缓存到本地。"), { cause: error })
+    throw error
+  }
   clearMeasureCache()
+  const urlsToWarm = assets.map((asset) => asset.url)
+  if (typeof performance !== 'undefined' && typeof location !== 'undefined') {
+    for (const entry of performance.getEntriesByType('resource')) {
+      if (entry.name.startsWith(location.origin + '/assets/') && entry.name.includes(id) && entry.name.endsWith('.js')) {
+        urlsToWarm.push(entry.name)
+      }
+    }
+  }
+  warmServiceWorkerUrls(urlsToWarm)
   return assets
 }
 
 /** Fonts and Unicode subsets must reach both the measuring canvas and page workers. */
-export async function ensureInlineNoteFont(value: NoteFontId, text: string): Promise<FontAsset[]> {
+export async function ensureInlineNoteFont(value: NoteFontId, text: string, opts?: FontLoadOptions): Promise<FontAsset[]> {
   const id = noteFontIdOf(value)
   if (id === 'inherit') return []
-  const assets = await ensureFont(id, text + t("写下你的想法…"))
-  if (id === 'caveat') assets.push(...await ensureReaderFont('wenkai', text + t("写下你的想法…")))
+  const assets = await ensureFont(id, text + t("写下你的想法…"), opts)
+  if (id === 'caveat') assets.push(...await ensureReaderFont('wenkai', text + t("写下你的想法…"), opts))
   return assets
 }
 
-export async function ensureInlineNoteFonts(annotations: readonly Annotation[]): Promise<FontAsset[]> {
+export async function ensureInlineNoteFonts(annotations: readonly Annotation[], opts?: FontLoadOptions): Promise<FontAsset[]> {
   const groups = new Map<NoteFontId, string[]>()
   for (const { note } of annotations) if (note) {
     const id = noteFontIdOf(note.font)
@@ -87,11 +119,21 @@ export async function ensureInlineNoteFonts(annotations: readonly Annotation[]):
     texts.push(note.text, ...(note.tags ?? []))
     groups.set(id, texts)
   }
-  const assets = (await Promise.all([...groups].map(([id, texts]) => ensureInlineNoteFont(id, texts.join(' '))))).flat()
+  const assets = (await Promise.all([...groups].map(([id, texts]) => ensureInlineNoteFont(id, texts.join(' '), opts)))).flat()
   return [...new Map(assets.map(asset => [asset.url, asset])).values()]
 }
 
-export async function ensureBookFonts(reader: ReaderFontId, text: string, annotations: readonly Annotation[], quote?: { id: QuoteFontId; book: ParsedBook }): Promise<FontAsset[]> {
-  const assets = (await Promise.all([ensureReaderFont(reader, text), ensureInlineNoteFonts(annotations), quote ? ensureQuoteFont(quote.id, quote.book) : []])).flat()
+export async function ensureBookFonts(
+  reader: ReaderFontId,
+  text: string,
+  annotations: readonly Annotation[],
+  quote?: { id: QuoteFontId; book: ParsedBook },
+  opts?: FontLoadOptions,
+): Promise<FontAsset[]> {
+  const assets = (await Promise.all([
+    ensureReaderFont(reader, text, opts),
+    ensureInlineNoteFonts(annotations, opts),
+    quote ? ensureQuoteFont(quote.id, quote.book, opts) : [],
+  ])).flat()
   return [...new Map(assets.map(asset => [asset.url, asset])).values()]
 }

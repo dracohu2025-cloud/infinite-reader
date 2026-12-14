@@ -436,9 +436,39 @@ ul.marks .nt { grid-column: 2; font-family: 'Caveat Variable', cursive; font-siz
 .shelf-layout button[aria-pressed="true"] { color: var(--ink); background: var(--shelf-control-hover); box-shadow: inset 0 0 0 1px var(--shelf-line); }
 .shelf-layout button:hover, .shelf-search button:hover { background: var(--shelf-control-hover); }
 .shelf-layout button:focus-visible, .shelf-search button:focus-visible, .shelf-more button:focus-visible, .shelf-empty button:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
-.shelf-summary { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; flex: none; margin: 12px 0 8px; }
+.shelf-summary { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 16px; flex: none; margin: 12px 0 8px; }
 .shelf-count { margin: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .shelf .shelf-summary .note { margin: 0; font-size: 12px; }
+.shelf-offline-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; color: var(--muted); }
+.shelf-offline-pill, .shelf-offline-ready, .shelf-offline-progress, .shelf-offline-pending {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.shelf-offline-pill {
+  padding: 2px 9px; border-radius: 999px; border: 1px solid var(--shelf-line);
+  background: var(--shelf-control-hover); color: var(--ink);
+}
+.shelf-offline-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--shelf-line); color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums;
+  transition: background 0.15s;
+}
+.shelf-offline-btn:hover { background: var(--shelf-control-hover); }
+.shelf-offline-btn:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }
+.shelf-book-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.shelf-book-meta .author { min-width: 0; flex: 0 1 auto; }
+.shelf-offline-badge {
+  display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 11px; line-height: 1;
+  color: var(--muted); white-space: nowrap;
+}
+.shelf-offline-badge.is-cached { color: #7ca37a; }
+.shelf[data-pale] .shelf-offline-badge.is-cached { color: #3d6b47; }
+.shelf-offline-badge.is-downloading { color: var(--ink); }
+.shelf-offline-badge.is-unavailable {
+  padding: 1px 6px; border-radius: 999px; border: 1px solid var(--shelf-line);
+}
+.shelf-books li[data-offline="unavailable"] .shelf-book-open { opacity: 0.52; }
+.drawer .books li[data-offline="unavailable"] .bk { opacity: 0.55; }
+.drawer .books .st.ready { color: #8ab888; }
 .shelf[data-layout="compact"] .shelf-books { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 26px; }
 .shelf[data-layout="compact"] .shelf-books li { min-width: 0; gap: 8px; border-top: 0; border-bottom: 1px solid var(--shelf-line); }
 .shelf[data-layout="compact"] .shelf-book-open { min-height: 72px; padding: 12px 2px; gap: 4px; }
@@ -526,6 +556,8 @@ ul.marks .nt { grid-column: 2; font-family: 'Caveat Variable', cursive; font-siz
 .account .chip .dot.off { width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: #8c7a62; }
 .account .menu { position: absolute; right: 0; top: 40px; min-width: 190px; padding: 6px; border-radius: 14px; background: rgba(24, 16, 10, 0.92); border: 1px solid var(--hair); box-shadow: var(--shadow); animation: pop-in 0.16s var(--ease); }
 .account .menu .em { padding: 8px 10px; font-size: 12px; color: var(--muted); }
+.account-offline-row { display: flex; align-items: center; gap: 6px; margin: 0 6px 6px; padding: 6px 8px; border-radius: 8px; font-size: 12px; color: var(--muted); background: rgba(255, 255, 255, 0.06); }
+.shelf-controls .account-offline-row { background: var(--shelf-control-hover); color: var(--ink); }
 .account .menu button { width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; font-size: 14px; }
 .account .menu button:hover { background: rgba(255, 236, 205, 0.1); }
 /* Shelf actions share one capsule; the reading-page account chip stays independent. */
@@ -708,9 +740,12 @@ ul.books .meta em.st.failed { color: #ff9c8c; }
 /* Keep destructive actions quiet, separate from the book's open target. */
 .shelf-book-more { flex: none; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); opacity: .7; }
 .shelf-book-more:hover, .shelf-book-more:focus-visible, .shelf-book-more[aria-expanded="true"] { opacity: 1; background: rgba(80, 85, 70, .12); }
-.shelf-book-menu { position: fixed; z-index: 110; width: 172px; padding: 5px; border: 1px solid #92978566; border-radius: 12px; background: #f3f0e6; color: #354039; box-shadow: 0 10px 30px #10181235; pointer-events: auto; }
+.shelf-book-menu { position: fixed; z-index: 110; width: 180px; padding: 5px; border: 1px solid #92978566; border-radius: 12px; background: #f3f0e6; color: #354039; box-shadow: 0 10px 30px #10181235; pointer-events: auto; }
+.shelf-book-menu-offline { width: 100%; min-height: 42px; padding: 0 12px; display: flex; align-items: center; gap: 10px; border-radius: 8px; font-size: 13px; text-align: left; }
+.shelf-book-menu-offline:hover:not(:disabled), .shelf-book-menu-offline:focus-visible { background: #35403912; outline: 2px solid #64765b; outline-offset: -2px; }
+.shelf-book-menu-offline:disabled, .shelf-book-menu-delete:disabled { opacity: .45; cursor: not-allowed; }
 .shelf-book-menu-delete { width: 100%; min-height: 42px; padding: 0 12px; display: flex; align-items: center; gap: 10px; border-radius: 8px; color: #985448; font-size: 13px; text-align: left; }
-.shelf-book-menu-delete:hover, .shelf-book-menu-delete:focus-visible { background: #9b5c4b18; outline: none; }
+.shelf-book-menu-delete:hover:not(:disabled), .shelf-book-menu-delete:focus-visible { background: #9b5c4b18; outline: none; }
 .shelf-delete-dialog { pointer-events: auto; width: min(440px, calc(100vw - 40px)); padding: 30px; border: 1px solid #8d938055; border-radius: 20px; background: #f3f0e6; color: #29332d; box-shadow: 0 24px 80px #0005; }
 .shelf-delete-dialog::backdrop { background: #111b1766; backdrop-filter: blur(5px); }
 .shelf-delete-dialog h2 { margin: 0 0 16px; font-family: 'EB Garamond Variable', Georgia, serif; font-size: 30px; font-weight: 500; }

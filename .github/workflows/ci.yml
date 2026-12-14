@@ -77,6 +77,12 @@ jobs:
           READER_URL="http://127.0.0.1:5184/shelf" node scripts/check-shelf-samples.mjs
           READER_URL="http://127.0.0.1:5184/shelf?lang=en" node scripts/check-shelf-loading.mjs
           READER_URL="http://127.0.0.1:5184/shelf" node scripts/check-shelf-recent.mjs
+          kill "$api_pid" 2>/dev/null || true
+          wait "$api_pid" 2>/dev/null || true
+          api_pid=""
+
+          # 3. Production PWA Service Worker + airplane-mode offline E2E check
+          node scripts/check-offline-pwa.mjs
 
   worker:
     name: Worker

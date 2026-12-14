@@ -165,4 +165,22 @@ export const Icon = {
       <path d="M12 7.7V20M8.5 11h7M5 13a7 7 0 0 0 14 0M3.6 14.1 5 12.6l1.5 1.5M17.5 14.1 19 12.6l1.4 1.5" />
     </I>
   ),
+  download: (p: { size?: number }) => (
+    <I {...p}>
+      <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" />
+    </I>
+  ),
+  checkCircle: (p: { size?: number }) => (
+    <I {...p}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m8.5 12.2 2.4 2.4 4.8-5" />
+    </I>
+  ),
+  cloudOff: (p: { size?: number }) => (
+    <I {...p}>
+      <path d="M3 3l18 18" />
+      <path d="M9.5 6.4A6 6 0 0 1 18 11.5h.5a3.5 3.5 0 0 1 2.2 6.2" />
+      <path d="M16.5 18H7a4.5 4.5 0 0 1-.8-8.9" />
+    </I>
+  ),
 }

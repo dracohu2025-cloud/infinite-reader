@@ -6,7 +6,7 @@ import { canImportBook, useReader } from '../store/useReader'
 import { Icon } from './icons'
 import { ShelfControls } from './ShelfControls'
 import { BookInfoDialog } from './BookInfoDialog'
-import { getStorageMode } from '../storage/mode'
+import { getStorageMode, isLocalBookId } from '../storage/mode'
 
 const PAGE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 't', 'T'])
 const SHELF_BATCH = 60
@@ -89,8 +89,22 @@ function ShelfCover({ title, src }: { title: string; src?: string }) {
   </span>
 }
 
-function ShelfBook({ title, author, cover, percent, spacious, onOpen, onDelete, onInfo }: {
-  title: string; author?: string; cover?: string; percent?: number; spacious: boolean; onOpen: () => void; onDelete: () => void; onInfo: (anchor: HTMLButtonElement) => void
+type BookOfflineState = 'none' | 'cached' | 'downloading' | 'unavailable'
+
+function ShelfBook({ title, author, cover, percent, spacious, cloudBook, online, offlineState, onOpen, onDelete, onInfo, onDownloadOffline, onRemoveOffline }: {
+  title: string
+  author?: string
+  cover?: string
+  percent?: number
+  spacious: boolean
+  cloudBook: boolean
+  online: boolean
+  offlineState: BookOfflineState
+  onOpen: () => void
+  onDelete: () => void
+  onInfo: (anchor: HTMLButtonElement) => void
+  onDownloadOffline: () => void
+  onRemoveOffline: () => void
 }) {
   const progress = spacious && percent !== undefined && Number.isFinite(percent)
     ? Math.min(100, Math.max(0, Math.round(percent))) : 0
@@ -162,7 +176,7 @@ function ShelfBook({ title, author, cover, percent, spacious, onOpen, onDelete, 
   }, [menuPosition])
 
   return (
-    <li>
+    <li data-offline={offlineState !== 'none' ? offlineState : undefined}>
       <button
         type="button"
         className="shelf-book-open"
@@ -181,7 +195,25 @@ function ShelfBook({ title, author, cover, percent, spacious, onOpen, onDelete, 
               </span>
             )}
           </span>
-          <span className="author">{author}</span>
+          <span className="shelf-book-meta">
+            <span className="author">{author}</span>
+            {offlineState === 'cached' && (
+              <span className="shelf-offline-badge is-cached" title={t("已离线缓存，断网也可阅读")} aria-label={t("已离线缓存")}>
+                <Icon.checkCircle size={12} />
+                {spacious && <span>{t("可离线")}</span>}
+              </span>
+            )}
+            {offlineState === 'downloading' && (
+              <span className="shelf-offline-badge is-downloading" aria-live="polite">
+                {t("缓存中…")}
+              </span>
+            )}
+            {offlineState === 'unavailable' && (
+              <span className="shelf-offline-badge is-unavailable" title={t("当前处于离线状态，这本书尚未缓存到本地。")}>
+                {t("需联网")}
+              </span>
+            )}
+          </span>
           {spacious && <span className="shelf-book-action">
             {progress > 0 && <ShelfProgress percent={progress} />}
             {progress > 0 ? t("Continue reading") : t("Start reading")}
@@ -194,8 +226,9 @@ function ShelfBook({ title, author, cover, percent, spacious, onOpen, onDelete, 
         onClick={() => {
           if (menuPosition) { setMenuPosition(null); return }
           const rect = menuButton.current!.getBoundingClientRect()
-          setMenuPosition({ left: Math.max(8, Math.min(window.innerWidth - 180, rect.right - 172)),
-            top: rect.bottom + 100 <= window.innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - 100) })
+          const menuHeight = cloudBook ? 152 : 104
+          setMenuPosition({ left: Math.max(8, Math.min(window.innerWidth - 188, rect.right - 180)),
+            top: rect.bottom + menuHeight <= window.innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - menuHeight) })
         }}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" />
@@ -208,7 +241,21 @@ function ShelfBook({ title, author, cover, percent, spacious, onOpen, onDelete, 
             onClick={() => { setMenuPosition(null); onInfo(menuButton.current!) }}>
             <Icon.library size={16} /> <span>{t("书籍信息")}</span>
           </button>
+          {cloudBook && offlineState !== 'cached' && (
+            <button type="button" role="menuitem" className="shelf-book-menu-offline"
+              disabled={!online || offlineState === 'downloading'}
+              onClick={() => { setMenuPosition(null); onDownloadOffline() }}>
+              <Icon.download size={16} /> <span>{offlineState === 'downloading' ? t("离线缓存中…") : t("离线保存")}</span>
+            </button>
+          )}
+          {cloudBook && offlineState === 'cached' && (
+            <button type="button" role="menuitem" className="shelf-book-menu-offline"
+              onClick={() => { setMenuPosition(null); onRemoveOffline() }}>
+              <Icon.checkCircle size={16} /> <span>{t("移除离线缓存")}</span>
+            </button>
+          )}
           <button type="button" role="menuitem" className="shelf-book-menu-delete"
+            disabled={cloudBook && !online}
             onClick={() => { setMenuPosition(null); onDelete() }}>
             <Icon.trash size={16} /> <span>{t("Delete book")}</span>
           </button>
@@ -249,7 +296,25 @@ function DeleteBookDialog({ title, busy, error, onCancel, onConfirm }: {
  * Adding an EPUB still opens sign-in unless this session may import.
  */
 export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
-  const { library, current, loading, error, session, openFromLibrary, removeBook, desk } = useReader()
+  const {
+    library,
+    current,
+    loading,
+    error,
+    session,
+    online,
+    offlineBooks,
+    offlineDownloads,
+    bulkOfflineDownloading,
+    pendingSyncCount,
+    openFromLibrary,
+    removeBook,
+    downloadBookOffline,
+    removeBookOffline,
+    downloadAllOffline,
+    cancelOfflineDownloads,
+    desk,
+  } = useReader()
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(SHELF_BATCH)
   const [layout, setLayout] = useState<'compact' | 'spacious'>(() => {
@@ -304,6 +369,9 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     normalizedQuery.split(' ').filter(Boolean).every(term => searchText(`${sample.title} ${sample.author} ${t(sample.label)}`).includes(term)),
   ) : []
   const canAdd = session.status === 'user' && canImportBook()
+  const isCloud = session.status === 'user' && getStorageMode() === 'api'
+  const cloudBooks = isCloud ? library.filter((b) => !isLocalBookId(b.id)) : []
+  const cachedCloudCount = cloudBooks.filter((b) => Boolean(offlineBooks[b.id])).length
   const pale = DESK_SURFACES.find((s) => s.id === desk)?.pale
 
   return (
@@ -346,6 +414,47 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             {normalizedQuery ? t('{0} of {1} books', matches.length, library.length) : t(library.length === 1 ? '{0} book' : '{0} books', library.length)}
           </p>
           {!canAdd && <p className="note">{t("Sign in to add a book.")}</p>}
+          {isCloud && (
+            <div className="shelf-offline-bar">
+              {!online && (
+                <span className="shelf-offline-pill" role="status">
+                  <Icon.cloudOff size={13} />
+                  <span>{pendingSyncCount > 0 ? t("离线模式 · {0} 项待同步", pendingSyncCount) : t("离线模式")}</span>
+                </span>
+              )}
+              {online && pendingSyncCount > 0 && (
+                <span className="shelf-offline-pending" role="status">{t("{0} 项待同步", pendingSyncCount)}</span>
+              )}
+              {cloudBooks.length > 0 && (
+                bulkOfflineDownloading ? (
+                  <span className="shelf-offline-progress" role="status">
+                    <span>{t("正在离线缓存 ({0}/{1})", cachedCloudCount, cloudBooks.length)}</span>
+                    <button type="button" className="shelf-offline-btn" onClick={() => cancelOfflineDownloads()}>{t("Cancel")}</button>
+                  </span>
+                ) : cachedCloudCount < cloudBooks.length ? (
+                  online ? (
+                    <button
+                      type="button"
+                      className="shelf-offline-btn"
+                      data-offline-download-all
+                      title={t("将书架上未缓存的云端书籍下载到本机，断网也可阅读")}
+                      onClick={() => void downloadAllOffline()}
+                    >
+                      <Icon.download size={13} />
+                      <span>{t("全部离线缓存 ({0}/{1})", cachedCloudCount, cloudBooks.length)}</span>
+                    </button>
+                  ) : (
+                    <span className="shelf-offline-ready">{t("已离线缓存 {0}/{1}", cachedCloudCount, cloudBooks.length)}</span>
+                  )
+                ) : (
+                  <span className="shelf-offline-ready">
+                    <Icon.checkCircle size={13} />
+                    <span>{t("已全部离线缓存")}</span>
+                  </span>
+                )
+              )}
+            </div>
+          )}
         </div>
         </>}
         {error && (
@@ -356,19 +465,36 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
         <div ref={listRef} className="shelf-list" role="region" aria-label={t("Books")} tabIndex={0}>
           {showSamples ? <ShelfSamples /> : matches.length ? (
             <ul className="shelf-books">
-              {matches.slice(0, limit).map((b) => (
-                <ShelfBook
-                  key={b.id}
-                  title={b.title || t("Untitled")}
-                  author={b.author?.trim()}
-                  cover={b.coverDataUrl}
-                  percent={b.lastPercent}
-                  spacious={layout === 'spacious'}
-                  onOpen={() => void openFromLibrary(b.id)}
-                  onInfo={anchor => setInfoTarget({ id: b.id, owner, anchor })}
-                  onDelete={() => { setDeleteError(null); setDeleteTarget({ id: b.id, title: b.title || t("Untitled") }) }}
-                />
-              ))}
+              {matches.slice(0, limit).map((b) => {
+                const cloudBook = isCloud && !isLocalBookId(b.id)
+                const offlineState: BookOfflineState = !cloudBook
+                  ? 'none'
+                  : offlineDownloads[b.id]
+                    ? 'downloading'
+                    : offlineBooks[b.id]
+                      ? 'cached'
+                      : !online
+                        ? 'unavailable'
+                        : 'none'
+                return (
+                  <ShelfBook
+                    key={b.id}
+                    title={b.title || t("Untitled")}
+                    author={b.author?.trim()}
+                    cover={b.coverDataUrl}
+                    percent={b.lastPercent}
+                    spacious={layout === 'spacious'}
+                    cloudBook={cloudBook}
+                    online={online}
+                    offlineState={offlineState}
+                    onOpen={() => void openFromLibrary(b.id)}
+                    onInfo={anchor => setInfoTarget({ id: b.id, owner, anchor })}
+                    onDownloadOffline={() => void downloadBookOffline(b.id)}
+                    onRemoveOffline={() => void removeBookOffline(b.id)}
+                    onDelete={() => { setDeleteError(null); setDeleteTarget({ id: b.id, title: b.title || t("Untitled") }) }}
+                  />
+                )
+              })}
             </ul>
           ) : (
             <div className="shelf-empty">

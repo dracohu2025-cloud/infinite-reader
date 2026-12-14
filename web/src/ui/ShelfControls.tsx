@@ -10,7 +10,7 @@ import { Icon } from './icons'
 
 /** One compact home for shelf actions; only one dropdown opens at a time. */
 export function ShelfControls({ onOpenCosts }: { onOpenCosts?: () => void }) {
-  const { desk, setDesk, session, openBlob, setShowLogin } = useReader()
+  const { desk, setDesk, session, online, openBlob, setShowLogin, say } = useReader()
   const guest = session.status === 'local' || session.status === 'checking'
   const [open, setOpen] = useState<'account' | 'theme' | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -85,6 +85,10 @@ export function ShelfControls({ onOpenCosts }: { onOpenCosts?: () => void }) {
           setOpen(null)
           if (!canImportBook()) {
             void setShowLogin(true)
+            return
+          }
+          if (!online) {
+            say(t("当前处于离线状态，联网后才能上传新书。"))
             return
           }
           fileInput.current?.click()

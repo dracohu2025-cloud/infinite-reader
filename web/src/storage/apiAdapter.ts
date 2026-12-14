@@ -1,7 +1,8 @@
-import { getStorageMode } from './mode'
-import { AnnotationSaveStateStore } from './annotationSaveState'
-import { noteFontIdOf } from '../book/noteFontCatalog'
-import { api, ApiError, bodyBytes, jsonBody, KEEPALIVE_BUDGET, sendKeepalive, toApiError } from '../api/http'
+import { t } from '../i18n/runtime.ts'
+import { getStorageMode } from './mode.ts'
+import { AnnotationSaveStateStore } from './annotationSaveState.ts'
+import { noteFontIdOf } from '../book/noteFontCatalog.ts'
+import { api, ApiError, bodyBytes, jsonBody, KEEPALIVE_BUDGET, sendKeepalive, toApiError } from '../api/http.ts'
 import {
     MARK_COLORS,
     NOTE_TEXT_COLORS,
@@ -10,11 +11,13 @@ import {
     type Annotation,
     type MarkColor,
     type MarkKind
-} from '../book/annotations'
-import { noteTagsFromAnchor, noteWireAnchor } from '../book/noteTags'
-import type { BookMeta } from '../book/types'
-import type { StorageAdapter } from './adapter'
-import { Outbox, type OutboxEntry } from './outbox'
+} from '../book/annotations.ts'
+import { noteTagsFromAnchor, noteWireAnchor } from '../book/noteTags.ts'
+import type { BookMeta } from '../book/types.ts'
+import type { StorageAdapter } from './adapter.ts'
+import { cloudOfflineCache, type CloudOfflineCache, type OfflineBookInfo } from './offlineCache.ts'
+import { isBrowserOnline } from './offlineSession.ts'
+import { Outbox, type OutboxEntry } from './outbox.ts'
 
 /* ---- wire types (worker/API.md) ---- */
 
@@ -64,6 +67,16 @@ const enc = encodeURIComponent
 const FLUSH_MS = 350
 /** debounce for creating an annotation / note: send almost immediately so a quick reload loses nothing */
 const FLUSH_CREATE_MS = 40
+const MAX_CACHED_COVER_BYTES = 512 * 1024
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read cover blob'))
+    reader.readAsDataURL(blob)
+  })
+}
 
 function nearestColor(c: string): MarkColor {
   if (c in MARK_COLORS) return c as MarkColor
@@ -179,7 +192,9 @@ export class ApiAdapter implements StorageAdapter {
   private pending = new Map<string, Pending>()
   private chains = new Map<string, Promise<void>>()
   private progressTimer = 0
-  private progressPatch: { id: string; leaf?: number; percent?: number } | null = null
+  private progressPatch: { id: string; leaf?: number; percent?: number; updatedAt: number } | null = null
+  private userId: string | null = null
+  private readonly offlineCache: CloudOfflineCache
 
   private readonly listeners = new AbortController()
   private readonly outbox = new Outbox()
@@ -187,7 +202,8 @@ export class ApiAdapter implements StorageAdapter {
   private dispatched = new Map<string, number>()
   private replaying: Promise<void> | null = null
 
-  constructor() {
+  constructor(offlineCache: CloudOfflineCache = cloudOfflineCache) {
+    this.offlineCache = offlineCache
     if (typeof window !== 'undefined') {
       const { signal } = this.listeners
       // pagehide alone is not reliable (and does not fire on every desktop close/reload path), so cover all of them.
@@ -208,6 +224,36 @@ export class ApiAdapter implements StorageAdapter {
     }
   }
 
+  setUserId(userId: string | null) {
+    this.userId = userId
+  }
+
+  getUserId(): string | null {
+    return this.userId
+  }
+
+  get cache(): CloudOfflineCache {
+    return this.offlineCache
+  }
+
+  subscribePendingSync(listener: () => void): () => void {
+    const a = this.outbox.subscribe(listener)
+    const b = this.offlineCache.subscribe(listener)
+    return () => { a(); b() }
+  }
+
+  async pendingSyncCount(): Promise<number> {
+    await this.outbox.ready
+    const progress = this.userId ? (await this.offlineCache.listPendingProgress(this.userId)).length : 0
+    return this.outbox.size() + progress
+  }
+
+  async clearUserOfflineCache(userId?: string | null): Promise<void> {
+    const target = userId ?? this.userId
+    if (!target) return
+    await this.offlineCache.clearUser(target).catch(() => undefined)
+  }
+
   dispose() {
     this.listeners.abort()
   }
@@ -215,25 +261,132 @@ export class ApiAdapter implements StorageAdapter {
   /* ----------------------------- books ----------------------------- */
 
   async listBooks() {
-    const { books } = await api<{ books: BookSummary[] }>('/books')
-    void this.replay().catch(() => undefined)
-    return books.map(fromServerBook)
+    const uid = this.userId
+    if (!isBrowserOnline() && uid && (await this.offlineCache.hasLibrarySnapshot(uid))) {
+      return this.offlineCache.listBooks(uid)
+    }
+    try {
+      const { books } = await api<{ books: BookSummary[] }>('/books')
+      void this.replay().catch(() => undefined)
+      const mapped = books.map(fromServerBook)
+      if (!uid) return mapped
+      const [pending, covers] = await Promise.all([
+        this.offlineCache.listPendingProgress(uid),
+        this.offlineCache.listCovers(uid),
+      ])
+      const pendingById = new Map(pending.map((p) => [p.bookId, p]))
+      const merged = mapped.map((book) => {
+        const p = pendingById.get(book.id)
+        const cachedCover = covers.get(book.id)
+        return {
+          ...book,
+          ...(cachedCover ? { coverDataUrl: cachedCover } : {}),
+          ...(p && p.updatedAt >= (book.lastReadAt ?? 0)
+            ? {
+                ...(p.leaf !== undefined ? { lastLeaf: p.leaf } : {}),
+                ...(p.percent !== undefined ? { lastPercent: p.percent } : {}),
+                lastReadAt: p.updatedAt,
+              }
+            : {}),
+        }
+      })
+      void this.offlineCache.replaceLibrary(uid, mapped).catch(() => undefined)
+      return merged
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0 && uid && (await this.offlineCache.hasLibrarySnapshot(uid))) {
+        return this.offlineCache.listBooks(uid)
+      }
+      throw err
+    }
   }
 
   async getBookFile(id: string) {
-    const res = await fetch(`/api/books/${enc(id)}/file`, { credentials: 'include' })
+    const uid = this.userId
+    if (uid) {
+      const cached = await this.offlineCache.getBookFile(uid, id)
+      if (cached) return cached
+    }
+    if (!isBrowserOnline()) {
+      throw new ApiError(0, 'offline_not_cached', t("当前处于离线状态，这本书尚未缓存到本地。"))
+    }
+    let res: Response
+    try {
+      res = await fetch(`/api/books/${enc(id)}/file`, { credentials: 'include' })
+    } catch (err) {
+      throw new ApiError(0, 'network', err instanceof Error ? err.message : t('Network error'))
+    }
     if (res.status === 404) return null
     if (!res.ok) throw await toApiError(res)
-    return res.blob()
+    const blob = await res.blob()
+    if (uid) {
+      void this.offlineCache.putBookFile(uid, id, blob, 'auto').catch(() => undefined)
+      void this.cacheBookCover(uid, id).catch(() => undefined)
+    }
+    return blob
+  }
+
+  /** Fetch and store a book's cover thumbnail as a compact data URL for offline shelf rendering. */
+  async cacheBookCover(userId: string, id: string, signal?: AbortSignal): Promise<void> {
+    if (await this.offlineCache.getCover(userId, id)) return
+    const res = await fetch(`/api/books/${enc(id)}/cover`, { credentials: 'include', signal })
+    if (!res.ok) return
+    const blob = await res.blob()
+    if (!blob.size || blob.size > MAX_CACHED_COVER_BYTES) return
+    const dataUrl = await blobToDataUrl(blob)
+    if (dataUrl.startsWith('data:image/')) {
+      await this.offlineCache.putCover(userId, id, dataUrl)
+    }
+  }
+
+  /** Explicitly pin a cloud book (EPUB, cover, annotations snapshot) into user-scoped offline storage. */
+  async downloadBookForOffline(
+    id: string,
+    opts?: { hasCover?: boolean; signal?: AbortSignal; onStage?: (stage: 'file' | 'annotations') => void },
+  ): Promise<{ blob: Blob; annotations: Annotation[]; info: OfflineBookInfo }> {
+    const uid = this.userId
+    if (!uid) throw new Error(t("请先登录后再离线保存云端书籍。"))
+    if (!isBrowserOnline()) throw new ApiError(0, 'offline', t("当前处于离线状态，联网后才能下载离线副本。"))
+
+    opts?.onStage?.('file')
+    let blob = await this.offlineCache.getBookFile(uid, id)
+    if (!blob) {
+      let res: Response
+      try {
+        res = await fetch(`/api/books/${enc(id)}/file`, { credentials: 'include', signal: opts?.signal })
+      } catch (err) {
+        if (opts?.signal?.aborted) throw err
+        throw new ApiError(0, 'network', err instanceof Error ? err.message : t('Network error'))
+      }
+      if (!res.ok) throw await toApiError(res)
+      blob = await res.blob()
+    }
+    const info = await this.offlineCache.putBookFile(uid, id, blob, 'pinned')
+    if (opts?.hasCover !== false) {
+      await this.cacheBookCover(uid, id, opts?.signal).catch(() => undefined)
+    }
+    opts?.onStage?.('annotations')
+    const annotations = await this.listAnnotations(id)
+    return { blob, annotations, info }
   }
 
   async saveBook(meta: BookMeta, file: Blob) {
+    if (!isBrowserOnline()) {
+      throw new ApiError(0, 'offline', t("当前处于离线状态，联网后才能上传新书。"))
+    }
     const form = new FormData()
     form.append('file', file, meta.filename || meta.title + '.epub')
     form.append('title', meta.title)
     const { book } = await api<{ book: BookSummary }>('/books', { method: 'POST', body: form })
     const out = fromServerBook(book)
-    return { ...out, coverDataUrl: out.coverDataUrl ?? meta.coverDataUrl }
+    const result = { ...out, coverDataUrl: out.coverDataUrl ?? meta.coverDataUrl }
+    if (this.userId) {
+      void this.offlineCache.putBookFile(this.userId, out.id, file, 'auto').catch(() => undefined)
+      void this.offlineCache.upsertBookMeta(this.userId, result).catch(() => undefined)
+      if (meta.coverDataUrl?.startsWith('data:image/')) {
+        void this.offlineCache.putCover(this.userId, out.id, meta.coverDataUrl).catch(() => undefined)
+      }
+    }
+    return result
   }
 
   async updateBook(id: string, patch: Partial<BookMeta>) {
@@ -241,12 +394,20 @@ export class ApiAdapter implements StorageAdapter {
       await api(`/books/${enc(id)}`, { method: 'PATCH', body: jsonBody({ title: patch.title, author: patch.author }) })
     }
     if (patch.lastLeaf !== undefined || patch.lastPercent !== undefined) {
+      const updatedAt = patch.lastReadAt ?? Date.now()
+      if (this.userId) {
+        void this.offlineCache.putPendingProgress(this.userId, id, {
+          leaf: patch.lastLeaf,
+          percent: patch.lastPercent,
+          updatedAt,
+        }).catch(() => undefined)
+      }
       if (this.progressPatch && this.progressPatch.id !== id) {
         window.clearTimeout(this.progressTimer)
         void this.flushProgress()
       }
       const same = this.progressPatch?.id === id ? this.progressPatch : undefined
-      this.progressPatch = { id, leaf: patch.lastLeaf ?? same?.leaf, percent: patch.lastPercent ?? same?.percent }
+      this.progressPatch = { id, leaf: patch.lastLeaf ?? same?.leaf, percent: patch.lastPercent ?? same?.percent, updatedAt }
       window.clearTimeout(this.progressTimer)
       this.progressTimer = window.setTimeout(() => void this.flushProgress(), 700)
     }
@@ -256,17 +417,24 @@ export class ApiAdapter implements StorageAdapter {
     const p = this.progressPatch
     this.progressPatch = null
     if (!p) return
+    if (!isBrowserOnline()) return
     const body: Record<string, unknown> = {}
     if (p.leaf !== undefined) body.location = { leaf: p.leaf }
     if (p.percent !== undefined) body.percent = Math.max(0, Math.min(100, p.percent))
     try {
       await api(`/books/${enc(p.id)}/progress`, { method: 'PUT', body: jsonBody(body) })
+      if (this.userId) {
+        await this.offlineCache.removePendingProgress(this.userId, p.id, p.updatedAt).catch(() => undefined)
+      }
     } catch (e) {
-      this.report(e)
+      if (!(e instanceof ApiError && e.status === 0 && !isBrowserOnline())) this.report(e)
     }
   }
 
   async deleteBook(id: string) {
+    if (!isBrowserOnline()) {
+      throw new ApiError(0, 'offline', t("当前处于离线状态，联网后才能删除云端书籍。"))
+    }
     await api(`/books/${enc(id)}`, { method: 'DELETE' })
     await this.outbox.ready
     for (const [key, entry] of this.pending) {
@@ -282,33 +450,62 @@ export class ApiAdapter implements StorageAdapter {
       window.clearTimeout(this.progressTimer)
       this.progressPatch = null
     }
+    if (this.userId) {
+      await this.offlineCache.deleteBook(this.userId, id).catch(() => undefined)
+    }
   }
 
   /* --------------------------- annotations --------------------------- */
 
-  async listAnnotations(bookId: string) {
-    await this.replay(bookId).catch(() => undefined)
-    const [a, n] = await Promise.all([
-      api<{ annotations: ServerAnnotation[] }>(`/books/${enc(bookId)}/annotations`),
-      api<{ notes: ServerNote[] }>(`/books/${enc(bookId)}/notes`),
-    ])
-    const notes = new Map<string, ServerNote>()
-    for (const note of n.notes) {
-      this.knownNote.add(note.id)
-      if (note.annotationId) notes.set(note.annotationId, note)
-    }
-    const out: Annotation[] = []
-    for (const ann of a.annotations) {
+  private async loadCachedAnnotations(bookId: string): Promise<Annotation[]> {
+    const uid = this.userId
+    if (!uid) return this.overlayOutbox(bookId, [])
+    await this.outbox.ready
+    const cached = await this.offlineCache.getAnnotations(uid, bookId)
+    for (const ann of cached) {
       this.knownAnn.add(ann.id)
-      const note = notes.get(ann.id) ?? (ann.noteId ? n.notes.find((x) => x.id === ann.noteId) : undefined)
-      const mapped = fromServerAnnotation(ann, note)
-      if (mapped) {
-        out.push(mapped)
-        this.lastSent.set(ann.id, this.signature(mapped))
-        this.lastStyle.set(ann.id, mapped.kind + '|' + mapped.color)
-      }
+      if (ann.note) this.knownNote.add(noteIdFor(ann.id))
+      this.lastSent.set(ann.id, this.signature(ann))
+      this.lastStyle.set(ann.id, ann.kind + '|' + ann.color)
     }
-    return this.overlayOutbox(bookId, out)
+    return this.overlayOutbox(bookId, cached)
+  }
+
+  async listAnnotations(bookId: string) {
+    const uid = this.userId
+    if (!isBrowserOnline() && uid) {
+      return this.loadCachedAnnotations(bookId)
+    }
+    await this.replay(bookId).catch(() => undefined)
+    try {
+      const [a, n] = await Promise.all([
+        api<{ annotations: ServerAnnotation[] }>(`/books/${enc(bookId)}/annotations`),
+        api<{ notes: ServerNote[] }>(`/books/${enc(bookId)}/notes`),
+      ])
+      const notes = new Map<string, ServerNote>()
+      for (const note of n.notes) {
+        this.knownNote.add(note.id)
+        if (note.annotationId) notes.set(note.annotationId, note)
+      }
+      const out: Annotation[] = []
+      for (const ann of a.annotations) {
+        this.knownAnn.add(ann.id)
+        const note = notes.get(ann.id) ?? (ann.noteId ? n.notes.find((x) => x.id === ann.noteId) : undefined)
+        const mapped = fromServerAnnotation(ann, note)
+        if (mapped) {
+          out.push(mapped)
+          this.lastSent.set(ann.id, this.signature(mapped))
+          this.lastStyle.set(ann.id, mapped.kind + '|' + mapped.color)
+        }
+      }
+      if (uid) void this.offlineCache.putAnnotations(uid, bookId, out).catch(() => undefined)
+      return this.overlayOutbox(bookId, out)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 0 && uid) {
+        return this.loadCachedAnnotations(bookId)
+      }
+      throw err
+    }
   }
 
   /** writes the server has not acknowledged yet (replay failed / still in flight) win over what the server returned */
@@ -325,7 +522,12 @@ export class ApiAdapter implements StorageAdapter {
     const cur = this.pending.get(a.id)
     if (cur) window.clearTimeout(cur.timer)
     const v = this.outbox.nextVersion()
-    this.outbox.put({ id: a.id, bookId: a.bookId, op: 'put', a, v })
+    const clearNote = !a.note && this.knownNote.has(noteIdFor(a.id))
+    this.outbox.put({ id: a.id, bookId: a.bookId, op: 'put', a, ...(clearNote ? { clearNote: true } : {}), v })
+    if (!isBrowserOnline()) {
+      this.saves.set(a.id, v, 'error')
+      return Promise.resolve()
+    }
     const creating = !this.knownAnn.has(a.id) || (!!a.note && !this.knownNote.has(noteIdFor(a.id)))
     const since = cur?.since ?? Date.now()
     // Flush continuous typing at least every 1.5 seconds; network delivery may take longer.
@@ -344,6 +546,7 @@ export class ApiAdapter implements StorageAdapter {
     }
     const v = this.outbox.nextVersion()
     this.outbox.put({ id, bookId, op: 'delete', v })
+    if (!isBrowserOnline()) return
     try {
       await this.enqueue(id, () => this.performDelete(id, bookId, false))
       this.outbox.remove(id, v)
@@ -431,6 +634,25 @@ export class ApiAdapter implements StorageAdapter {
           else this.report(err)
         }
       }
+      if (!bookId && this.userId) {
+        const uid = this.userId
+        const pendingProgress = await this.offlineCache.listPendingProgress(uid)
+        for (const item of pendingProgress) {
+          const body: Record<string, unknown> = {}
+          if (item.leaf !== undefined) body.location = { leaf: item.leaf }
+          if (item.percent !== undefined) body.percent = Math.max(0, Math.min(100, item.percent))
+          try {
+            await api(`/books/${enc(item.bookId)}/progress`, { method: 'PUT', body: jsonBody(body) })
+            await this.offlineCache.removePendingProgress(uid, item.bookId, item.updatedAt).catch(() => undefined)
+          } catch (err) {
+            if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+              await this.offlineCache.removePendingProgress(uid, item.bookId, item.updatedAt).catch(() => undefined)
+            } else if (err instanceof ApiError && (err.status === 401 || err.status === 0)) {
+              return
+            }
+          }
+        }
+      }
     }
     const p = run().finally(() => {
       if (!bookId) this.replaying = null
@@ -443,6 +665,7 @@ export class ApiAdapter implements StorageAdapter {
     if (e.op === 'delete') return this.performDelete(e.id, e.bookId, true)
     if (e.a) {
       this.lastSent.delete(e.id)
+      if (e.clearNote) this.knownNote.add(noteIdFor(e.id))
       await this.sync(e.a)
     }
   }
