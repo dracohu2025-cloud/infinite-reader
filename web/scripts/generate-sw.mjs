@@ -11,13 +11,16 @@ const manifestPath = path.join(dist, '.vite/manifest.json')
 const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
 const precacheUrls = selectPrecacheUrls(manifest)
 
-// Verify every precache entry actually exists in dist (except /index.html which must also exist).
+// Verify every precache entry actually exists in dist and hash contents so non-hashed icon/manifest edits bust SHELL_CACHE.
+const hasher = crypto.createHash('sha256')
 for (const url of precacheUrls) {
   const filePath = path.join(dist, url.replace(/^\/+/, ''))
-  await fs.access(filePath)
+  const bytes = await fs.readFile(filePath)
+  hasher.update(url).update('\0')
+  if (!url.startsWith('/assets/')) hasher.update(bytes)
 }
 
-const buildHash = crypto.createHash('sha256').update(JSON.stringify(precacheUrls)).digest('hex').slice(0, 12)
+const buildHash = hasher.digest('hex').slice(0, 12)
 const shellCache = `ir-shell-${buildHash}`
 const assetCache = 'ir-assets-v1'
 
@@ -83,7 +86,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL_CACHE);
     await Promise.all(PRECACHE_URLS.map(async (url) => {
-      const reload = url === '/index.html' || url === '/manifest.webmanifest';
+      const reload = !url.startsWith('/assets/');
       const req = new Request(url, reload ? { cache: 'reload' } : undefined);
       const res = await fetch(req);
       if (!res.ok) throw new Error('Precache failed: ' + url + ' (' + res.status + ')');

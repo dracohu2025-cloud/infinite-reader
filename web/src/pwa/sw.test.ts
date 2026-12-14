@@ -106,6 +106,7 @@ test('web app manifest is valid and all declared icons exist in web/public', () 
   assert.equal(manifest.start_url, '/shelf')
   assert.equal(manifest.display, 'standalone')
   assert.ok(manifest.icons.length >= 3)
+  assert.ok(manifest.icons.every((icon) => icon.type === 'image/png'), 'manifest icons should be crisp PNGs so OS launchers do not pick a tiny SVG fallback')
   for (const icon of manifest.icons) {
     const file = path.join(webRoot, 'public', icon.src.replace(/^\/+/, ''))
     assert.ok(fs.existsSync(file), `missing manifest icon: ${icon.src}`)

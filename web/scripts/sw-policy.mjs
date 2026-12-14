@@ -18,6 +18,8 @@ export function selectPrecacheUrls(manifest) {
     '/pwa/icon-192.png',
     '/pwa/icon-512.png',
     '/pwa/apple-touch-icon.png',
+    '/pwa/favicon-64.png',
+    '/pwa/favicon-32.png',
   ])
 
   const visited = new Set()
