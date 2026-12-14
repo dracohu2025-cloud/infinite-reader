@@ -97,3 +97,53 @@ test('resolved definitions leave no pages or gaps, preserve source, and navigate
   assert.ok(annotated.pages.some(p => p.notes?.some(n => n.id === 'reader-note')), 'existing reader note stays visible')
   assert.equal(annotated.pages[annotated.pageForOffset(0, 4)].chapter, 0)
 })
+
+test('multi-run footnote links coalesce into a single badge without shifting offsets', async () => {
+  // Pretty-printed EPUB markup like `<a epub:type="noteref">\n <sup>1</sup>\n</a>` splits into 3 runs
+  // with different `sup` flags that all reference the same Footnote object.
+  const fn1 = { id: '001.xhtml#footnote_1', text: '禁酒法案说明。' }
+  const fn2 = { id: '001.xhtml#footnote_2', text: '另一条相邻脚注。' }
+  const prefix = '但在禁酒令'
+  const suffix = '时代是十分紧俏的饮品。'
+  const text = `${prefix} 1 [2]${suffix}`
+  const book: ParsedBook = {
+    meta: { title: '草坪的复仇', author: '', language: 'zh-CN' },
+    toc: [],
+    getImage: async () => null,
+    chapters: [{
+      index: 0,
+      href: '001.xhtml',
+      title: '草坪的复仇',
+      textLength: text.length,
+      blocks: [{
+        kind: 'p',
+        start: 0,
+        text,
+        runs: [
+          { text: prefix },
+          { text: ' ', footnote: fn1 },
+          { text: '1', footnote: fn1, sup: true },
+          { text: ' ', footnote: fn1 },
+          { text: '[', footnote: fn2 },
+          { text: '2', footnote: fn2, bold: true, sup: true },
+          { text: ']', footnote: fn2 },
+          { text: suffix },
+        ],
+      }],
+    }],
+  }
+  const pag = await paginate(book, { ...DEFAULT_LAYOUT, pageW: 400, pageH: 600 })
+  const words = pag.pages.flatMap((p) => p.lines.flatMap((l) => l.words))
+  const badges = words.filter((w) => w.footnote)
+  assert.equal(badges.length, 2, 'each footnote link must render exactly one badge regardless of nested runs')
+  assert.equal(badges[0].footnote, fn1)
+  assert.equal(badges[0].text, ' 1 ')
+  assert.equal(badges[0].s, prefix.length)
+  assert.equal(badges[0].e, prefix.length + 3)
+  assert.equal(badges[1].footnote, fn2)
+  assert.equal(badges[1].text, '[2]')
+  assert.equal(badges[1].s, prefix.length + 3)
+  assert.equal(badges[1].e, prefix.length + 6)
+  const firstAfter = words.find((w) => w.text === '时')
+  assert.equal(firstAfter?.s, prefix.length + 6, 'offsets after coalesced footnote runs must remain unchanged')
+})

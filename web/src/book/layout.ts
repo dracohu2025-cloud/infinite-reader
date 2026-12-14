@@ -304,11 +304,19 @@ function tokenize(b: Block, st: BlockStyle, cfg: LayoutConfig, avail: number, cj
   let offset = b.start
   const baseItalic = st.italic
   const isCjkCh = (ch: string) => CJK_RE.test(ch) || (cjkBlock && CJK_QUOTES.test(ch))
-  for (const run of b.runs) {
+  for (let runIndex = 0; runIndex < b.runs.length; runIndex++) {
+    const run = b.runs[runIndex]
     if (run.footnote) {
+      // One footnote link can span multiple styled or whitespace-indented runs (e.g. `<a>\n <sup>1</sup>\n</a>`).
+      // Coalesce consecutive runs from the same link into one badge while preserving exact character offsets.
+      const footnote = run.footnote
+      let text = run.text
+      while (runIndex + 1 < b.runs.length && b.runs[runIndex + 1].footnote === footnote) {
+        text += b.runs[++runIndex].text
+      }
       const size = st.size * 0.82
-      tokens.push({ text: run.text, footnote: run.footnote, w: size + 4, font: fontString(cfg, size, {}), s: offset, e: offset + run.text.length, space: false, spaceW: 0, size, breakAfter: true, cjk: true, gap: 0, hang: false })
-      offset += run.text.length
+      tokens.push({ text, footnote, w: size + 4, font: fontString(cfg, size, {}), s: offset, e: offset + text.length, space: false, spaceW: 0, size, breakAfter: true, cjk: true, gap: 0, hang: false })
+      offset += text.length
       continue
     }
     if ((run as NoteRun).anchor) {
