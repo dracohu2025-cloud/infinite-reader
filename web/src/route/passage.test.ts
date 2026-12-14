@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { passageFromHash, pathForPassage, validatePassage } from './passage.ts'
+import { citationFromHash, passageFromHash, pathForCrossBookCitation, pathForPassage, validatePassage } from './passage.ts'
 
 test('passage links encode chapter offsets independently of page size', () => {
   const loc = { chapter: 3, start: 120, end: 680 }
@@ -26,4 +26,29 @@ test('links are bounded to the loaded book and never point past chapter text', (
     { chapter: 0, start: 10, end: 9 },
   ]) assert.equal(validatePassage(loc, chapters), null)
   assert.deepEqual(validatePassage({ chapter: 1, start: 0, end: 50 }, chapters), { chapter: 1, start: 0, end: 1 })
+})
+
+test('cross-book citation links round-trip chapterHref and snippet and reject unsafe book IDs', () => {
+  const url = pathForCrossBookCitation('405a9172-cdfc-4773-9dd5-2e07eb2af3f7', {
+    chapterIndex: 4,
+    chapterHref: 'OEBPS/Text/001.xhtml',
+    charStart: 120,
+    charEnd: 360,
+    snippet: '但在禁酒令时代是十分紧俏的饮品。',
+  })
+  assert.ok(url?.startsWith('/book/405a9172-cdfc-4773-9dd5-2e07eb2af3f7#cite='))
+  const parsed = citationFromHash(new URL(url!, 'https://reader.example').hash)
+  assert.deepEqual(parsed, {
+    chapterIndex: 4,
+    chapterHref: 'OEBPS/Text/001.xhtml',
+    charStart: 120,
+    charEnd: 360,
+    snippet: '但在禁酒令时代是十分紧俏的饮品。',
+  })
+  for (const badId of ['', '../etc', 'javascript:alert(1)', 'book/nested', 'has space']) {
+    assert.equal(pathForCrossBookCitation(badId, { chapterIndex: 0, chapterHref: null, charStart: 0, charEnd: 10, snippet: '' }), null)
+  }
+  for (const badHash of ['', '#passage=0:0:1', '#cite=c=-1&s=0&e=1', '#cite=c=0&s=10&e=10', '#cite=c=abc&s=0&e=5']) {
+    assert.equal(citationFromHash(badHash), null, badHash)
+  }
 })

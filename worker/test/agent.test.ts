@@ -387,7 +387,7 @@ describe("Pi reader harness", () => {
     const { client, bookId } = await setup();
     restore = mockFetch({ "https://llm.test/chat/completions": async req => {
       const body = await req.json() as any;
-      expect(body.tools.map((t: any) => t.function.name)).toEqual(["get_book_outline", "search_book", "read_book_passage"]);
+      expect(body.tools.map((t: any) => t.function.name)).toEqual(["list_shelf_books", "search_shelf", "get_book_outline", "search_book", "read_book_passage"]);
       expect(body.stream_options.include_usage).toBe(true);
       expect(JSON.parse(body.messages.at(-1).content).readingPosition).toEqual({ epubSectionIndex: 3, characterOffset: 0, chapterTitle: "Chapter Two", chapterHref: "OEBPS/text/ch2.xhtml" });
       return sseStream(["Hello! ", "How can I help?"]);

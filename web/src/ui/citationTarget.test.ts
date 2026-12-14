@@ -3,7 +3,8 @@ import test from 'node:test'
 import type { Citation } from '../api/ask'
 import { webSourceUrl } from '../../../shared/citations.ts'
 import type { Chapter } from '../book/types'
-import { citationLocator } from './citationTarget.ts'
+import { pathForCrossBookCitation } from '../route/passage.ts'
+import { citationLocator, resolveHashLocator } from './citationTarget.ts'
 
 function chapter(href: string, text: string): Chapter {
   return { index: 0, href, title: href, textLength: text.length, blocks: [{ kind: 'p', runs: [{ text }], text, start: 0 }] }
@@ -42,4 +43,17 @@ test('encoded chapter paths, image-only chapters, and legacy offsets remain navi
   assert.deepEqual(citationLocator({ ...source, chapterHref: 'OEBPS/%E5%B0%81%E9%9D%A2.xhtml#cover' }, chapters), { chapter: 0, start: 0, end: 1 })
   assert.deepEqual(citationLocator({ ...source, chapterHref: null, chapterIndex: 1, charStart: 5, charEnd: 10, snippet: '' }, chapters), { chapter: 1, start: 5, end: 10 })
   assert.equal(citationLocator({ ...source, chapterHref: null, chapterIndex: 9 }, chapters), null)
+})
+
+test('cross-book citations never resolve onto current book chapters, and #cite hashes resolve exact offsets in target book', () => {
+  const chapters = [chapter('OEBPS/cover.xhtml', ''), chapter('OEBPS/preface.xhtml', `Intro.\n${source.snippet}\nEnd.`)]
+  const otherBookCitation: Citation = { ...source, bookId: 'other-book-id', bookTitle: 'Other Book' }
+  assert.equal(citationLocator(otherBookCitation, chapters, 'current-book-id'), null)
+  assert.ok(citationLocator(otherBookCitation, chapters, 'other-book-id'))
+
+  const url = pathForCrossBookCitation('other-book-id', otherBookCitation)!
+  const hash = new URL(url, 'https://reader.example').hash
+  const resolved = resolveHashLocator(hash, chapters)
+  assert.deepEqual(resolved, { chapter: 1, start: 'Intro.\n'.length, end: 'Intro.\n'.length + source.snippet.length })
+  assert.deepEqual(resolveHashLocator('#passage=1:0:5', chapters), { chapter: 1, start: 0, end: 5 })
 })

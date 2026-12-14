@@ -27,7 +27,7 @@ import type { BookMeta, ParsedBook } from '../book/types'
 import type { ReaderScene } from '../engine/scene'
 import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, TILT_MAX, TILT_MIN, type DeskId, type EndpaperId } from '../settings'
 import { BOOK_UNAVAILABLE, bookIdFromPath } from '../route/bookPath'
-import { passageFromHash, validatePassage } from '../route/passage'
+import { resolveHashLocator } from '../ui/citationTarget'
 import { runHistoryNav } from '../route/historyLock'
 import {
   clearCloudOfflineCache,
@@ -975,8 +975,7 @@ export const useReader = create<ReaderState>((set, get) => ({
         } catch { /* Ignore missing, stale or malformed device-local progress. */ }
         prepared.loaded = { ...prepared.loaded, progressPag: desktop, pag }
       }
-      const requestedPassage = bookIdFromPath(location.pathname) === id ? passageFromHash(location.hash) : null
-      const initialPassage = requestedPassage && validatePassage(requestedPassage, prepared.parsed.chapters)
+      const initialPassage = bookIdFromPath(location.pathname) === id ? resolveHashLocator(location.hash, prepared.parsed.chapters) : null
       if (initialPassage) {
         turned = scene.pageToLeafTurned(prepared.loaded.pag.pageForOffset(initialPassage.chapter, initialPassage.start))
       }

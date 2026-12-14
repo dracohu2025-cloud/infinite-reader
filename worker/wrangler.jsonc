@@ -31,7 +31,10 @@
     }
   ],
   "r2_buckets": [{ "binding": "BOOKS", "bucket_name": "reader-books" }],
-  "vectorize": [{ "binding": "VECTORIZE", "index_name": "reader-chunks" }],
+  "vectorize": [
+    { "binding": "VECTORIZE", "index_name": "reader-chunks" },
+    { "binding": "SHELF_VECTORIZE", "index_name": "reader-shelf-chunks" }
+  ],
   "ai": { "binding": "AI" },
   "send_email": [{ "name": "EMAIL" }],
   "queues": {

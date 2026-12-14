@@ -10,6 +10,7 @@ import { LIMITS, READER_PROMPT, messageIds, sse, userPrompt, type AskRequest, ty
 import { requestsWebSearch } from './searchIntent';
 import type { WebSource } from './webSearch';
 import type { RetrievedChunk } from "../rag";
+import { enqueueUnsyncedShelfBooks } from "../pipeline";
 import { newId, sha256Hex, HttpError } from "../lib/util";
 import { requireCredits } from "../lib/billing";
 import { visibleAnswer } from "../../../shared/agentText";
@@ -41,6 +42,9 @@ export class ReaderAgent extends DurableObject<Env> {
         reserveWebSearch: (query: string) => this.reserveWebSearch(query),
         webSources: (sources: WebSource[]) => this.webSources(sources),
         retrieval: (retrieval: Operation["retrieval"]) => this.update(op => { op.retrieval = retrieval; }),
+        syncShelf: (userId: string) => {
+          this.ctx.waitUntil(enqueueUnsyncedShelfBooks(this.env, this.ctx, userId).catch(() => undefined));
+        },
         modelFailure: (code: string) => this.update(op => { op.errorCode = code; }),
       };
       const registry = createRegistry();
@@ -89,7 +93,7 @@ export class ReaderAgent extends DurableObject<Env> {
   }
   private async reserve(kind: "modelCalls" | "toolCalls", summary = false, toolName?: string) {
     const scope = await this.authorized();
-    if (kind === "modelCalls" || (kind === "toolCalls" && toolName === "search_book")) {
+    if (kind === "modelCalls" || (kind === "toolCalls" && (toolName === "search_book" || toolName === "search_shelf"))) {
       const feature = kind === "modelCalls" ? (summary ? "ask_summary" : "ask") : "retrieval_embedding";
       try {
         await requireCredits(this.env, { id: scope.userId }, feature, { minCredits: 0.001 });
@@ -121,7 +125,7 @@ export class ReaderAgent extends DurableObject<Env> {
         const key = `source:${c.id}:${c.charStart}:${c.charEnd}`;
         let citation = await tx.get<BookCitation>(key);
         if (!citation) {
-          citation = { n: ++count, chunkId: c.id, ordinal: c.ordinal, chapterIndex: c.chapterIndex, chapterTitle: c.chapterTitle, chapterHref: c.chapterHref, charStart: c.charStart, charEnd: c.charEnd, snippet: c.text.slice(0, 240), score: c.score };
+          citation = { n: ++count, bookId: c.bookId, bookTitle: c.bookTitle, chunkId: c.id, ordinal: c.ordinal, chapterIndex: c.chapterIndex, chapterTitle: c.chapterTitle, chapterHref: c.chapterHref, charStart: c.charStart, charEnd: c.charEnd, snippet: c.text.slice(0, 240), score: c.score };
           await tx.put({ [key]: citation, [`citation:${citation.n}`]: citation });
         }
         if (!op.citationIds.includes(citation.n)) op.citationIds.push(citation.n);

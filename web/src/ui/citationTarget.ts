@@ -1,7 +1,7 @@
-import type { Citation } from '../api/ask'
+import type { BookCitation, Citation } from '../api/ask'
 import type { Locator } from '../book/annotations'
 import type { Chapter } from '../book/types'
-import { validatePassage } from '../route/passage.ts'
+import { citationFromHash, passageFromHash, validatePassage } from '../route/passage.ts'
 
 function chapterPath(href: string): string {
   const path = href.split('#')[0]
@@ -19,9 +19,14 @@ function compact(text: string) {
   return { value, offsets }
 }
 
+export function isSameBookCitation(citation: BookCitation, currentBookId?: string): boolean {
+  return !currentBookId || !citation.bookId || citation.bookId === currentBookId
+}
+
 /** The server omits image-only spine items and uses different whitespace from the reader. */
-export function citationLocator(citation: Citation, chapters: Chapter[]): Locator | null {
+export function citationLocator(citation: Citation, chapters: Chapter[], currentBookId?: string): Locator | null {
   if (citation.kind === 'web') return null
+  if (!isSameBookCitation(citation, currentBookId)) return null
   const chapter = citation.chapterHref
     ? chapters.findIndex((item) => chapterPath(item.href) === chapterPath(citation.chapterHref!))
     : citation.chapterIndex
@@ -42,4 +47,16 @@ export function citationLocator(citation: Citation, chapters: Chapter[]): Locato
   }
   const start = Math.min(citation.charStart, Math.max(0, target.textLength - 1))
   return validatePassage({ chapter, start, end: Math.max(start + 1, citation.charEnd) }, chapters)
+}
+
+/** Resolve either a `#passage=` anchor or a `#cite=` cross-book citation hash against the loaded book. */
+export function resolveHashLocator(hash: string, chapters: Chapter[]): Locator | null {
+  const passage = passageFromHash(hash)
+  if (passage) return validatePassage(passage, chapters)
+  const cited = citationFromHash(hash)
+  if (!cited) return null
+  return citationLocator(
+    { n: 1, chunkId: '', ordinal: 0, chapterTitle: null, score: 1, ...cited },
+    chapters,
+  )
 }

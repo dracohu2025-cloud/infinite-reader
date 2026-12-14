@@ -6,7 +6,7 @@ import { z } from "zod";
 import { type AppEnv, requireAuth } from "../auth";
 import { assertShelfQuota, getShelfQuotaLimits } from "../lib/billing";
 import { primaryDatabase } from "../lib/readReplication";
-import { deleteBookIndex, enqueue, requestBibliography } from "../pipeline";
+import { deleteBookIndex, enqueue, enqueueUnsyncedShelfBooks, requestBibliography } from "../pipeline";
 import { deleteAtlasCache } from "../atlas/cache";
 import { clearBookAgents } from "../agent/client";
 import { HttpError, enforceRateLimit, newId, now, parseBody, safeJson } from "../lib/util";
@@ -33,6 +33,7 @@ interface BookRow {
   chapter_count: number;
   chunk_count: number;
   indexed_chunks: number;
+  shelf_indexed_chunks?: number;
   toc: string | null;
   progress: string | null;
   state: string | null;
@@ -176,11 +177,15 @@ books.post("/", async (c) => {
 });
 
 books.get("/", async (c) => {
+  const userId = c.get("user").id;
   const rows = await c.env.DB.prepare(`SELECT id, title, author, language, description, filename, size_bytes,
-    cover_key, status, error, chapter_count, chunk_count, indexed_chunks, progress, created_at, updated_at
+    cover_key, status, error, chapter_count, chunk_count, indexed_chunks, shelf_indexed_chunks, progress, created_at, updated_at
     FROM books WHERE user_id = ?1 ORDER BY created_at DESC`)
-    .bind(c.get("user").id)
+    .bind(userId)
     .all<BookRow>();
+  if (c.env.SHELF_VECTORIZE && rows.results.some((r) => r.status === "ready" && r.indexed_chunks > 0 && (r.shelf_indexed_chunks ?? 0) < r.indexed_chunks)) {
+    c.executionCtx.waitUntil(enqueueUnsyncedShelfBooks(c.env, c.executionCtx, userId).catch(() => undefined));
+  }
   return c.json({ books: rows.results.map(summary) });
 });
 
@@ -299,7 +304,7 @@ books.put("/:id/state", async (c) => {
 
 books.post("/:id/reindex", async (c) => {
   const r = await ownedBook(c, c.req.param("id"));
-  await c.env.DB.prepare("UPDATE books SET status = 'uploaded', error = NULL, indexed_chunks = 0, updated_at = ?2 WHERE id = ?1 AND status != 'deleting'")
+  await c.env.DB.prepare("UPDATE books SET status = 'uploaded', error = NULL, indexed_chunks = 0, shelf_indexed_chunks = 0, shelf_sync_attempted_at = NULL, updated_at = ?2 WHERE id = ?1 AND status != 'deleting'")
     .bind(r.id, now())
     .run();
   enqueue(c.env, c.executionCtx, [{ type: "parse", bookId: r.id, fileKey: r.file_key }]);

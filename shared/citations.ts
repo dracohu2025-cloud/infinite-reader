@@ -1,6 +1,7 @@
 export interface BookCitation {
   kind?: 'book'
-  n: number; chunkId: string; ordinal: number; chapterIndex: number; chapterTitle: string | null
+  n: number; bookId?: string; bookTitle?: string
+  chunkId: string; ordinal: number; chapterIndex: number; chapterTitle: string | null
   chapterHref: string | null; charStart: number; charEnd: number; snippet: string; score: number
 }
 export interface WebCitation {

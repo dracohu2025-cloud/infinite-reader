@@ -21,21 +21,47 @@ function embed(text: string): number[] {
   return v.map((x) => x / n);
 }
 
+function matchesFilter(metadata: Record<string, unknown> | undefined, filter: Record<string, unknown> | undefined): boolean {
+  if (!filter) return true;
+  for (const [key, expected] of Object.entries(filter)) {
+    const actual = metadata?.[key];
+    if (expected && typeof expected === "object" && !Array.isArray(expected)) {
+      const ops = expected as Record<string, unknown>;
+      if ("$eq" in ops && actual !== ops.$eq) return false;
+      if ("$ne" in ops && actual === ops.$ne) return false;
+      if ("$in" in ops && (!Array.isArray(ops.$in) || !ops.$in.includes(actual))) return false;
+      if ("$nin" in ops && Array.isArray(ops.$nin) && ops.$nin.includes(actual)) return false;
+    } else if (actual !== expected) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export class FakeVectorize {
-  store = new Map<string, { id: string; namespace: string; values: number[] }>();
-  async upsert(vectors: { id: string; namespace?: string; values: number[] }[]) {
+  store = new Map<string, { id: string; namespace: string; values: number[]; metadata?: Record<string, unknown> }>();
+  queries: Array<{ namespace?: string; filter?: Record<string, unknown>; topK: number }> = [];
+  async upsert(vectors: { id: string; namespace?: string; values: number[]; metadata?: Record<string, unknown> }[]) {
     if (vectors.length > 1000) throw new Error("too many vectors");
-    for (const v of vectors) this.store.set(v.id, { id: v.id, namespace: v.namespace ?? "", values: v.values });
+    for (const v of vectors) this.store.set(v.id, { id: v.id, namespace: v.namespace ?? "", values: [...v.values], metadata: v.metadata });
     return { mutationId: "m" };
+  }
+  async getByIds(ids: string[]) {
+    if (ids.length > 20) throw new Error("VECTOR_GET_ERROR: max id count is 20");
+    return ids.flatMap((id) => {
+      const v = this.store.get(id);
+      return v ? [{ id: v.id, namespace: v.namespace, values: [...v.values], metadata: v.metadata }] : [];
+    });
   }
   async deleteByIds(ids: string[]) {
     if (ids.length > 100) throw new Error("VECTOR_DELETE_ERROR (code = 40007): too many ids in payload; max id count is 100");
     for (const id of ids) this.store.delete(id);
     return { mutationId: "m" };
   }
-  async query(vec: number[], opts: { topK: number; namespace?: string }) {
+  async query(vec: number[], opts: { topK: number; namespace?: string; filter?: Record<string, unknown> }) {
+    this.queries.push({ namespace: opts.namespace, filter: opts.filter, topK: opts.topK });
     const matches = [...this.store.values()]
-      .filter((v) => v.namespace === (opts.namespace ?? ""))
+      .filter((v) => v.namespace === (opts.namespace ?? "") && matchesFilter(v.metadata, opts.filter))
       .map((v) => ({ id: v.id, score: v.values.reduce((a, x, i) => a + x * vec[i]!, 0) }))
       .sort((a, b) => b.score - a.score)
       .slice(0, opts.topK);
@@ -58,6 +84,7 @@ export interface SentMail {
 export function makeEnv(extra: Record<string, unknown> = {}) {
   const sent: SentMail[] = [];
   const vectorize = new FakeVectorize();
+  const shelfVectorize = new FakeVectorize();
   const env = {
     ...baseEnv,
     BILLING_MODE: "off",
@@ -73,6 +100,7 @@ export function makeEnv(extra: Record<string, unknown> = {}) {
     EMAIL_PROVIDER: "cloudflare",
     AI: fakeAI,
     VECTORIZE: vectorize,
+    SHELF_VECTORIZE: shelfVectorize,
     EMAIL: {
       async send(m: SentMail) {
         sent.push(m);
@@ -81,7 +109,7 @@ export function makeEnv(extra: Record<string, unknown> = {}) {
     },
     ...extra,
   } as unknown as Env;
-  return { env, sent, vectorize };
+  return { env, sent, vectorize, shelfVectorize };
 }
 
 export type TestEnv = ReturnType<typeof makeEnv>;
@@ -164,8 +192,11 @@ export function toolStream(name: string, args: unknown, id = "tool-1"): Response
 const para = (n: number, topic: string) =>
   Array.from({ length: n }, (_, i) => `<p>${topic} sentence number ${i}. The ${topic} keeps going with more detail about ${topic}.</p>`).join("\n");
 
-export function buildEpub(opts: { title?: string } = {}): Uint8Array {
+export function buildEpub(opts: { title?: string; author?: string; ch1Topic?: string; ch2Topic?: string } = {}): Uint8Array {
   const title = opts.title ?? "Test Book";
+  const author = opts.author ?? "Ada Author";
+  const ch1Topic = opts.ch1Topic ?? "whales";
+  const ch2Topic = opts.ch2Topic ?? "volcanoes";
   const files: Record<string, Uint8Array> = {
     mimetype: strToU8("application/epub+zip"),
     "META-INF/container.xml": strToU8(
@@ -174,7 +205,7 @@ export function buildEpub(opts: { title?: string } = {}): Uint8Array {
     "OEBPS/content.opf": strToU8(`<?xml version="1.0"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-  <dc:title>${title}</dc:title><dc:creator>Ada Author</dc:creator><dc:language>en</dc:language>
+  <dc:title>${title}</dc:title><dc:creator>${author}</dc:creator><dc:language>en</dc:language>
   <meta name="cover" content="cover-img"/>
  </metadata>
  <manifest>
@@ -188,10 +219,10 @@ export function buildEpub(opts: { title?: string } = {}): Uint8Array {
     "OEBPS/nav.xhtml": strToU8(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
 <nav epub:type="toc"><ol><li><a href="text/ch1.xhtml">Chapter One</a></li><li><a href="text/ch2.xhtml#s1">Chapter Two</a></li></ol></nav></body></html>`),
     "OEBPS/text/ch1.xhtml": strToU8(
-      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h1>Chapter One</h1>${para(12, "whales")}</body></html>`,
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h1>Chapter One</h1>${para(12, ch1Topic)}</body></html>`,
     ),
     "OEBPS/text/ch2.xhtml": strToU8(
-      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter Two</h1>${para(12, "volcanoes")}<p>caf&eacute; &amp; &#8212; done</p></body></html>`,
+      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter Two</h1>${para(12, ch2Topic)}<p>caf&eacute; &amp; &#8212; done</p></body></html>`,
     ),
     "OEBPS/images/cover.png": new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]),
   };

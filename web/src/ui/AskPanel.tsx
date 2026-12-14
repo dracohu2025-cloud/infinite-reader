@@ -3,10 +3,10 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { askClient, getAskHistory, type AskRequest, type AskOperation, type AskEvent, type Citation, type BookCitation } from '../api/ask'
 import { webSourceUrl } from '../../../shared/citations'
 import type { Locator } from '../book/annotations'
-import { validatePassage } from '../route/passage'
+import { pathForCrossBookCitation, validatePassage } from '../route/passage'
 import { getStorageMode } from '../storage/mode'
 import { useReader, type CurrentBook } from '../store/useReader'
-import { citationLocator } from './citationTarget'
+import { citationLocator, isSameBookCitation } from './citationTarget'
 import { askReadingPosition } from './askReadingPosition'
 import { Icon } from './icons'
 import './ask.css'
@@ -28,14 +28,16 @@ interface Msg {
 const PASSAGE_QUESTIONS = ['Explain this passage', 'What does it mean here?', 'Summarize in one line']
 const BOOK_QUESTIONS = ['What is this book about?', 'What are the key ideas?', 'Introduce the main people and places']
 
-/** One chip per chapter: the retrieved passages are numbered in the answer, so keep every [n] but show the chapter once. */
-function groupCitations(list: Citation[]) {
-  const by = new Map<number, { chapterIndex: number; ns: number[]; first: BookCitation }>()
+/** One chip per book+chapter: retrieved passages are numbered in the answer, so keep every [n] but show each book chapter once. */
+function groupCitations(list: Citation[], currentBookId: string) {
+  const by = new Map<string, { key: string; chapterIndex: number; otherBook: boolean; ns: number[]; first: BookCitation }>()
   for (const c of [...list].sort((a, b) => a.n - b.n)) {
     if (c.kind === 'web') continue
-    const g = by.get(c.chapterIndex)
+    const otherBook = !isSameBookCitation(c, currentBookId)
+    const key = `${otherBook ? c.bookId : currentBookId}:${c.chapterIndex}`
+    const g = by.get(key)
     if (g) g.ns.push(c.n)
-    else by.set(c.chapterIndex, { chapterIndex: c.chapterIndex, ns: [c.n], first: c })
+    else by.set(key, { key, chapterIndex: c.chapterIndex, otherBook, ns: [c.n], first: c })
   }
   return [...by.values()]
 }
@@ -83,7 +85,17 @@ function BookChat({ current }: { current: CurrentBook }) {
         } else if (ev.type === 'delta') {
           updateReply((m) => ({ ...m, text: m.text + ev.text }))
         } else if (ev.type === 'tool') {
-          const status = ev.name === 'search_web' ? t('Searching external sources…') : ev.name === 'search_book' ? t("Searching this book…") : ev.name === 'get_book_outline' ? t("Checking the contents…") : t("Reading the passage…")
+          const status = ev.name === 'search_web'
+            ? t('Searching external sources…')
+            : ev.name === 'search_shelf'
+              ? t('Searching your shelf…')
+              : ev.name === 'list_shelf_books'
+                ? t('Checking your shelf…')
+                : ev.name === 'search_book'
+                  ? t("Searching this book…")
+                  : ev.name === 'get_book_outline'
+                    ? t("Checking the contents…")
+                    : t("Reading the passage…")
           updateReply((m) => ({ ...m, status }))
         } else if (ev.type === 'error') {
           throw new Error(ev.message)
@@ -270,19 +282,33 @@ function BookChat({ current }: { current: CurrentBook }) {
                     {m.citations.filter(c => c.kind === 'web').map(c => webSourceUrl(c.url) && <a key={'web-' + c.n} href={c.url} target="_blank" rel="noopener noreferrer" title={c.snippet}>
                       <b>{c.n}</b><span>{t('Web')}: {c.title}</span>
                     </a>)}
-                    {groupCitations(m.citations).map((g) => (
-                      <button
-                        key={g.chapterIndex}
-                        title={g.first.snippet}
-                        onClick={() => {
-                          const loc = citationLocator(g.first, current.parsed.chapters)
-                          if (loc) revealPassage(loc)
-                        }}
-                      >
-                        <b>{g.ns.join('·')}</b>
-                        <span>{g.first.chapterTitle ?? t("Section {0}", g.chapterIndex + 1)}</span>
-                      </button>
-                    ))}
+                    {groupCitations(m.citations, current.meta.id).map((g) => {
+                      const chapterLabel = g.first.chapterTitle ?? t("Section {0}", g.chapterIndex + 1)
+                      if (g.otherBook && g.first.bookId) {
+                        const href = pathForCrossBookCitation(g.first.bookId, g.first)
+                        if (!href) return null
+                        const bookLabel = g.first.bookTitle || t("Another book")
+                        return (
+                          <a key={g.key} href={href} target="_blank" rel="noopener noreferrer" title={`${bookLabel} · ${chapterLabel}\n${g.first.snippet}`}>
+                            <b>{g.ns.join('·')}</b>
+                            <span>{bookLabel} · {chapterLabel}</span>
+                          </a>
+                        )
+                      }
+                      return (
+                        <button
+                          key={g.key}
+                          title={g.first.snippet}
+                          onClick={() => {
+                            const loc = citationLocator(g.first, current.parsed.chapters, current.meta.id)
+                            if (loc) revealPassage(loc)
+                          }}
+                        >
+                          <b>{g.ns.join('·')}</b>
+                          <span>{chapterLabel}</span>
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
               </>

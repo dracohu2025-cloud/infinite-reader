@@ -8,9 +8,13 @@ import { startAiCall, type AiUsageContext } from "../lib/aiUsage";
 export type IndexMessage =
   | { type: "parse"; bookId: string; fileKey?: string }
   | { type: "metadata"; bookId: string }
-  | { type: "embed"; bookId: string; from: number; to: number };
+  | { type: "embed"; bookId: string; from: number; to: number }
+  | { type: "sync_shelf"; bookId: string; from: number; to: number };
 
 export const EMBED_BATCH = 32;
+export const SHELF_SYNC_BATCH = 80;
+const VECTORIZE_GET_BATCH = 20;
+const SHELF_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
 const INSERT_ROWS = 11; // 9 bound params per row, D1 limit is 100 per statement
 const STATEMENTS_PER_BATCH = 40;
 
@@ -43,14 +47,20 @@ export async function markFailed(env: Env, bookId: string, error: string) {
   await setStatus(env, bookId, "failed", error.slice(0, 500));
 }
 
-/** Remove a book's chunks from D1 and its vectors from Vectorize (the namespace is the book id). */
+async function deleteVectorIds(env: Env, ids: string[]) {
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    await env.VECTORIZE.deleteByIds(batch);
+    if (env.SHELF_VECTORIZE) await env.SHELF_VECTORIZE.deleteByIds(batch);
+  }
+}
+
+/** Remove a book's chunks from D1 and its vectors from both per-book and per-user shelf indexes. */
 export async function deleteBookIndex(env: Env, bookId: string) {
   const ids: string[] = [];
   const rows = await env.DB.prepare("SELECT id FROM chunks WHERE book_id = ?1").bind(bookId).all<{ id: string }>();
   for (const r of rows.results) ids.push(r.id);
-  for (let i = 0; i < ids.length; i += 100) {
-    await env.VECTORIZE.deleteByIds(ids.slice(i, i + 100));
-  }
+  await deleteVectorIds(env, ids);
   await env.DB.prepare("DELETE FROM chunks WHERE book_id = ?1").bind(bookId).run();
 }
 
@@ -112,8 +122,9 @@ async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<In
 
     await env.DB.prepare(
       `UPDATE books SET status = ?12, error = NULL, title = ?2, author = ?3, language = ?4, description = ?5,
-         toc = ?6, cover_key = ?7, chapter_count = ?8, chunk_count = ?9, indexed_chunks = 0, updated_at = ?10,
-         bibliography = ?11, bibliography_attempted_at = ?10, bibliography_error = NULL WHERE id = ?1 AND status != 'deleting'`,
+         toc = ?6, cover_key = ?7, chapter_count = ?8, chunk_count = ?9, indexed_chunks = 0, shelf_indexed_chunks = 0,
+         shelf_sync_attempted_at = NULL, updated_at = ?10, bibliography = ?11, bibliography_attempted_at = ?10,
+         bibliography_error = NULL WHERE id = ?1 AND status != 'deleting'`,
     )
       .bind(
         bookId,
@@ -155,7 +166,7 @@ async function embedBatch(env: Env, bookId: string, from: number, to: number): P
   const book = await env.DB.prepare("SELECT user_id FROM books WHERE id = ?1 AND status != 'deleting'").bind(bookId).first<{ user_id: string }>();
   // An interrupted job may be retried after the book row has already gone.
   if (!book) {
-    if (to > from) await env.VECTORIZE.deleteByIds(Array.from({ length: to - from }, (_, i) => `${bookId}:${from + i}`));
+    if (to > from) await deleteVectorIds(env, Array.from({ length: to - from }, (_, i) => `${bookId}:${from + i}`));
     return;
   }
   const rows = await env.DB.prepare(
@@ -179,13 +190,25 @@ async function embedBatch(env: Env, bookId: string, from: number, to: number): P
           metadata: { ordinal: r.ordinal, chapter: r.chapter_index },
         })),
       );
+      if (env.SHELF_VECTORIZE) {
+        await env.SHELF_VECTORIZE.upsert(
+          rows.results.map((r, i) => ({
+            id: r.id,
+            namespace: book.user_id,
+            values: vectors[i]!,
+            metadata: { bookId, ordinal: r.ordinal, chapter: r.chapter_index },
+          })),
+        );
+      }
       await env.DB.prepare(
-        `UPDATE chunks SET embedded = 1 WHERE id IN (${rows.results.map(() => "?").join(",")})`,
+        env.SHELF_VECTORIZE
+          ? `UPDATE chunks SET embedded = 1, shelf_embedded = 1 WHERE id IN (${rows.results.map(() => "?").join(",")})`
+          : `UPDATE chunks SET embedded = 1 WHERE id IN (${rows.results.map(() => "?").join(",")})`,
       )
         .bind(...rows.results.map((r) => r.id))
         .run();
     } finally {
-      if (!await activeBook(env, bookId)) await env.VECTORIZE.deleteByIds(rows.results.map((r) => r.id));
+      if (!await activeBook(env, bookId)) await deleteVectorIds(env, rows.results.map((r) => r.id));
     }
   }
   const left = await env.DB.prepare("SELECT COUNT(*) AS n FROM chunks WHERE book_id = ?1 AND embedded = 0")
@@ -194,13 +217,121 @@ async function embedBatch(env: Env, bookId: string, from: number, to: number): P
   const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM chunks WHERE book_id = ?1")
     .bind(bookId)
     .first<{ n: number }>();
+  const shelfDone = env.SHELF_VECTORIZE
+    ? await env.DB.prepare("SELECT COUNT(*) AS n FROM chunks WHERE book_id = ?1 AND shelf_embedded = 1").bind(bookId).first<{ n: number }>()
+    : null;
   const done = (total?.n ?? 0) - (left?.n ?? 0);
   await env.DB.prepare(
-    `UPDATE books SET indexed_chunks = ?2, updated_at = ?3, status = CASE WHEN ?4 = 0 AND status = 'indexing' THEN 'ready' ELSE status END
+    `UPDATE books SET indexed_chunks = ?2, shelf_indexed_chunks = COALESCE(?5, shelf_indexed_chunks), updated_at = ?3,
+       status = CASE WHEN ?4 = 0 AND status = 'indexing' THEN 'ready' ELSE status END
      WHERE id = ?1 AND status != 'deleting'`,
   )
-    .bind(bookId, done, now(), left?.n ?? 0)
+    .bind(bookId, done, now(), left?.n ?? 0, shelfDone?.n ?? null)
     .run();
+}
+
+/** Copy already-embedded vectors into the per-user shelf index without re-running BGE-M3. */
+async function syncShelfBatch(env: Env, bookId: string, from: number, to: number): Promise<void> {
+  if (!env.SHELF_VECTORIZE) return;
+  const book = await env.DB.prepare("SELECT user_id FROM books WHERE id = ?1 AND status != 'deleting'").bind(bookId).first<{ user_id: string }>();
+  if (!book) {
+    if (to > from) {
+      const ids = Array.from({ length: to - from }, (_, i) => `${bookId}:${from + i}`);
+      for (let i = 0; i < ids.length; i += 100) await env.SHELF_VECTORIZE.deleteByIds(ids.slice(i, i + 100));
+    }
+    return;
+  }
+  const rows = await env.DB.prepare(
+    `SELECT id, ordinal, chapter_index, text FROM chunks
+     WHERE book_id = ?1 AND ordinal >= ?2 AND ordinal < ?3 AND embedded = 1 AND shelf_embedded = 0 ORDER BY ordinal`,
+  )
+    .bind(bookId, from, to)
+    .all<{ id: string; ordinal: number; chapter_index: number; text: string }>();
+  if (rows.results.length > 0) {
+    try {
+      const valuesById = new Map<string, VectorFloatArray | number[]>();
+      const ids = rows.results.map((r) => r.id);
+      for (let i = 0; i < ids.length; i += VECTORIZE_GET_BATCH) {
+        const fetched = await env.VECTORIZE.getByIds(ids.slice(i, i + VECTORIZE_GET_BATCH));
+        for (const v of fetched) {
+          if (v?.id && v.values?.length) valuesById.set(v.id, v.values);
+        }
+      }
+      const missing = rows.results.filter((r) => !valuesById.has(r.id));
+      for (let i = 0; i < missing.length; i += EMBED_BATCH) {
+        const batch = missing.slice(i, i + EMBED_BATCH);
+        const vectors = await embedTexts(
+          env,
+          batch.map((r) => r.text),
+          { operationId: newId(), userId: book.user_id, bookId, feature: "index_embedding" },
+        );
+        batch.forEach((r, idx) => valuesById.set(r.id, vectors[idx]!));
+      }
+      await env.SHELF_VECTORIZE.upsert(
+        rows.results.map((r) => ({
+          id: r.id,
+          namespace: book.user_id,
+          values: valuesById.get(r.id)!,
+          metadata: { bookId, ordinal: r.ordinal, chapter: r.chapter_index },
+        })),
+      );
+      await env.DB.prepare(
+        `UPDATE chunks SET shelf_embedded = 1 WHERE id IN (${rows.results.map(() => "?").join(",")})`,
+      )
+        .bind(...rows.results.map((r) => r.id))
+        .run();
+    } finally {
+      if (!await activeBook(env, bookId)) {
+        for (let i = 0; i < rows.results.length; i += 100) {
+          await env.SHELF_VECTORIZE.deleteByIds(rows.results.slice(i, i + 100).map((r) => r.id));
+        }
+      }
+    }
+  }
+  const shelfDone = await env.DB.prepare("SELECT COUNT(*) AS n FROM chunks WHERE book_id = ?1 AND shelf_embedded = 1")
+    .bind(bookId)
+    .first<{ n: number }>();
+  await env.DB.prepare("UPDATE books SET shelf_indexed_chunks = ?2 WHERE id = ?1 AND status != 'deleting'")
+    .bind(bookId, shelfDone?.n ?? 0)
+    .run();
+}
+
+/** Lazily backfill a user's existing indexed books into SHELF_VECTORIZE without blocking requests. */
+export async function enqueueUnsyncedShelfBooks(
+  env: Env,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+  userId: string,
+  limit = 20,
+): Promise<number> {
+  if (!env.SHELF_VECTORIZE) return 0;
+  const t = now();
+  const cutoff = t - SHELF_SYNC_COOLDOWN_MS;
+  const rows = await env.DB.prepare(
+    `SELECT id, chunk_count FROM books
+     WHERE user_id = ?1 AND status = 'ready' AND indexed_chunks > 0 AND shelf_indexed_chunks < indexed_chunks
+       AND (shelf_sync_attempted_at IS NULL OR shelf_sync_attempted_at < ?2)
+     ORDER BY updated_at DESC LIMIT ?3`,
+  )
+    .bind(userId, cutoff, limit)
+    .all<{ id: string; chunk_count: number }>();
+  const msgs: IndexMessage[] = [];
+  let queuedBooks = 0;
+  for (const b of rows.results) {
+    const claimed = await env.DB.prepare(
+      `UPDATE books SET shelf_sync_attempted_at = ?2
+       WHERE id = ?1 AND status = 'ready' AND indexed_chunks > 0 AND shelf_indexed_chunks < indexed_chunks
+         AND (shelf_sync_attempted_at IS NULL OR shelf_sync_attempted_at < ?3)`,
+    )
+      .bind(b.id, t, cutoff)
+      .run();
+    if (claimed.meta.changes !== 1) continue;
+    queuedBooks++;
+    for (let from = 0; from < b.chunk_count; from += SHELF_SYNC_BATCH) {
+      msgs.push({ type: "sync_shelf", bookId: b.id, from, to: Math.min(b.chunk_count, from + SHELF_SYNC_BATCH) });
+    }
+  }
+  if (msgs.length > 0) enqueue(env, ctx, msgs);
+  return queuedBooks;
 }
 
 /** Process one message; returns follow-up messages to enqueue. */
@@ -211,11 +342,12 @@ export async function handleIndexMessage(env: Env, msg: IndexMessage): Promise<I
   let status = 'succeeded';
   try {
     if (msg.type === 'metadata') { await extractStoredBibliography(meter.env, msg.bookId); return []; }
+    if (msg.type === 'sync_shelf') { await syncShelfBatch(meter.env, msg.bookId, msg.from, msg.to); return []; }
     if (msg.type === 'parse') return await parseBook(meter.env, msg.bookId, msg.fileKey);
     await embedBatch(meter.env, msg.bookId, msg.from, msg.to);
     return [];
   } catch (error) { status = 'failed'; throw error; }
-  finally { if (owner) await meter.finish(owner.user_id, msg.bookId, msg.type === 'metadata' ? '提取书籍出版信息' : msg.type === 'parse' ? '后台解析书籍' : '后台索引批次', started, status); }
+  finally { if (owner) await meter.finish(owner.user_id, msg.bookId, msg.type === 'metadata' ? '提取书籍出版信息' : msg.type === 'sync_shelf' ? '同步书架向量索引' : msg.type === 'parse' ? '后台解析书籍' : '后台索引批次', started, status); }
 }
 
 /** Metadata-only backfill: no chunks, vectors, marks, display fields or reading status are changed. */
@@ -311,7 +443,7 @@ export async function runInline(env: Env, msgs: IndexMessage[]) {
     try {
       pending.push(...(await handleIndexMessage(env, m)));
     } catch (e) {
-      if (m.type !== 'metadata') await markFailed(env, m.bookId, e instanceof Error ? e.message : String(e));
+      if (m.type !== 'metadata' && m.type !== 'sync_shelf') await markFailed(env, m.bookId, e instanceof Error ? e.message : String(e));
       return;
     }
   }
@@ -329,7 +461,7 @@ export async function indexQueueHandler(batch: MessageBatch<IndexMessage>, env: 
       const err = e instanceof Error ? e.message : String(e);
       console.error(JSON.stringify({ message: "index job failed", attempt: message.attempts, bookId: message.body.bookId, error: err }));
       if (message.attempts >= 5) {
-        if (message.body.type !== 'metadata') await markFailed(env, message.body.bookId, err);
+        if (message.body.type !== 'metadata' && message.body.type !== 'sync_shelf') await markFailed(env, message.body.bookId, err);
         message.ack();
       } else {
         message.retry({ delaySeconds: Math.min(60, 2 ** message.attempts * 2) });

@@ -1,6 +1,6 @@
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type Extension } from "@earendil-works/pi-durable";
-import { retrieveChunks, type RetrievedChunk } from "../rag";
+import { retrieveChunks, retrieveShelfChunks, type RetrievedChunk } from "../rag";
 import type { BookCitation, WebCitation, Operation } from "./protocol";
 import { searchWeb, supportedSearchQuery, type WebSource } from './webSearch';
 
@@ -12,38 +12,181 @@ export interface ReaderToolsHost {
   reserveWebSearch(query: string): Promise<Operation>;
   webSources(sources: WebSource[]): Promise<WebCitation[]>;
   retrieval(status: Operation["retrieval"]): Promise<void>;
+  syncShelf?(userId: string): void;
 }
 type ChunkRow = { id: string; ordinal: number; chapter_index: number; chapter_title: string | null; chapter_href: string | null; char_start: number; char_end: number; text: string };
-const chunk = (r: ChunkRow): RetrievedChunk => ({ id: r.id, ordinal: r.ordinal, chapterIndex: r.chapter_index, chapterTitle: r.chapter_title, chapterHref: r.chapter_href, charStart: r.char_start, charEnd: r.char_end, text: r.text, score: 1 });
+type OwnedBookRow = {
+  id: string;
+  title: string;
+  author: string | null;
+  description: string | null;
+  language: string | null;
+  status: string;
+  chapter_count: number;
+  chunk_count: number;
+  indexed_chunks: number;
+};
+
+const chunk = (r: ChunkRow, bookId: string, bookTitle: string): RetrievedChunk => ({
+  id: r.id, bookId, bookTitle, ordinal: r.ordinal, chapterIndex: r.chapter_index, chapterTitle: r.chapter_title,
+  chapterHref: r.chapter_href, charStart: r.char_start, charEnd: r.char_end, text: r.text, score: 1,
+});
 const result = (data: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(data) }] });
+
+async function resolveOwnedBook(env: Env, userId: string, bookId: string): Promise<OwnedBookRow | null> {
+  return env.DB.prepare(
+    `SELECT id, title, author, description, language, status, chapter_count, chunk_count, indexed_chunks
+     FROM books WHERE id = ?1 AND user_id = ?2 AND status != 'deleting'`,
+  )
+    .bind(bookId, userId)
+    .first<OwnedBookRow>();
+}
 
 export function readingTools(host: ReaderToolsHost): Extension {
   const evidence = async (chunks: RetrievedChunk[]) => {
     const citations = await host.sources(chunks);
-    return chunks.map((c, i) => ({ source: citations[i].n, chunkId: c.id, chapter: c.chapterIndex, chapterTitle: c.chapterTitle, start: c.charStart, end: c.charEnd, text: c.text }));
+    return chunks.map((c, i) => ({
+      source: citations[i].n,
+      bookId: c.bookId,
+      bookTitle: c.bookTitle,
+      chunkId: c.id,
+      chapter: c.chapterIndex,
+      chapterTitle: c.chapterTitle,
+      start: c.charStart,
+      end: c.charEnd,
+      text: c.text,
+    }));
   };
   return { name: "reader.tools", tools: [
     defineTool({
-      name: "get_book_outline", description: "Read book metadata and a page of its EPUB section outline. Indexes are zero-based and include front matter; they are not printed chapter numbers. Match chapter titles/paths. Does not perform semantic search.",
-      parameters: Type.Object({ fromChapter: Type.Optional(Type.Integer({ minimum: 0 })) }), replay: "safe",
-      execute: async ({ fromChapter = 0 }, _api, context) => {
-        const op = await host.beforeTool(); context.abortSignal?.throwIfAborted();
-        const book = await host.env.DB.prepare("SELECT title, author, description, status, chapter_count FROM books WHERE id = ? AND user_id = ?").bind(op.bookId, op.userId).first();
-        const rows = await host.env.DB.prepare(`SELECT chapter_index AS chapter, chapter_title AS title, chapter_href AS href, MIN(char_start) AS start, MAX(char_end) AS end
-          FROM chunks WHERE book_id = ? AND chapter_index >= ? GROUP BY chapter_index ORDER BY chapter_index LIMIT 81`).bind(op.bookId, fromChapter).all();
-        return result({ book, chapters: rows.results.slice(0, 80), nextChapter: rows.results.length > 80 ? rows.results[80].chapter : null });
+      name: "list_shelf_books",
+      description: "List books on this user's own shelf (bookId, title, author, description, status, searchable/readable flags). Use when the user asks about other books on their shelf, wants a cross-book comparison, or asks which book covers a topic. Never accesses any other user's books.",
+      parameters: Type.Object({
+        query: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+      }),
+      replay: "safe",
+      execute: async ({ query }, _api, context) => {
+        const op = await host.beforeTool("list_shelf_books"); context.abortSignal?.throwIfAborted();
+        const rows = await host.env.DB.prepare(
+          `SELECT id, title, author, description, language, status, chapter_count, chunk_count, indexed_chunks
+           FROM books WHERE user_id = ?1 AND status != 'deleting' ORDER BY updated_at DESC LIMIT 100`,
+        )
+          .bind(op.userId)
+          .all<OwnedBookRow>();
+        const needle = query?.trim().toLowerCase() ?? "";
+        const filtered = needle
+          ? rows.results.filter((b) =>
+              [b.title, b.author ?? "", b.description ?? ""].some((field) => field.toLowerCase().includes(needle)))
+          : rows.results;
+        return result({
+          currentBookId: op.bookId,
+          totalShelfBooks: rows.results.length,
+          books: filtered.slice(0, 50).map((b) => ({
+            bookId: b.id,
+            title: b.title,
+            author: b.author,
+            description: b.description?.slice(0, 200) ?? null,
+            language: b.language,
+            status: b.status,
+            chapterCount: b.chapter_count,
+            searchable: b.status === "ready" && b.indexed_chunks > 0,
+            readable: b.chunk_count > 0,
+            isCurrentBook: b.id === op.bookId,
+          })),
+        });
       },
     }),
     defineTool({
-      name: "search_book", description: "Search this book for passages relevant to a focused question. Uses semantic retrieval; cite returned source numbers. Try a more specific query if evidence is insufficient.",
-      parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 2000 }) }), replay: "safe",
-      execute: async ({ query }, _api, context) => {
-        const op = await host.beforeTool("search_book"); context.abortSignal?.throwIfAborted();
+      name: "search_shelf",
+      description: "Semantically search across ALL indexed books on this user's own shelf in one call (or a subset via bookIds / excludeCurrentBook). Use when the user asks across multiple books, compares books, or asks which book mentions a topic or quote. Cite returned source numbers and name the book title for passages from other books.",
+      parameters: Type.Object({
+        query: Type.String({ minLength: 1, maxLength: 2000 }),
+        bookIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 100 }), { maxItems: 16 })),
+        excludeCurrentBook: Type.Optional(Type.Boolean()),
+        topK: Type.Optional(Type.Integer({ minimum: 1, maximum: 12 })),
+      }),
+      replay: "safe",
+      execute: async ({ query, bookIds, excludeCurrentBook, topK }, _api, context) => {
+        const op = await host.beforeTool("search_shelf"); context.abortSignal?.throwIfAborted();
         try {
-          const chunks = await retrieveChunks(host.env, op.bookId, query, { operationId: op.id, userId: op.userId, bookId: op.bookId }, op.request.topK);
+          const search = await retrieveShelfChunks(
+            host.env,
+            op.userId,
+            query,
+            { operationId: op.id, userId: op.userId, bookId: op.bookId },
+            { topK: topK ?? 8, bookIds, excludeBookId: excludeCurrentBook ? op.bookId : undefined },
+          );
+          context.abortSignal?.throwIfAborted();
+          if (search.needsSync) host.syncShelf?.(op.userId);
+          await host.retrieval("ok");
+          return result({
+            passages: await evidence(search.chunks),
+            searchedBooks: search.searchedBooks,
+            unindexedBooks: search.unindexedBooks,
+            note: "Shelf search returns top semantic matches across this user's indexed books, not full coverage. Use list_shelf_books and read_book_passage with bookId for deeper reading.",
+          });
+        } catch (error) {
+          if (context.abortSignal?.aborted) throw error;
+          await host.retrieval("failed");
+          return { ...result({ error: "Shelf search unavailable. Try list_shelf_books and read a specific book, or explain the limitation." }), isError: true };
+        }
+      },
+    }),
+    defineTool({
+      name: "get_book_outline",
+      description: "Read book metadata and a page of its EPUB section outline. Defaults to the current book; supply bookId from list_shelf_books or search_shelf to inspect another book on this user's shelf. Indexes are zero-based and include front matter; they are not printed chapter numbers. Match chapter titles/paths. Does not perform semantic search.",
+      parameters: Type.Object({
+        bookId: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+        fromChapter: Type.Optional(Type.Integer({ minimum: 0 })),
+      }),
+      replay: "safe",
+      execute: async ({ bookId, fromChapter = 0 }, _api, context) => {
+        const op = await host.beforeTool("get_book_outline"); context.abortSignal?.throwIfAborted();
+        const targetId = bookId?.trim() || op.bookId;
+        const book = await resolveOwnedBook(host.env, op.userId, targetId);
+        if (!book) return { ...result({ error: "Book not found on this user's shelf. Use list_shelf_books to check available books." }), isError: true };
+        const rows = await host.env.DB.prepare(`SELECT chapter_index AS chapter, chapter_title AS title, chapter_href AS href, MIN(char_start) AS start, MAX(char_end) AS end
+          FROM chunks WHERE book_id = ? AND chapter_index >= ? GROUP BY chapter_index ORDER BY chapter_index LIMIT 81`).bind(book.id, fromChapter).all();
+        return result({
+          book: {
+            bookId: book.id,
+            title: book.title,
+            author: book.author,
+            description: book.description,
+            status: book.status,
+            chapter_count: book.chapter_count,
+            isCurrentBook: book.id === op.bookId,
+          },
+          chapters: rows.results.slice(0, 80),
+          nextChapter: rows.results.length > 80 ? rows.results[80].chapter : null,
+        });
+      },
+    }),
+    defineTool({
+      name: "search_book",
+      description: "Search a single book on this user's shelf for passages relevant to a focused question. Defaults to the current book; supply bookId from list_shelf_books or search_shelf to search another book on this user's shelf. Uses semantic retrieval; cite returned source numbers.",
+      parameters: Type.Object({
+        query: Type.String({ minLength: 1, maxLength: 2000 }),
+        bookId: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+      }),
+      replay: "safe",
+      execute: async ({ query, bookId }, _api, context) => {
+        const op = await host.beforeTool("search_book"); context.abortSignal?.throwIfAborted();
+        const targetId = bookId?.trim() || op.bookId;
+        const book = await resolveOwnedBook(host.env, op.userId, targetId);
+        if (!book) return { ...result({ error: "Book not found on this user's shelf. Use list_shelf_books to check available books." }), isError: true };
+        try {
+          const chunks = await retrieveChunks(
+            host.env,
+            book.id,
+            query,
+            { operationId: op.id, userId: op.userId, bookId: book.id },
+            op.request.topK,
+            op.userId,
+          );
           context.abortSignal?.throwIfAborted();
           await host.retrieval("ok");
-          return result({ passages: await evidence(chunks), note: "Search results are partial evidence, not the complete book." });
+          return result({ bookId: book.id, bookTitle: book.title, passages: await evidence(chunks), note: "Search results are partial evidence, not the complete book." });
         } catch (error) {
           if (context.abortSignal?.aborted) throw error;
           await host.retrieval("failed");
@@ -52,21 +195,36 @@ export function readingTools(host: ReaderToolsHost): Extension {
       },
     }),
     defineTool({
-      name: "read_book_passage", description: "Read consecutive chunks. Prefer chapterHref from readingPosition; it resolves the reader section even when server indexes differ. Otherwise use a zero-based chapter index returned by the server outline/search, never the reader index or printed number. Supply chapterHref or chapter. Use nextStart to continue; complete coverage requires nextStart null.",
-      parameters: Type.Object({ chapter: Type.Optional(Type.Integer({ minimum: 0 })), chapterHref: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })), start: Type.Optional(Type.Integer({ minimum: 0 })) }), replay: "safe",
-      execute: async ({ chapter, chapterHref, start = 0 }, _api, context) => {
-        const op = await host.beforeTool(); context.abortSignal?.throwIfAborted();
+      name: "read_book_passage",
+      description: "Read consecutive chunks from a book on this user's shelf. Defaults to the current book; supply bookId from list_shelf_books or search_shelf to read another book on this user's shelf. Prefer chapterHref from readingPosition for the current book; otherwise use a zero-based chapter index or href returned by get_book_outline/search. Supply chapterHref or chapter. Use nextStart to continue; complete coverage requires nextStart null.",
+      parameters: Type.Object({
+        bookId: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+        chapter: Type.Optional(Type.Integer({ minimum: 0 })),
+        chapterHref: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+        start: Type.Optional(Type.Integer({ minimum: 0 })),
+      }),
+      replay: "safe",
+      execute: async ({ bookId, chapter, chapterHref, start = 0 }, _api, context) => {
+        const op = await host.beforeTool("read_book_passage"); context.abortSignal?.throwIfAborted();
+        const targetId = bookId?.trim() || op.bookId;
+        const book = await resolveOwnedBook(host.env, op.userId, targetId);
+        if (!book) return { ...result({ error: "Book not found on this user's shelf. Use list_shelf_books to check available books." }), isError: true };
         if (chapterHref) {
           const matches = await host.env.DB.prepare("SELECT DISTINCT chapter_index FROM chunks WHERE book_id = ? AND chapter_href = ? LIMIT 2")
-            .bind(op.bookId, chapterHref.split("#")[0]).all<{ chapter_index: number }>();
+            .bind(book.id, chapterHref.split("#")[0]).all<{ chapter_index: number }>();
           if (matches.results.length !== 1) return { ...result({ error: "Section path unavailable or ambiguous. Use get_book_outline or search_book; do not guess a reader index." }), isError: true };
           chapter = matches.results[0].chapter_index;
         }
         if (chapter === undefined) return { ...result({ error: "Supply chapterHref from readingPosition or a chapter index from the server outline." }), isError: true };
         const rows = await host.env.DB.prepare(`SELECT id, ordinal, chapter_index, chapter_title, chapter_href, char_start, char_end, text
-          FROM chunks WHERE book_id = ? AND chapter_index = ? AND char_end > ? ORDER BY char_start LIMIT 5`).bind(op.bookId, chapter, start).all<ChunkRow>();
+          FROM chunks WHERE book_id = ? AND chapter_index = ? AND char_end > ? ORDER BY char_start LIMIT 5`).bind(book.id, chapter, start).all<ChunkRow>();
         const selected = rows.results.slice(0, 4);
-        return result({ passages: await evidence(selected.map(chunk)), nextStart: rows.results.length > 4 ? selected.at(-1)!.char_end : null });
+        return result({
+          bookId: book.id,
+          bookTitle: book.title,
+          passages: await evidence(selected.map((r) => chunk(r, book.id, book.title))),
+          nextStart: rows.results.length > 4 ? selected.at(-1)!.char_end : null,
+        });
       },
     }),
     defineTool({

@@ -4,7 +4,7 @@ import { type AppEnv, requireAuth } from "../auth";
 import { HttpError, enforceRateLimit, parseBody } from "../lib/util";
 import { ownedBook } from "./books";
 import { effectiveBillingMode, requireCredits } from "../lib/billing";
-import { enqueueUnindexedBooks } from "../pipeline";
+import { enqueueUnindexedBooks, enqueueUnsyncedShelfBooks } from "../pipeline";
 import { askSchema } from "../agent/protocol";
 import { agentRequest } from "../agent/client";
 
@@ -25,6 +25,9 @@ ask.post("/", async c => {
   }
   if (book.status === "ready" && book.chunk_count > 0 && book.indexed_chunks < book.chunk_count) {
     c.executionCtx.waitUntil(enqueueUnindexedBooks(c.env, c.executionCtx, user.id, book.id).catch(() => undefined));
+  }
+  if (c.env.SHELF_VECTORIZE) {
+    c.executionCtx.waitUntil(enqueueUnsyncedShelfBooks(c.env, c.executionCtx, user.id).catch(() => undefined));
   }
   await enforceRateLimit(c.env.DB, `ask:${user.id}`, 30, 60);
   const scope = { userId: user.id, bookId: book.id, threadId: body.threadId };

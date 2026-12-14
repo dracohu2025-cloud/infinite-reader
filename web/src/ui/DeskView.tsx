@@ -8,7 +8,7 @@ import { AtlasDialog, type AtlasSelection } from './AtlasDialog'
 import { ImagePreviewDialog } from './ImagePreviewDialog'
 import { getStorageMode } from '../storage/mode'
 import { bookIdFromPath } from '../route/bookPath'
-import { passageFromHash, validatePassage } from '../route/passage'
+import { resolveHashLocator } from './citationTarget'
 import { AtlasDock, type AtlasDockHandle } from './AtlasDock'
 import { mapAnchors, mergeLocatedMaps, type LocatedMap } from '../atlas/savedMaps'
 
@@ -172,8 +172,7 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
     const followPassageLink = () => {
       const { current, scene, loading, closeAsk } = useReader.getState()
       if (!current || !scene || loading || bookIdFromPath(location.pathname) !== current.meta.id) return
-      const requested = passageFromHash(location.hash)
-      const target = requested && validatePassage(requested, current.parsed.chapters)
+      const target = resolveHashLocator(location.hash, current.parsed.chapters)
       if (!target) return
       closeAsk()
       scene.clearSelection()

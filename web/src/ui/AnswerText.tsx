@@ -14,8 +14,8 @@ import type { Citation, BookCitation } from '../api/ask'
 import { webSourceUrl } from '../../../shared/citations'
 import type { Locator } from '../book/annotations'
 import type { CurrentBook } from '../store/useReader'
-import { pathForPassage } from '../route/passage'
-import { citationLocator } from './citationTarget'
+import { pathForCrossBookCitation, pathForPassage } from '../route/passage'
+import { citationLocator, isSameBookCitation } from './citationTarget'
 import { answerSchema, markdownNodeText, rehypeReaderMarkdown } from './answerMarkdown'
 import 'katex/dist/katex.min.css'
 import './answer-markdown.css'
@@ -51,21 +51,38 @@ export const AnswerText = memo(function AnswerText({ text, citations = NO_CITATI
   const targets = useMemo(() => {
     const result = new Map<number, { citation: BookCitation; locator: Locator }>()
     for (const citation of citations) {
-      if (citation.kind === 'web') continue
-      const locator = citationLocator(citation, book.parsed.chapters)
+      if (citation.kind === 'web' || !isSameBookCitation(citation, book.meta.id)) continue
+      const locator = citationLocator(citation, book.parsed.chapters, book.meta.id)
       if (locator && Number.isSafeInteger(citation.n) && citation.n > 0) result.set(citation.n, { citation, locator })
     }
     return result
-  }, [citations, book.parsed])
+  }, [citations, book.parsed, book.meta.id])
+  const shelfTargets = useMemo(() => {
+    const result = new Map<number, { citation: BookCitation; href: string }>()
+    for (const citation of citations) {
+      if (citation.kind === 'web' || isSameBookCitation(citation, book.meta.id) || !citation.bookId) continue
+      const href = pathForCrossBookCitation(citation.bookId, citation)
+      if (href && Number.isSafeInteger(citation.n) && citation.n > 0) result.set(citation.n, { citation, href })
+    }
+    return result
+  }, [citations, book.meta.id])
   const external = useMemo(() => new Map(citations.flatMap(c => c.kind === 'web' && Number.isSafeInteger(c.n) && c.n > 0 && webSourceUrl(c.url) ? [[c.n, c] as const] : [])), [citations])
   const readerOptions = useMemo(() => ({ prefix: `answer-${instance}-`, citations: new Map([
     ...[...targets].map(([n, t]) => [n, pathForPassage(book.meta.id, t.locator)] as const),
+    ...[...shelfTargets].map(([n, t]) => [n, t.href] as const),
     ...[...external].map(([n, c]) => [n, c.url] as const),
-  ]) }), [instance, targets, external, book.meta.id])
+  ]) }), [instance, targets, shelfTargets, external, book.meta.id])
   const components = useMemo<Components>(() => ({
     a({ node, href, children, ...props }) {
       const source = external.get(Number(node?.properties.dataBookCitation))
       if (source) return <sup className="answer-citation"><a href={source.url} target="_blank" rel="noopener noreferrer" title={source.title + '\n' + source.snippet} aria-label={t('External source {0}: {1}', source.n, source.title)}>{source.n}</a></sup>
+      const shelfTarget = shelfTargets.get(Number(node?.properties.dataBookCitation))
+      if (shelfTarget) {
+        const { citation, href: targetHref } = shelfTarget
+        const bookLabel = citation.bookTitle || t("Another book")
+        const chapter = citation.chapterTitle || t("Section {0}", citation.chapterIndex + 1)
+        return <sup className="answer-citation"><a href={targetHref} target="_blank" rel="noopener noreferrer" aria-label={t("Reference {0}: {1}, {2}. Open in new tab", citation.n, bookLabel, chapter)} title={`${bookLabel} · ${chapter}\n${citation.snippet}`}>{citation.n}</a></sup>
+      }
       const target = targets.get(Number(node?.properties.dataBookCitation))
       if (target) {
         const { citation, locator } = target
@@ -84,7 +101,7 @@ export const AnswerText = memo(function AnswerText({ text, citations = NO_CITATI
     pre: ({ node, children }) => <CodeBlock node={node} streaming={streaming}>{children}</CodeBlock>,
     table: ({ node: _node, ...props }) => <div className="answer-table" tabIndex={0} role="region" aria-label={t("Table (scroll horizontally)")}><table {...props} /></div>,
     img: ({ node: _node, ...props }) => <img {...props} loading="lazy" referrerPolicy="no-referrer" />,
-  }), [targets, external, book, onNavigate, streaming, t])
+  }), [targets, shelfTargets, external, book, onNavigate, streaming, t])
   const answer = visibleAnswer(text, !streaming)
   return <div className="answer-markdown" ref={container}><Markdown
     remarkPlugins={[remarkGfm, remarkMath, remarkCjkFriendly]}

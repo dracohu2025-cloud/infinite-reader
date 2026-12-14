@@ -5,6 +5,7 @@ interface __BaseEnv_Env {
 	BOOKS: R2Bucket;
 	DB: D1Database;
 	VECTORIZE: VectorizeIndex;
+	SHELF_VECTORIZE?: VectorizeIndex;
 	EMAIL: SendEmail;
 	INDEX_QUEUE: Queue;
 	AI: Ai;
