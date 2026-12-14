@@ -21,7 +21,7 @@
 
 `POST /api/books/:id/atlas` 接收 `{ path, refresh? }`。服务端先验证登录和书籍所有权，再从用户自己的 R2 EPUB 中取出指定图片。不会访问客户端指定的 URL，也不会接收任意图片地址。仅接受原书内 JPEG、PNG、GIF、WebP，原书上限 50 MB、图片上限 6 MB，解压前检查 ZIP 成员大小。
 
-识别模型固定为 `deepseek-flash`（官方型号 DeepSeek-V4.1-Flash-1017），使用图片输入、JSON 模式与关闭思考的设置。复用既有 `DEEPSEEK_API_KEY`，不影响 Ask AI 的模型配置。未新增 Secret 或数据库迁移。
+识别模型固定为 `deepseek-flash`（首版对应 DeepSeek-V4.1-Flash-1017，2026-12-14 起官方已原地升级为 DeepSeek-V4.1-Flash-1214），使用图片输入、JSON 模式与关闭思考的设置。复用既有 `DEEPSEEK_API_KEY`，不影响 Ask AI 的模型配置。未新增 Secret 或数据库迁移。
 
 模型提供的是地名与图内位置，城市经纬度来自 7,342 条 Natural Earth 地名数据；只有名称、当前国家代码和区域条件能唯一匹配的城市才会落点。低置信度、歧义或未匹配地点保留提示，不用模型生成的经纬度补齐。区域估计略漏掉边缘城市时，可纳入附近唯一匹配城市并扩展视野。支持跨日期变更线的地图。
 

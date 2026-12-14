@@ -1,5 +1,7 @@
 import type { CostItem, CostPart } from '../../../shared/costs';
-export const PRICING_VERSION = '2026-10-29 / DeepSeek Search 2026-11-14';
+export const PRICING_VERSION = '2026-12-14 / DeepSeek Search 2026-11-14';
+const DEEPSEEK_FLASH_MODELS = new Set(['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash-1214']);
+const DEEPSEEK_PRO_MODELS = new Set(['deepseek-v4-pro', 'deepseek-v4-pro-0813']);
 const SEARCH_PRICING_VERSION = '2026-11-12';
 const DEEPSEEK_SEARCH_PRICING_VERSION = '2026-11-14';
 const DEEPSEEK_SEARCH_USD_PER_REQUEST = .75 / 1000;
@@ -93,9 +95,9 @@ export function priceAi(r: UsageRow): CostItem {
     inputRate = .15; cacheRate = .03; outputRate = .50;
   } else if (r.provider === 'deepseek') {
     // Do not guess pricing from old chat/reasoner aliases when the response model is absent.
-    if (['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash-1017'].includes(model)) {
+    if (DEEPSEEK_FLASH_MODELS.has(model)) {
       inputRate = .30; cacheRate = .006; outputRate = 1.20;
-    } else if (['deepseek-v4-pro', 'deepseek-v4-pro-0813'].includes(model)) {
+    } else if (DEEPSEEK_PRO_MODELS.has(model)) {
       inputRate = 1.32; cacheRate = .044; outputRate = 3.96;
     } else return item;
     const date = new Date(r.started_at), day = date.getUTCDay(), hour = date.getUTCHours();
@@ -155,9 +157,9 @@ export function billablePeakUsd(r: UsageRow): number | null {
   if (r.provider === 'cloudflare' && model === '@cf/zai-org/glm-5.3-flash') {
     inputRate = .15; cacheRate = .03; outputRate = .50;
   } else if (r.provider === 'deepseek') {
-    if (['deepseek-chat', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp', 'deepseek-v4.1-flash-1017'].includes(model)) {
+    if (model === 'deepseek-chat' || DEEPSEEK_FLASH_MODELS.has(model)) {
       inputRate = .30; cacheRate = .006; outputRate = 1.20;
-    } else if (['deepseek-reasoner', 'deepseek-v4-pro', 'deepseek-v4-pro-0813'].includes(model)) {
+    } else if (model === 'deepseek-reasoner' || DEEPSEEK_PRO_MODELS.has(model)) {
       inputRate = 1.32; cacheRate = .044; outputRate = 3.96;
     } else {
       return null;

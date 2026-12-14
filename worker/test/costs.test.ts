@@ -64,6 +64,9 @@ describe('cost pricing', () => {
     expect(cost.usd).toBeCloseTo((800 * .15 + 200 * .003 + 100 * .6) / 1e6, 12);
     expect(cost.lowUsd).toBe(cost.usd);
     expect(cost.basis).toBe('reported');
+    for (const model of ['DeepSeek-V4.1-Flash-1214', 'DeepSeek-V4.1-Flash-1017']) {
+      expect(priceAi(row({ requested_model: 'deepseek-flash', response_model: model })).usd).toBeCloseTo(cost.usd!, 12);
+    }
   });
   it('shows uncertainty for unknown cache splits and holiday peak windows', () => {
     const cost = priceAi(row({ cached_input_tokens: null, started_at: Date.parse('2026-10-28T02:00:00Z') }));

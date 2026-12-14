@@ -75,14 +75,17 @@ describe("POST /api/ask", () => {
   it("keeps direct answers available for unindexed books and restricts model selection", async () => {
     const { client, bookId } = await setupReaderAgent();
     await env.DB.prepare("UPDATE books SET status = 'failed' WHERE id = ?").bind(bookId).run();
-    const models: string[] = [];
+    const requests: Array<{ model?: string; thinking?: { type?: string } }> = [];
     restore = mockFetch({ "https://llm.test/chat/completions": async req => {
-      models.push((await req.json() as any).model);
+      const body = await req.json() as { model?: string; thinking?: { type?: string } };
+      requests.push({ model: body.model, thinking: body.thinking });
       return sseStream(["Hello"]);
     } }).restore;
     const first = await client.fetch("/api/ask", { method: "POST", json: { bookId, question: "q", model: "deepseek-reasoner" } });
     expect(parseSse(await first.text()).filter(e => e.event === "meta").at(-1)?.data).toMatchObject({ retrieval: "skipped", citations: [] });
     await client.fetch("/api/ask", { method: "POST", json: { bookId, question: "q", model: "not-allowed" } });
-    expect(models).toEqual(["deepseek-reasoner", "deepseek-chat"]);
+    expect(requests.map(r => r.model)).toEqual(["deepseek-reasoner", "deepseek-flash"]);
+    expect(requests[0]?.thinking).toEqual({ type: "enabled" });
+    expect(requests[1]?.thinking).toEqual({ type: "disabled" });
   });
 });

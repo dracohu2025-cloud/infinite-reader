@@ -59,7 +59,7 @@
     "BOOKLIST_ENABLED": "false",
     "CONTACT_EMAIL": "support@example.test",
     "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
-    "DEEPSEEK_MODEL": "deepseek-chat",
+    "DEEPSEEK_MODEL": "deepseek-flash",
     "EMBEDDING_MODEL": "@cf/baai/bge-m3",
     "MAX_UPLOAD_MB": "50",
     "EMAIL_PROVIDER": "none",
@@ -68,6 +68,6 @@
     "PUBLIC_BASE_URL": "",
     "SESSION_TTL_DAYS": "30",
     "ALLOWED_ORIGINS": "",
-    "DEEPSEEK_ALLOWED_MODELS": "deepseek-chat,deepseek-reasoner"
+    "DEEPSEEK_ALLOWED_MODELS": "deepseek-flash,deepseek-chat,deepseek-reasoner"
   }
 }

@@ -210,6 +210,10 @@ describe('pricing: billablePeakUsd & peakUsdToMicro', () => {
   it('applies cache-hit and pro-model rates and is independent of time of day (peak rate only)', () => {
     const flash = billablePeakUsd({ ...base, input_tokens: 1_000_000, cached_input_tokens: 1_000_000, output_tokens: 0 })!;
     expect(flash).toBeCloseTo(0.006, 9);
+    for (const model of ['DeepSeek-V4.1-Flash-1214', 'DeepSeek-V4.1-Flash-1017']) {
+      const versioned = billablePeakUsd({ ...base, requested_model: 'deepseek-flash', response_model: model, input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 1_000_000 })!;
+      expect(versioned).toBeCloseTo(0.30 + 1.20, 9);
+    }
     const pro = billablePeakUsd({ ...base, response_model: 'deepseek-v4-pro', input_tokens: 1_000_000, output_tokens: 1_000_000, cached_input_tokens: 0 })!;
     expect(pro).toBeCloseTo(1.32 + 3.96, 9);
     const night = billablePeakUsd({ ...base, started_at: Date.UTC(2026, 10, 15, 18, 30) });

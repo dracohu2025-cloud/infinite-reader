@@ -7,14 +7,14 @@ import { makeEnv, resetDb } from "./helpers";
 beforeEach(resetDb);
 afterEach(() => vi.restoreAllMocks());
 const context = () => ({ operationId: crypto.randomUUID(), userId: null, bookId: null });
-const callContext = () => ({ ...context(), feature: "ask" as const, provider: "deepseek" as const, model: "deepseek-chat" });
+const callContext = () => ({ ...context(), feature: "ask" as const, provider: "deepseek" as const, model: "deepseek-flash" });
 const row = (id: string) => env.DB.prepare("SELECT * FROM ai_usage WHERE id = ?").bind(id).first<Record<string, any>>();
 
 describe("durable AI metering", () => {
   it("preserves provider usage and identity, without double-counting cumulative stream events", async () => {
     const call = await startAiCall(env, callContext());
     expect(await row(call.id)).toMatchObject({ status: "started", usage_status: "pending", total_tokens: null });
-    call.observe({ id: "chat-123", model: "DeepSeek-V4.1-Flash-1017", usage: { prompt_tokens: 100, completion_tokens: 4 } });
+    call.observe({ id: "chat-123", model: "DeepSeek-V4.1-Flash-1214", usage: { prompt_tokens: 100, completion_tokens: 4 } });
     call.observe({ choices: [{ finish_reason: "stop" }], usage: {
       prompt_tokens: 100, completion_tokens: 40, total_tokens: 140,
       prompt_cache_hit_tokens: 20, prompt_cache_miss_tokens: 80,
@@ -26,7 +26,7 @@ describe("durable AI metering", () => {
     const saved = await row(call.id);
     expect(saved).toMatchObject({ status: "succeeded", usage_status: "reported", input_tokens: 100, output_tokens: 40,
       total_tokens: 140, cached_input_tokens: 20, uncached_input_tokens: 80, reasoning_tokens: 15,
-      provider_request_id: "chat-123", response_model: "DeepSeek-V4.1-Flash-1017", finish_reason: "stop", http_status: 200 });
+      provider_request_id: "chat-123", response_model: "DeepSeek-V4.1-Flash-1214", finish_reason: "stop", http_status: 200 });
     expect(JSON.stringify(saved)).not.toContain("private");
     expect((await env.DB.prepare("SELECT count(*) AS n FROM ai_usage").first<any>()).n).toBe(1);
   });

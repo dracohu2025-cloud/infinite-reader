@@ -11,7 +11,7 @@ beforeEach(resetDb);
 afterEach(() => vi.restoreAllMocks());
 const first = { title: 'Alpha', author: 'Ada', quote: 'Ada wrote Alpha.' };
 const last = { title: '最后一本', author: null, quote: '《最后一本》' };
-const completion = (books: unknown[], patch: object = {}) => ({ model: 'DeepSeek-V4.1-Flash-1017', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ books }) } }], usage: { prompt_tokens: 1000, completion_tokens: 200, prompt_cache_hit_tokens: 300, prompt_cache_miss_tokens: 700 }, ...patch });
+const completion = (books: unknown[], patch: object = {}) => ({ model: 'DeepSeek-V4.1-Flash-1214', choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ books }) } }], usage: { prompt_tokens: 1000, completion_tokens: 200, prompt_cache_hit_tokens: 300, prompt_cache_miss_tokens: 700 }, ...patch });
 async function setup(long = false, nonSpine = false) {
   const te = makeEnv({ BOOKLIST_ENABLED: 'true' }), client = new Client(te), { user } = await client.login('cost-admin@example.test');
   const files = unzipSync(buildEpub());

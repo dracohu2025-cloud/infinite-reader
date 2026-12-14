@@ -169,7 +169,7 @@ type Note = {
   "context": { "before": "text before the selection", "after": "text after", "chapterTitle": "Chapter 2" },
   "threadId": "default",
   "readingPosition": { "chapter": 1, "start": 0 },
-  "model": "deepseek-chat",
+  "model": "deepseek-flash",
   "topK": 6
 }
 ```
