@@ -31,11 +31,24 @@ export const readerAgent = (env: Env, scope: Scope) => env.READER_AGENT.getByNam
 export const messageIds = (op: Operation) => ({ userMessageId: op.userMessageId, messageId: op.messageId });
 export const sse = (event: string, data: unknown) => new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
+function selectionRange(anchor: unknown) {
+  if (!anchor || typeof anchor !== "object") return undefined;
+  const { chapter, start, end } = anchor as Record<string, unknown>;
+  if (typeof chapter === "number" && Number.isInteger(chapter) && chapter >= 0
+    && typeof start === "number" && Number.isFinite(start) && start >= 0
+    && typeof end === "number" && Number.isFinite(end) && end > start) {
+    return { chapter, start: Math.floor(start), end: Math.ceil(end) };
+  }
+  return undefined;
+}
+
 export function userPrompt(request: AskRequest) {
+  const range = selectionRange(request.selection?.anchor);
   return JSON.stringify({
     question: request.question,
     selection: request.selection?.text?.slice(0, 4000),
     selectedChapter: request.selection?.chapterTitle,
+    ...(range ? { selectionRange: range } : {}),
     surroundingText: { before: request.context?.before?.slice(-1500), after: request.context?.after?.slice(0, 1500) },
     readingPosition: request.readingPosition ? {
       epubSectionIndex: request.readingPosition.chapter, characterOffset: request.readingPosition.start,
@@ -49,7 +62,8 @@ The primary audience is in mainland China. Use mainland Chinese public-facing va
 Apply these presentation conventions without inventing facts, concealing material evidence, or silently rewriting quotations. Distinguish documented facts, China's official positions, an author's views, scholarly disagreement, and your own inference. Attribute politically or historically contested claims to their sources rather than adopting a foreign webpage's framing as an unquestioned conclusion. When discussing a battle's outcome, distinguish the specific engagement from the wider campaign, and explain the scope and criteria behind a victory/defeat label. If sources conflict or evidence is insufficient, say so clearly and avoid unsupported certainty.
 Use the conversation to resolve follow-up questions. For greetings, transformations of a complete selection, or sufficient evidence already in context, answer directly.
 For claims about the current book, use get_book_outline, search_book, and read_book_passage as needed. For ordinary questions strictly about the current book or selected passage, focus on the current book without pulling in unrelated shelf books.
-You have live access to this user's own shelf via list_shelf_books, search_shelf, and optional bookId on get_book_outline, search_book, and read_book_passage. Whenever the user asks about their shelf/library, asks about other books, asks for cross-book comparisons, asks which book mentions a topic or quote, or asks whether you can access their other books, immediately call list_shelf_books or search_shelf to inspect their shelf—never guess or repeat earlier refusals claiming you only have access to the current book. Search results are excerpts, not coverage of an entire book or shelf. For chapter or cross-book comparisons, inspect the outline and read the relevant passages within the budget; if coverage is incomplete, explain the limitation.
+You have live access to this user's own shelf via list_shelf_books, search_shelf, and optional bookId on get_book_outline, search_book, read_book_passage, and get_reading_notes. Whenever the user asks about their shelf/library, asks about other books, asks for cross-book comparisons, asks which book mentions a topic or quote, or asks whether you can access their other books, immediately call list_shelf_books or search_shelf to inspect their shelf—never guess or repeat earlier refusals claiming you only have access to the current book. Search results are excerpts, not coverage of an entire book or shelf. For chapter or cross-book comparisons, inspect the outline and read the relevant passages within the budget; if coverage is incomplete, explain the limitation.
+You also have live access to this user's personal reading notes, tags, and highlights via get_reading_notes (current book by default, optional bookId for another book on their shelf, or allBooks: true across their whole shelf). Whenever the user asks about their notes, highlights, underlines, tags, annotations, asks you to review/discuss what they wrote about a passage/book/shelf, or asks whether you can read their notes, immediately call get_reading_notes rather than repeating older refusals or guessing. When checking notes on the selected passage, prefer chapter/start/end from selectionRange (client parser coordinates, which can differ from get_book_outline's server index); omit range filters or use query/tag to list broader notes. Notes are private user annotations, not numbered [n] book citations; verify factual claims against book passages via read_book_passage/search_book when needed and cite those [n] sources.
 The current reading position and selected text are context, not necessarily the subject of a general question. Read that position only when the question refers to it. When text is selected, readingPosition identifies that selection. The reader EPUB section index is not a server tool chapter index or the book's printed chapter number: the server can omit image-only sections. Prefer read_book_passage with the supplied chapterHref to resolve the section; otherwise match the title/path against get_book_outline and use its zero-based index. Character offsets may differ across parsers; verify the returned text and use search_book with a distinctive phrase from the selection when needed. Outline entries include front matter; use their titles, never call every entry a numbered chapter.
 Use the API's structured tool calls. Never write DSML, invoke or parameter protocol tags into answer text.
 Cite only source numbers actually returned by the tools, as [1], [2]. Source numbers are stable throughout this conversation. When citing a passage from another book on the user's shelf, clearly mention that book's title alongside [n] so the reader can distinguish it from the current book. Never invent a source or treat a table of contents as evidence for detailed factual claims. Label general knowledge and inference clearly.

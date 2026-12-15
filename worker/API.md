@@ -176,7 +176,7 @@ type Note = {
 
 Only `bookId` and `question` are required. Clients should generate `operationId` once and reuse it for retries. Pi Durable retains the full conversation/tool protocol per user/book/thread and compacts old context when needed. The initial conversation imports up to 12 legacy messages as bounded history. `model` must be in `DEEPSEEK_ALLOWED_MODELS`, otherwise the default is used. Limit: 30 admission requests/minute per user, 4,000 question characters, 60,000 bytes of normalized input.
 
-The model chooses among `get_book_outline`, `search_book`, and `read_book_passage`. Only `search_book` calls Embedding/Vectorize, scoped to the authorized book. Source numbers remain stable throughout the conversation. Each turn has a maximum of 6 model requests (including retry/compaction), 8 tool calls and 180 seconds. Each model attempt and embedding call is recorded separately in `ai_usage` with the same `operation_id`.
+The model chooses among `list_shelf_books`, `search_shelf`, `get_reading_notes`, `get_book_outline`, `search_book`, and `read_book_passage` (plus `search_web` only when explicitly requested). `search_book` and `search_shelf` use Embedding/Vectorize strictly scoped to the user's authorized books; `get_reading_notes` reads the user's own annotations and notes directly from D1. Source numbers remain stable throughout the conversation. Each turn has a maximum of 6 model requests (including retry/compaction), 8 tool calls and 180 seconds. Each model attempt and embedding call is recorded separately in `ai_usage` with the same `operation_id`.
 
 Response: `200 text/event-stream`. Pre-stream failures are normal JSON errors (`400`, `404`, `409 agent_busy|operation_conflict|agent_cancelled`, `429`, `503 llm_not_configured`). Events:
 

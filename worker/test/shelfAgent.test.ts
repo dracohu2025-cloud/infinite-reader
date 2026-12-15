@@ -285,7 +285,7 @@ describe("user-scoped shelf vector indexing and cross-book agent tools", () => {
     expect(seenRequests[0]!.lastUser.currentTurnTools).toBeUndefined();
     expect(seenRequests[1]!.system).toContain("Current-turn shelf access: enabled");
     expect(seenRequests[1]!.system).toContain("are obsolete");
-    expect(seenRequests[1]!.toolNames).toEqual(["list_shelf_books", "search_shelf", "get_book_outline", "search_book", "read_book_passage"]);
-    expect(seenRequests[1]!.lastUser.currentTurnTools).toEqual(["list_shelf_books", "search_shelf", "get_book_outline", "search_book", "read_book_passage"]);
+    expect(seenRequests[1]!.toolNames).toEqual(["list_shelf_books", "search_shelf", "get_reading_notes", "get_book_outline", "search_book", "read_book_passage"]);
+    expect(seenRequests[1]!.lastUser.currentTurnTools).toEqual(["list_shelf_books", "search_shelf", "get_reading_notes", "get_book_outline", "search_book", "read_book_passage"]);
   });
 });

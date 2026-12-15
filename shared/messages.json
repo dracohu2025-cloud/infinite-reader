@@ -4157,6 +4157,7 @@
   "已离线缓存 {0}/{1}": ["已离线缓存 {0}/{1}", "Cached offline {0}/{1}"],
   "已全部离线缓存": ["已全部离线缓存", "All cached offline"],
   "Checking your shelf…": ["正在查看你的书架…", "Checking your shelf…"],
+  "Checking your notes…": ["正在查看你的笔记…", "Checking your notes…"],
   "Searching your shelf…": ["正在检索你的书架…", "Searching your shelf…"],
   "Another book": ["书架中的另一本书", "Another book"],
   "Reference {0}: {1}, {2}. Open in new tab": ["引用 {0}：{1}，{2}。在新标签页打开", "Reference {0}: {1}, {2}. Open in new tab"]

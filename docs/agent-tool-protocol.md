@@ -48,3 +48,7 @@ removes active tool schemas, omits `tool_choice`, flattens prior `tool_calls`/`t
 entries into plain retrieved-evidence user turns, and appends a trailing synthesis
 instruction at the end of the conversation. Any DSML emitted while tools are
 disabled continues to fail closed with `llm_tool_protocol`.
+
+## Personal reading notes access (`get_reading_notes`)
+
+`userPrompt` passes numeric client `selectionRange` (`chapter`, `start`, `end`) when `selection.anchor` carries a valid range. `get_reading_notes` reads the authenticated user's own `notes` and `annotations` from D1 (excluding `judou` clause marks without notes, and deleting books). It defaults to the active book, accepts `bookId` for another owned book on the shelf or `allBooks: true` across the user's shelf, and filters by `chapter`/`chapterHref`, overlapping `[start, end]`, `tag`, `query`, and `includeHighlights`. Client-side `AskPanel` flushes pending/in-flight annotation saves before starting `/api/ask`, while `readerModels` and `SUMMARY_PROMPT` override obsolete multi-turn refusals claiming notes or highlights cannot be read.

@@ -566,10 +566,14 @@ export class ApiAdapter implements StorageAdapter {
     this.lastSent.delete(id)
   }
 
-  /** Push everything that is still waiting in the debounce window. */
+  /** Push everything that is still waiting in the debounce window or actively syncing. */
   async flush() {
     window.clearTimeout(this.progressTimer)
-    await Promise.all([this.flushProgress(), ...[...this.pending.keys()].map((id) => this.flushOne(id))])
+    await Promise.all([
+      this.flushProgress(),
+      ...[...this.pending.keys()].map((id) => this.flushOne(id)),
+      ...[...this.chains.values()].map((p) => p.catch(() => undefined)),
+    ])
   }
 
   /** Done and manual retry flush only this note, including an interrupted earlier request. */

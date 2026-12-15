@@ -3,6 +3,7 @@ import { defineTool, type Extension } from "@earendil-works/pi-durable";
 import { retrieveChunks, retrieveShelfChunks, type RetrievedChunk } from "../rag";
 import type { BookCitation, WebCitation, Operation } from "./protocol";
 import { searchWeb, supportedSearchQuery, type WebSource } from './webSearch';
+import { queryReadingNotes } from "./notes";
 
 export interface ReaderToolsHost {
   env: Env;
@@ -130,6 +131,49 @@ export function readingTools(host: ReaderToolsHost): Extension {
           await host.retrieval("failed");
           return { ...result({ error: "Shelf search unavailable. Try list_shelf_books and read a specific book, or explain the limitation." }), isError: true };
         }
+      },
+    }),
+    defineTool({
+      name: "get_reading_notes",
+      description: "Read this user's own personal notes, tags, and highlighted/underlined passages. Defaults to the current book; supply bookId for another book on this user's shelf, or set allBooks: true to inspect/search notes across all books on this user's shelf. To inspect notes on the selected passage, pass chapter/start/end from selectionRange (note: these client parser coordinates can differ from get_book_outline's server index). By default returns entries with note text or tags; set includeHighlights: true to also include highlights/underlines without notes. Private user data: never send notes to search_web.",
+      parameters: Type.Object({
+        bookId: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+        allBooks: Type.Optional(Type.Boolean()),
+        query: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+        tag: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+        chapter: Type.Optional(Type.Integer({ minimum: 0 })),
+        chapterHref: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+        start: Type.Optional(Type.Integer({ minimum: 0 })),
+        end: Type.Optional(Type.Integer({ minimum: 0 })),
+        includeHighlights: Type.Optional(Type.Boolean()),
+        offset: Type.Optional(Type.Integer({ minimum: 0 })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
+      }),
+      replay: "safe",
+      execute: async ({ bookId, allBooks, query, tag, chapter, chapterHref, start, end, includeHighlights, offset, limit }, _api, context) => {
+        const op = await host.beforeTool("get_reading_notes"); context.abortSignal?.throwIfAborted();
+        const trimmedBookId = bookId?.trim();
+        let targetBook: { id: string; title: string } | null = null;
+        if (!allBooks || trimmedBookId) {
+          const book = await resolveOwnedBook(host.env, op.userId, trimmedBookId || op.bookId);
+          if (!book) return { ...result({ error: "Book not found on this user's shelf. Use list_shelf_books to check available books." }), isError: true };
+          targetBook = { id: book.id, title: book.title };
+        }
+        return result(await queryReadingNotes(host.env, {
+          userId: op.userId,
+          currentBookId: op.bookId,
+          targetBook,
+          allBooks: Boolean(allBooks && !trimmedBookId),
+          query,
+          tag,
+          chapter,
+          chapterHref,
+          start,
+          end,
+          includeHighlights,
+          offset,
+          limit,
+        }));
       },
     }),
     defineTool({

@@ -4,6 +4,7 @@ import { askClient, getAskHistory, type AskRequest, type AskOperation, type AskE
 import { webSourceUrl } from '../../../shared/citations'
 import type { Locator } from '../book/annotations'
 import { pathForCrossBookCitation, validatePassage } from '../route/passage'
+import { flushStorage } from '../storage'
 import { getStorageMode } from '../storage/mode'
 import { useReader, type CurrentBook } from '../store/useReader'
 import { citationLocator, isSameBookCitation } from './citationTarget'
@@ -91,11 +92,13 @@ function BookChat({ current }: { current: CurrentBook }) {
               ? t('Searching your shelf…')
               : ev.name === 'list_shelf_books'
                 ? t('Checking your shelf…')
-                : ev.name === 'search_book'
-                  ? t("Searching this book…")
-                  : ev.name === 'get_book_outline'
-                    ? t("Checking the contents…")
-                    : t("Reading the passage…")
+                : ev.name === 'get_reading_notes'
+                  ? t('Checking your notes…')
+                  : ev.name === 'search_book'
+                    ? t("Searching this book…")
+                    : ev.name === 'get_book_outline'
+                      ? t("Checking the contents…")
+                      : t("Reading the passage…")
           updateReply((m) => ({ ...m, status }))
         } else if (ev.type === 'error') {
           throw new Error(ev.message)
@@ -187,7 +190,12 @@ function BookChat({ current }: { current: CurrentBook }) {
     const request = buildRequest(question)
     setQ('')
     setMsgs((m) => [...m, { id: crypto.randomUUID(), role: 'user', text: question, selection: passage?.text }, { id: replyId, role: 'ai', text: '', streaming: true, status: t("Thinking…") }])
-    await follow(replyId, { bookId: request.bookId, threadId: request.threadId, operationId: request.operationId! }, signal => askClient.ask(request, signal))
+    await follow(replyId, { bookId: request.bookId, threadId: request.threadId, operationId: request.operationId! }, async function* (signal) {
+      // Ensure recently typed/edited inline notes finish syncing to D1 before the agent inspects them.
+      await flushStorage().catch(() => undefined)
+      if (signal.aborted) return
+      yield* askClient.ask(request, signal)
+    })
   }
 
   const stop = async () => {
