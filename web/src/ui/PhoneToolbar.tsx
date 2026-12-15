@@ -6,7 +6,7 @@ import { Icon } from './icons'
 import './phone-reader.css'
 
 export function PhoneToolbar() {
-  const { current, scene, turned, leafCount, phoneControls: expanded, loading, showLogin, panel, setPanel, startAsk, returnToShelf } = useReader()
+  const { current, scene, turned, leafCount, phoneControls: expanded, loading, showLogin, panel, setPanel, openAsk, returnToShelf } = useReader()
   const [settings, setSettings] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const [fontSize, setFontSize] = useState(() => scene?.phoneFontSize ?? 20)
@@ -41,7 +41,7 @@ export function PhoneToolbar() {
       </div>
       <nav aria-label={t('Reading controls')}>
         <button onClick={() => { setSettings(false); setPanel(panel === 'toc' ? 'none' : 'toc') }}><Icon.list /><span>{t('Contents & marks')}</span></button>
-        <button onClick={() => { close(); startAsk() }}><Icon.sparkle /><span>{t('Ask AI')}</span></button>
+        <button onClick={() => { close(); openAsk() }}><Icon.sparkle /><span>{t('Ask AI')}</span></button>
         <button aria-expanded={settings} onClick={() => setSettings(!settings)}><span className="phone-type-icon">Aa</span><span>{t('Reading appearance')}</span></button>
       </nav>
     </div>

@@ -26,6 +26,25 @@ try {
   check(await page.evaluate(() => __reader.phone && __reader.visiblePages.left === -1 && __reader.pagination.config.pageW === 390), 'phone opens one viewport-sized page')
   check(await page.evaluate(() => !__reader.pagination.pages.some(p => p.special === 'blank')), 'phone sequence contains no spread-padding pages')
   await jump(page, 2)
+  check(await page.evaluate(() => {
+    const agent = document.querySelector('.agent-launcher')
+    const folio = document.querySelector('.phone-folio')
+    if (!agent || !folio) return false
+    const ar = agent.getBoundingClientRect(), fr = folio.getBoundingClientRect()
+    const style = getComputedStyle(agent)
+    return style.display !== 'none' && style.visibility !== 'hidden'
+      && ar.width > 0 && ar.width <= 36 && ar.height > 0 && ar.height <= 36
+      && ar.right <= innerWidth && ar.bottom <= innerHeight
+      && fr.right < ar.left
+  }), 'phone shows compact bottom-right Agent launcher by default without overlapping page folio')
+  await page.click('.agent-launcher')
+  await page.waitForSelector('.ask', { visible: true })
+  check(await page.$eval('.ask', el => {
+    const r = el.getBoundingClientRect(), launcher = document.querySelector('.agent-launcher').getBoundingClientRect()
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= launcher.top
+  }), 'phone Agent window opens cleanly above the compact launcher')
+  await page.click('.agent-launcher')
+  await page.waitForSelector('.ask', { hidden: true })
   await page.screenshot({ path: `${output}/reading.png` })
   const cdp = await page.createCDPSession()
   const touch = (type, x, y = 400, id = 1) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: /End|Cancel/.test(type) ? [] : [{ x, y, id }] })
@@ -46,7 +65,15 @@ try {
   check((await position(page)).index === 2, 'right swipe restores the preceding page')
   await page.touchscreen.tap(195, 350)
   check(await page.$eval('.phone-controls', e => e.dataset.open === 'true'), 'center tap opens reading controls')
+  check(await page.$eval('.agent-launcher', e => getComputedStyle(e).visibility === 'hidden'), 'idle Agent launcher hides while reading controls cover the bottom bar')
   await page.screenshot({ path: `${output}/controls.png` })
+  await page.click('.phone-bottom nav button:nth-child(2)')
+  await page.waitForSelector('.ask', { visible: true })
+  check(await page.$eval('.phone-controls', e => e.dataset.open === 'false'), 'Ask AI toolbar button opens Agent and dismisses reading controls')
+  await page.click('.agent-launcher')
+  await page.waitForSelector('.ask', { hidden: true })
+  await page.touchscreen.tap(195, 350)
+  check(await page.$eval('.phone-controls', e => e.dataset.open === 'true'), 'controls reopen cleanly')
   await page.click('.phone-top button:last-child')
   check(await page.$eval('.phone-controls', e => e.dataset.open === 'false'), 'controls can be dismissed without changing pages')
   const at = await page.$eval('.text-page .w', e => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })

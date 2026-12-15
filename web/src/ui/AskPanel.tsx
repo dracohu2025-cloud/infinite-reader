@@ -49,7 +49,7 @@ export function AskPanel() {
 }
 
 function BookChat({ current }: { current: CurrentBook }) {
-  const { ask, openAsk, closeAsk, returnToShelf, scene, session, billing, openBilling, refreshBilling, showLogin, loading, setShowLogin } = useReader()
+  const { ask, openAsk, closeAsk, returnToShelf, scene, session, billing, openBilling, refreshBilling, showLogin, loading, setShowLogin, phoneControls } = useReader()
   const isUploadedBook = Boolean(current.meta.status)
   const canAsk = session.status === 'user' && getStorageMode() === 'api' && isUploadedBook
   const localSample = session.status === 'user' && getStorageMode() === 'api' && !isUploadedBook
@@ -213,7 +213,7 @@ function BookChat({ current }: { current: CurrentBook }) {
   if (showLogin || loading) return null
 
   return (
-    <div className="reading-agent" data-ui onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}
+    <div className="reading-agent" data-ui data-reader-controls={phoneControls} onPointerDown={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key === 'Escape' && !e.nativeEvent.isComposing && ask) { e.preventDefault(); collapse() }
@@ -221,7 +221,7 @@ function BookChat({ current }: { current: CurrentBook }) {
     <button ref={launcher} type="button" className={'agent-launcher' + (ask ? ' on' : '')}
       aria-label={ask ? t("Close Infinite") : t("Open Infinite")} aria-expanded={!!ask} aria-controls="reader-agent-chat" aria-haspopup="dialog"
       title={ask ? t("Close Infinite") : t("Ask Infinite about this book")} onClick={() => ask ? collapse() : openAsk()}>
-      {ask ? <Icon.minus size={19} /> : <Icon.sparkle size={19} />}<span>Infinite</span>
+      {ask ? <Icon.minus size={19} /> : <Icon.sparkle size={19} />}<span className="agent-launcher-label">Infinite</span>
       {!ask && streaming && <span className="agent-activity" role="status" aria-label={t("Infinite is replying")} />}
     </button>
     {ask && <aside id="reader-agent-chat" className={'ask' + (expanded ? ' is-expanded' : '')} role="dialog" aria-modal="false" aria-labelledby="reader-agent-title">

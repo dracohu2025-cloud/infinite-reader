@@ -36,6 +36,21 @@ try {
     await page.waitForFunction(index => !__reader.book.busy && !!document.querySelector(`.text-layer.interactive .w[data-p="${index}"]`), {}, index)
   }
   await jump(2)
+  check(await page.evaluate(() => {
+    const agent = document.querySelector('.agent-launcher'), folio = document.querySelector('.phone-folio')
+    if (!agent || !folio) return false
+    const ar = agent.getBoundingClientRect(), fr = folio.getBoundingClientRect()
+    return getComputedStyle(agent).display !== 'none' && getComputedStyle(agent).visibility !== 'hidden'
+      && ar.width <= 36 && ar.height <= 36 && fr.right < ar.left && ar.right <= innerWidth && ar.bottom <= innerHeight
+  }), 'iPad mini portrait shows compact default Agent launcher without colliding with folio')
+  await page.click('.agent-launcher')
+  await page.waitForSelector('.ask', { visible: true })
+  check(await page.$eval('.ask', el => {
+    const r = el.getBoundingClientRect(), launcher = document.querySelector('.agent-launcher').getBoundingClientRect()
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= launcher.top
+  }), 'iPad mini portrait opens Agent cleanly above the compact launcher')
+  await page.click('.agent-launcher')
+  await page.waitForSelector('.ask', { hidden: true })
   await page.screenshot({ path: `${output}/portrait.png` })
   const touch = (type, x, y = 450) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: /End|Cancel/.test(type) ? [] : [{ x, y, id: 1 }] })
   await touch('touchStart', 700)
@@ -65,6 +80,13 @@ try {
   await page.waitForFunction(() => __reader.pagination.config.pageW === 1133 && __reader.pagination.config.pageH === 660)
   const after = await position(page)
   check(after.chapter === before.chapter && after.start <= before.start && after.end >= before.start, 'rotation keeps the same source passage in a single page')
+  check(await page.evaluate(() => {
+    const agent = document.querySelector('.agent-launcher'), folio = document.querySelector('.phone-folio')
+    if (!agent || !folio) return false
+    const ar = agent.getBoundingClientRect(), fr = folio.getBoundingClientRect()
+    return getComputedStyle(agent).display !== 'none' && getComputedStyle(agent).visibility !== 'hidden'
+      && ar.width <= 36 && ar.height <= 36 && fr.right < ar.left && ar.right <= innerWidth && ar.bottom <= innerHeight
+  }), 'iPad mini landscape retains the compact default Agent launcher')
   await page.screenshot({ path: `${output}/landscape.png` })
   await viewport(507, 1040, 744, 1133)
   await page.waitForFunction(() => __reader.pagination.config.pageW === 507)

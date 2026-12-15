@@ -1316,7 +1316,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     if (!locator || !text) return
     scene?.clearSelection()
     scene?.showPseudoSelection(locator)
-    set({ ask: { kind: 'passage', locator, text, rect: popover.rect }, popover: null, editingNote: null, panel: 'none' })
+    set({ ask: { kind: 'passage', locator, text, rect: popover.rect }, popover: null, editingNote: null, panel: 'none', phoneControls: false })
     const room = window.innerWidth - 440
     const over = popover.rect.left + popover.rect.width + 24 - room
     if (over > 0 && window.innerWidth > 900) scene?.nudgePx(-over)
@@ -1327,7 +1327,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     if (!get().current) return
     get().scene?.clearSelection()
     get().scene?.showPseudoSelection(null)
-    set({ ask: { kind: 'book' }, popover: null, editingNote: null, panel: 'none' })
+    set({ ask: { kind: 'book' }, popover: null, editingNote: null, panel: 'none', phoneControls: false })
   },
 
   closeAsk() {

@@ -312,10 +312,27 @@ try {
   await page.setViewport({ width: 430, height: 932, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
   await page.reload({ waitUntil: 'domcontentloaded' }); await ready()
   await page.waitForSelector('.app[data-phone-reading]')
-  await page.waitForSelector('.atlas-dock-trigger')
-  assert.equal(await page.$eval('.atlas-dock', el => getComputedStyle(el).display), 'none', 'immersive reading stays uncluttered')
+  await page.waitForSelector('.atlas-dock-trigger', { visible: true })
+  assert.ok(await page.evaluate(() => {
+    const dock = document.querySelector('.atlas-dock-launcher')?.getBoundingClientRect()
+    const folio = document.querySelector('.phone-folio')?.getBoundingClientRect()
+    const agent = document.querySelector('.agent-launcher')?.getBoundingClientRect()
+    return !!dock && !!folio && !!agent
+      && dock.height > 0 && dock.height <= 36 && agent.width <= 36 && agent.height <= 36
+      && dock.left >= 0 && dock.right < folio.left && folio.right < agent.left && agent.right <= innerWidth
+      && dock.bottom <= innerHeight && agent.bottom <= innerHeight
+  }), 'phone reading displays compact bottom-left location and bottom-right Agent launchers by default without colliding with folio')
+  await page.click('[data-text-atlas]')
+  await page.waitForSelector('.atlas-dock-mini .atlas-map-controls button:not(:disabled)')
+  assert.ok(await page.$eval('.atlas-dock-panel', el => {
+    const panel = el.getBoundingClientRect(), agent = document.querySelector('.agent-launcher')?.getBoundingClientRect()
+    return panel.left >= 0 && panel.right <= innerWidth && panel.top >= 0 && (!agent || panel.bottom <= agent.top)
+  }), 'direct phone location tap opens miniature inside viewport above the compact launchers')
+  await page.click('[aria-label="收起地图"]')
+  await page.waitForSelector('.atlas-dock-panel', { hidden: true })
   await page.click('.phone-folio')
   await page.waitForSelector('.atlas-dock-trigger', { visible: true })
+  assert.equal(await page.$eval('.agent-launcher', el => getComputedStyle(el).visibility), 'hidden', 'idle Agent launcher hides when phone controls open')
   assert.equal(await page.$eval('[data-image-atlas]', el => el.disabled), true)
   await page.click('[data-text-atlas]')
   assert.equal(await page.$('.atlas-dock-map-item'), null, 'text launcher skips the intermediate list')
