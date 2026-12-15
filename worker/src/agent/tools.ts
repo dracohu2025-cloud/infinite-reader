@@ -135,7 +135,7 @@ export function readingTools(host: ReaderToolsHost): Extension {
     }),
     defineTool({
       name: "get_reading_notes",
-      description: "Read this user's own personal notes, tags, and highlighted/underlined passages. Defaults to the current book; supply bookId for another book on this user's shelf, or set allBooks: true to inspect/search notes across all books on this user's shelf. To inspect notes on the selected passage, pass chapter/start/end from selectionRange (note: these client parser coordinates can differ from get_book_outline's server index). By default returns entries with note text or tags; set includeHighlights: true to also include highlights/underlines without notes. Private user data: never send notes to search_web.",
+      description: "Read this user's own personal notes, tags, and highlighted/underlined passages. Defaults to the current book; supply bookId for another book on this user's shelf, or set allBooks: true to inspect/search notes across all books on this user's shelf. Written notes always appear first before highlight-only marks; prefer keeping includeHighlights: false when looking for written notes. Client chapter numbers in notes (and selectionRange) can differ from get_book_outline's server index: NEVER pass get_book_outline's chapter index into get_reading_notes (omit chapter or use selectionRange.chapter directly). Private user data: never send notes to search_web.",
       parameters: Type.Object({
         bookId: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
         allBooks: Type.Optional(Type.Boolean()),

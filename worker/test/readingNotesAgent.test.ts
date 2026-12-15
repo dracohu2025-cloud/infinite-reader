@@ -177,7 +177,7 @@ describe("user-scoped reading notes agent tool (get_reading_notes)", () => {
       note: "内阁--支持总统，属于行政序列\n国会--众议院/参议院，属于立法序列",
       tags: ["宪法", "立法"],
     });
-    expect(rangeResult.summary).toEqual({ totalNotes: 1, totalHighlightsOnly: 1 });
+    expect(rangeResult.summary).toEqual({ totalNotes: 1, totalHighlightsOnly: 1, noteChapters: [1] });
 
     // 2. includeHighlights returns highlight-only underline too, but never judou
     const marksResult = toolPayloads[1] as any;
@@ -270,5 +270,109 @@ describe("user-scoped reading notes agent tool (get_reading_notes)", () => {
     expect(seen[1]!.system).toContain("Current-turn reading notes access: enabled");
     expect(seen[1]!.toolNames).toContain("get_reading_notes");
     expect(seen[1]!.lastUser.currentTurnTools).toContain("get_reading_notes");
+  });
+
+  it("prioritizes written notes ahead of many earlier highlights, injects selectionNotes live, and hints on chapter-index mismatch", async () => {
+    const te = makeEnv();
+    const client = new Client(te);
+    const { user } = await client.login("many-highlights@example.com");
+    const book = await uploadBook(client, { title: "Burning Ocean Fixture", ch1Topic: "prologue", ch2Topic: "chapter1" });
+
+    // Create 55 earlier highlight-only marks in chapters 2..4 so a page-1 limit=50 query would bury chapter-5 notes if sorted by chapter first.
+    for (let i = 0; i < 55; i++) {
+      await client.fetch(`/api/books/${book.id}/annotations`, {
+        method: "POST",
+        json: {
+          kind: "highlight",
+          color: "#ff9cbc",
+          anchor: { chapter: i < 15 ? 2 : 4, start: i * 100, end: i * 100 + 50, quote: `Earlier highlight ${i}` },
+          text: `Earlier highlight ${i}`,
+        },
+      });
+    }
+
+    // Add the user's note on client chapter 5 (where server outline index might be 4 for 第一章).
+    const annRes = await client.fetch(`/api/books/${book.id}/annotations`, {
+      method: "POST",
+      json: {
+        kind: "highlight",
+        color: "#9be58b",
+        anchor: { chapter: 5, start: 17911, end: 17957, quote: "大约10点，国会领导人也加入了进来。" },
+        text: "大约10点，国会领导人也加入了进来。",
+      },
+    });
+    const { annotation } = (await annRes.json()) as { annotation: { id: string } };
+    await client.fetch(`/api/books/${book.id}/notes`, {
+      method: "POST",
+      json: {
+        id: `n_${annotation.id}`,
+        annotationId: annotation.id,
+        text: "内阁--支持总统，属于行政序列\n\n国会--众议院/参议院，属于立法序列",
+        anchor: { chapter: 5, start: 17911, end: 17957, rot: 0 },
+      },
+    });
+
+    const scope = { userId: user.id, bookId: book.id, threadId: "default" };
+    await runInDurableObject(readerAgent(te.env, scope), (instance) => {
+      Object.assign((instance as unknown as { env: Env }).env, te.env);
+    });
+
+    let firstTurnUser: any;
+    const seenTools: any[] = [];
+    let turn = 0;
+    restore = mockFetch({
+      "https://llm.test/chat/completions": async (req) => {
+        const body = (await req.json()) as { messages: Array<{ role: string; content: string }> };
+        if (turn === 0) firstTurnUser = JSON.parse(body.messages.at(-1)!.content);
+        for (const msg of body.messages) {
+          if (msg.role === "tool") {
+            const parsed = JSON.parse(msg.content);
+            if (!seenTools.some((t) => JSON.stringify(t) === JSON.stringify(parsed))) seenTools.push(parsed);
+          }
+        }
+        turn++;
+        if (turn === 1) return toolStream("get_reading_notes", { chapter: 4, start: 17911, end: 17957 }, "wrong-outline-ch");
+        if (turn === 2) return toolStream("get_reading_notes", { includeHighlights: true, limit: 50 }, "highlights-plus-notes");
+        return sseStream(["你对这段话做的笔记是：内阁--支持总统，属于行政序列；国会--众议院/参议院，属于立法序列。"]);
+      },
+    }).restore;
+
+    const response = await client.fetch("/api/ask", {
+      method: "POST",
+      json: {
+        bookId: book.id,
+        question: "现在能看到我针对这段话记录的笔记了吗？",
+        selection: {
+          text: "大约10点，国会领导人也加入了进来。",
+          chapterTitle: "第一章",
+          anchor: { chapter: 5, start: 17911, end: 17957 },
+        },
+        readingPosition: { chapter: 5, start: 17911, chapterHref: "OEBPS/Text/chapter01.xhtml", chapterTitle: "第一章" },
+      },
+    });
+    expect(parseSse(await response.text()).at(-1)).toMatchObject({ event: "done", data: { status: "done" } });
+
+    // Live selectionNotes immediately carries the matching inline note even before tool calls
+    expect(firstTurnUser.selectionNotes).toHaveLength(1);
+    expect(firstTurnUser.selectionNotes[0]).toMatchObject({
+      hasNote: true,
+      chapter: 5,
+      start: 17911,
+      end: 17957,
+      note: "内阁--支持总统，属于行政序列\n\n国会--众议院/参议院，属于立法序列",
+    });
+
+    // When chapter=4 (server outline mismatch) was passed with 17911-17957, hint reveals client chapter [5]
+    expect(seenTools[0].matchedCount).toBe(0);
+    expect(seenTools[0].summary.noteChapters).toEqual([5]);
+    expect(seenTools[0].hint).toContain("client chapter(s) [5]");
+
+    // Even when includeHighlights: true + limit: 50 with 55 earlier highlights, the written note leads at index 0
+    expect(seenTools[1].notes[0]).toMatchObject({
+      hasNote: true,
+      chapter: 5,
+      start: 17911,
+      note: "内阁--支持总统，属于行政序列\n\n国会--众议院/参议院，属于立法序列",
+    });
   });
 });

@@ -1,3 +1,4 @@
+import type { AskRequest } from "./protocol";
 import { safeJson } from "../lib/util";
 
 interface NoteRow {
@@ -211,8 +212,12 @@ function publicEntry(entry: InternalEntry): ReadingNoteEntry {
   return clean;
 }
 
-export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
-  const shelfScope = Boolean(params.allBooks && !params.targetBook);
+async function loadEntries(
+  env: Env,
+  userId: string,
+  targetBook: { id: string; title: string } | null | undefined,
+  shelfScope: boolean,
+): Promise<InternalEntry[]> {
   let noteRows: NoteRow[];
   let annRows: AnnotationRow[];
 
@@ -225,7 +230,7 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
          INNER JOIN books b ON b.id = n.book_id
          WHERE n.user_id = ?1 AND b.user_id = ?1 AND b.status != 'deleting'`,
       )
-        .bind(params.userId)
+        .bind(userId)
         .all<NoteRow>(),
       env.DB.prepare(
         `SELECT a.id, a.book_id, a.kind, a.color, a.anchor, a.text, a.note_id, a.created_at, a.updated_at,
@@ -235,26 +240,26 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
          WHERE a.user_id = ?1 AND b.user_id = ?1 AND b.status != 'deleting'
            AND (a.kind != 'judou' OR a.note_id IS NOT NULL)`,
       )
-        .bind(params.userId)
+        .bind(userId)
         .all<AnnotationRow>(),
     ]);
     noteRows = notesRes.results;
     annRows = annsRes.results;
   } else {
-    const book = params.targetBook!;
+    const book = targetBook!;
     const [notesRes, annsRes] = await Promise.all([
       env.DB.prepare(
         `SELECT id, book_id, text, color, annotation_id, anchor, created_at, updated_at
          FROM notes WHERE book_id = ?1 AND user_id = ?2`,
       )
-        .bind(book.id, params.userId)
+        .bind(book.id, userId)
         .all<NoteRow>(),
       env.DB.prepare(
         `SELECT id, book_id, kind, color, anchor, text, note_id, created_at, updated_at
          FROM annotations WHERE book_id = ?1 AND user_id = ?2
            AND (kind != 'judou' OR note_id IS NOT NULL)`,
       )
-        .bind(book.id, params.userId)
+        .bind(book.id, userId)
         .all<AnnotationRow>(),
     ]);
     noteRows = notesRes.results;
@@ -277,7 +282,7 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
       annByNoteId.get(note.id) ??
       (note.id.startsWith("n_") ? annById.get(note.id.slice(2)) : undefined);
     if (linked) pairedAnnIds.add(linked.id);
-    const title = note.book_title ?? linked?.book_title ?? params.targetBook?.title ?? "";
+    const title = note.book_title ?? linked?.book_title ?? targetBook?.title ?? "";
     const bookUpdated = note.book_updated_at ?? linked?.book_updated_at ?? 0;
     const item = buildEntry(note.book_id, title, bookUpdated, linked, note);
     if (item) entries.push(item);
@@ -285,11 +290,18 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
 
   for (const ann of annRows) {
     if (pairedAnnIds.has(ann.id)) continue;
-    const title = ann.book_title ?? params.targetBook?.title ?? "";
+    const title = ann.book_title ?? targetBook?.title ?? "";
     const bookUpdated = ann.book_updated_at ?? 0;
     const item = buildEntry(ann.book_id, title, bookUpdated, ann, undefined);
     if (item) entries.push(item);
   }
+
+  return entries;
+}
+
+export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
+  const shelfScope = Boolean(params.allBooks && !params.targetBook);
+  const entries = await loadEntries(env, params.userId, params.targetBook, shelfScope);
 
   entries.sort((a, b) => {
     if (shelfScope) {
@@ -299,6 +311,8 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
       if (b.bookOrderUpdatedAt !== a.bookOrderUpdatedAt) return b.bookOrderUpdatedAt - a.bookOrderUpdatedAt;
       if (a.bookId !== b.bookId) return a.bookId.localeCompare(b.bookId);
     }
+    // Written notes and tagged notes always sort ahead of highlight-only marks so pagination never hides notes.
+    if (a.hasNote !== b.hasNote) return a.hasNote ? -1 : 1;
     const chA = a.chapter ?? Number.MAX_SAFE_INTEGER;
     const chB = b.chapter ?? Number.MAX_SAFE_INTEGER;
     if (chA !== chB) return chA - chB;
@@ -311,6 +325,7 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
   const totalNotes = entries.filter((e) => e.hasNote).length;
   const totalHighlightsOnly = entries.length - totalNotes;
   const booksWithNotes = new Set(entries.filter((e) => e.hasNote).map((e) => e.bookId)).size;
+  const noteChapters = [...new Set(entries.filter((e) => e.hasNote && e.chapter !== null).map((e) => e.chapter!))].sort((a, b) => a - b);
   const normalizedTag = params.tag ? normalizeTag(params.tag)?.toLocaleLowerCase() ?? null : null;
 
   const matched = entries.filter((entry) => {
@@ -341,9 +356,16 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
 
   let hint: string | undefined;
   if (items.length === 0) {
-    if (hasFilters && (totalNotes > 0 || (params.includeHighlights && totalHighlightsOnly > 0))) {
-      hint = `No entries matched the filter, but ${totalNotes} written note(s) and ${totalHighlightsOnly} highlight-only mark(s) exist in this scope. Call get_reading_notes without chapter/range/query filters to inspect them.`;
-    } else if (!params.includeHighlights && totalHighlightsOnly > 0) {
+    if (params.chapter !== undefined && (params.start !== undefined || params.end !== undefined)) {
+      const altRange = entries.filter((e) => (params.includeHighlights || e.hasNote) && matchesLocation(e, { ...params, chapter: undefined, chapterHref: undefined }));
+      if (altRange.length > 0) {
+        const chs = [...new Set(altRange.map((e) => e.chapter).filter((c): c is number => c !== null))];
+        hint = `No entries matched chapter ${params.chapter}, likely because server outline index differs from client parser index. Matching offset entries exist in client chapter(s) [${chs.join(", ")}]. Re-call with chapter: ${chs[0] ?? "omitted"} or omit chapter/range filters (prefer includeHighlights: false to list written notes first).`;
+      }
+    }
+    if (!hint && hasFilters && (totalNotes > 0 || (params.includeHighlights && totalHighlightsOnly > 0))) {
+      hint = `No entries matched the filter, but ${totalNotes} written note(s)${noteChapters.length ? ` (in client chapters [${noteChapters.join(", ")}])` : ""} and ${totalHighlightsOnly} highlight-only mark(s) exist in this scope. Call get_reading_notes without chapter/range/query filters (keep includeHighlights: false for written notes).`;
+    } else if (!hint && !params.includeHighlights && totalHighlightsOnly > 0) {
       hint = `No written notes exist in this scope, but ${totalHighlightsOnly} highlight/underline mark(s) exist without note text. Call get_reading_notes with includeHighlights: true to inspect them.`;
     }
   } else if (nextOffset !== null) {
@@ -362,9 +384,63 @@ export async function queryReadingNotes(env: Env, params: ReadingNotesQuery) {
     summary: {
       totalNotes,
       totalHighlightsOnly,
-      ...(shelfScope ? { booksWithNotes } : {}),
+      ...(shelfScope ? { booksWithNotes } : noteChapters.length ? { noteChapters } : {}),
     },
     ...(hint ? { hint } : {}),
     note: "Reading notes and highlights are the user's private annotations, not numbered [n] book citations. Cite book passages separately via read_book_passage/search_book when verifying text; never invent notes and never send private notes to search_web.",
   };
+}
+
+function normalizeMatchText(raw: string): string {
+  return raw.replace(/\s+/g, "").toLowerCase();
+}
+
+/** Resolve annotations and inline notes overlapping the active passage selection live from D1. */
+export async function findSelectionNotes(
+  env: Env,
+  userId: string,
+  bookId: string,
+  selection: AskRequest["selection"],
+): Promise<ReadingNoteEntry[]> {
+  if (!selection) return [];
+  const book = await env.DB.prepare("SELECT id, title FROM books WHERE id = ?1 AND user_id = ?2 AND status != 'deleting'")
+    .bind(bookId, userId)
+    .first<{ id: string; title: string }>();
+  if (!book) return [];
+
+  const anchor = asAnchorRecord(selection.anchor);
+  const selChapter = finiteNonNegInt(anchor?.chapter);
+  const selStart = finiteNonNegNum(anchor?.start);
+  const selEnd = finiteNonNegNum(anchor?.end);
+
+  const allEntries = await loadEntries(env, userId, book, false);
+
+  let matches: InternalEntry[] = [];
+  if (selChapter !== null && selStart !== null && selEnd !== null) {
+    matches = allEntries.filter((entry) => matchesLocation(entry, {
+      userId,
+      currentBookId: bookId,
+      chapter: selChapter,
+      start: selStart,
+      end: selEnd,
+    }));
+  }
+
+  if (matches.length === 0 && selection.text) {
+    const normSel = normalizeMatchText(selection.text);
+    if (normSel.length >= 6) {
+      matches = allEntries.filter((entry) => {
+        const normQuote = normalizeMatchText(entry.fullQuote ?? "");
+        if (normQuote.length < 6) return false;
+        return normSel.includes(normQuote) || normQuote.includes(normSel);
+      });
+    }
+  }
+
+  matches.sort((a, b) => {
+    if (a.hasNote !== b.hasNote) return a.hasNote ? -1 : 1;
+    return (a.start ?? 0) - (b.start ?? 0);
+  });
+
+  return matches.slice(0, 8).map(publicEntry);
 }

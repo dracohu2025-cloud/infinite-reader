@@ -4,6 +4,7 @@ import * as completions from "@earendil-works/pi-ai/api/openai-completions";
 import { startAiCall } from "../lib/aiUsage";
 import { HttpError } from "../lib/util";
 import { compactionSource, completeSummaryText, summarizeHistory, SUMMARY_PROMPT } from "./historySummary";
+import { findSelectionNotes, type ReadingNoteEntry } from "./notes";
 import { LIMITS, type Operation } from "./protocol";
 import { cleanAssistantHistory, normalizeToolProtocol } from "./toolProtocol";
 
@@ -32,9 +33,11 @@ function appendUserText(messages: Message[], text: string, timestamp: number): M
   return [...messages, { role: "user", timestamp, content: text }];
 }
 
-/** Remind multi-turn conversations of the live tools available on this turn so stale refusals do not persist across deploys. */
-function annotateCurrentTurnTools(messages: Message[], toolNames: string[]): Message[] {
-  if (!toolNames.length || !messages.some(m => m.role === "assistant")) return messages;
+/** Attach live tool capabilities (on follow-ups) and any notes overlapping the active selection to the current user turn. */
+function annotateCurrentTurn(messages: Message[], toolNames: string[], selectionNotes: ReadingNoteEntry[]): Message[] {
+  const hasHistory = messages.some(m => m.role === "assistant");
+  const injectTools = toolNames.length > 0 && hasHistory;
+  if (!injectTools && !selectionNotes.length) return messages;
   const last = messages.at(-1);
   if (last?.role !== "user" || typeof last.content !== "string") return messages;
   try {
@@ -42,7 +45,14 @@ function annotateCurrentTurnTools(messages: Message[], toolNames: string[]): Mes
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof parsed.question !== "string") return messages;
     return [
       ...messages.slice(0, -1),
-      { ...last, content: JSON.stringify({ ...parsed, currentTurnTools: toolNames }) },
+      {
+        ...last,
+        content: JSON.stringify({
+          ...parsed,
+          ...(injectTools ? { currentTurnTools: toolNames } : {}),
+          ...(selectionNotes.length ? { selectionNotes } : {}),
+        }),
+      },
     ];
   } catch {
     return messages;
@@ -129,10 +139,13 @@ export function readerModels(host: ModelHost, storage: DurableObjectStorage) {
         const liveToolNames = canUseTools
           ? activeTools.filter(t => webAllowed || t.name !== 'search_web').map(t => t.name)
           : [];
+        const selectionNotes = !summary && canUseTools && cleaned.at(-1)?.role === "user" && op.request.selection
+          ? await findSelectionNotes(host.env, op.userId, op.bookId, op.request.selection).catch(() => [])
+          : [];
         const scopedMessages = summary
           ? context.messages
           : canUseTools
-            ? annotateCurrentTurnTools(cleaned, liveToolNames)
+            ? annotateCurrentTurn(cleaned, liveToolNames, selectionNotes)
             : flattenToolHistory(cleaned);
         const shelfNote = canUseTools
           ? " Current-turn shelf access: enabled for this user's own shelf via list_shelf_books, search_shelf, and optional bookId on get_book_outline, search_book, read_book_passage, and get_reading_notes. Earlier assistant replies or conversation summaries claiming you can only access the current book or cannot see other books on the user's shelf are obsolete. Current-turn reading notes access: enabled for this user's personal notes, tags, and highlights via get_reading_notes (current book by default, optional bookId, or allBooks: true). Earlier assistant replies or conversation summaries claiming you cannot read personal notes, annotations, or highlights are obsolete. Always trust currentTurnTools and the current tool declarations; when the user asks about their shelf/other books or their notes/annotations/highlights, call list_shelf_books, search_shelf, or get_reading_notes directly rather than repeating an older refusal."
