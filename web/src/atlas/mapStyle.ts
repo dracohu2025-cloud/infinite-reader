@@ -1,5 +1,5 @@
-import type { StyleSpecification } from 'maplibre-gl'
-import { WATER_COLOR, WATER_FALLBACK_OPACITY, hydrologyLayers, hydrologySources } from './hydrology.ts'
+import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl'
+import { WATER_COLOR, WATER_DETAIL_SOURCE, WATER_FALLBACK_OPACITY, hydrologyLayers, hydrologySources } from './hydrology.ts'
 import { TERRAIN_DETAIL_ZOOM } from './terrainView.ts'
 
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
@@ -44,5 +44,42 @@ export function atlasStyle(origin: string, locale = 'zh-CN'): StyleSpecification
       { id: 'water', type: 'fill', source: 'water', paint: { 'fill-color': WATER, 'fill-opacity': WATER_FALLBACK_OPACITY, 'fill-antialias': true } },
       ...hydrologyLayers(locale === 'zh-CN'),
     ],
+  }
+}
+
+export interface ProgressiveAtlasStyle {
+  base: StyleSpecification
+  water: { sourceId: 'water'; source: SourceSpecification; layer: LayerSpecification }
+  dem: {
+    sources: { elevation: SourceSpecification; shading: SourceSpecification }
+    layers: LayerSpecification[]
+  }
+  terrain: { sourceId: 'terrain'; source: SourceSpecification }
+  rivers: { sourceId: 'rivers'; source: SourceSpecification; layers: LayerSpecification[] }
+  detail: { sourceId: typeof WATER_DETAIL_SOURCE; source: SourceSpecification; layers: LayerSpecification[] }
+}
+
+/** Split the full style so initial globe paint waits only for bundled relief tiles. */
+export function progressiveAtlasStyle(origin: string, locale = 'zh-CN'): ProgressiveAtlasStyle {
+  const full = atlasStyle(origin, locale)
+  const layer = (id: string) => full.layers.find((entry) => entry.id === id)!
+  return {
+    base: {
+      ...full,
+      sources: { relief: full.sources.relief! },
+      layers: [layer('ocean'), layer('relief')],
+    },
+    water: { sourceId: 'water', source: full.sources.water!, layer: layer('water') },
+    dem: {
+      sources: { elevation: full.sources.elevation!, shading: full.sources.shading! },
+      layers: [layer('elevation-color'), layer('hillshade')],
+    },
+    terrain: { sourceId: 'terrain', source: full.sources.terrain! },
+    rivers: { sourceId: 'rivers', source: full.sources.rivers!, layers: [layer('rivers'), layer('river-labels')] },
+    detail: {
+      sourceId: WATER_DETAIL_SOURCE,
+      source: full.sources[WATER_DETAIL_SOURCE]!,
+      layers: full.layers.filter((entry) => 'source' in entry && entry.source === WATER_DETAIL_SOURCE),
+    },
   }
 }

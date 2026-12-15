@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { expression, validateStyleMin } from '@maplibre/maplibre-gl-style-spec'
 import type { Map as GlobeMap } from 'maplibre-gl'
-import { atlasStyle } from './mapStyle.ts'
+import { atlasStyle, progressiveAtlasStyle } from './mapStyle.ts'
 import { waterName, watchWaterDetail, WATER_DETAIL_SOURCE } from './hydrology.ts'
 
 test('both language styles validate, contain water-only detail and use local fonts', () => {
@@ -13,6 +13,24 @@ test('both language styles validate, contain water-only detail and use local fon
     assert.equal(s.glyphs, undefined)
     assert.deepEqual(new Set(s.layers.filter(l => 'source' in l && l.source === WATER_DETAIL_SOURCE).map(l => 'source-layer' in l && l['source-layer'])), new Set(['water', 'waterway', 'water_name']))
     assert.ok(s.layers.filter(l => 'source' in l && l.source === WATER_DETAIL_SOURCE).every(l => l.minzoom! >= 8))
+  }
+})
+
+test('progressiveAtlasStyle starts with only bundled relief and preserves all detail layers', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const full = atlasStyle('https://example.test', locale)
+    const prog = progressiveAtlasStyle('https://example.test', locale)
+    assert.deepEqual(validateStyleMin(prog.base), [])
+    assert.deepEqual(Object.keys(prog.base.sources), ['relief'])
+    assert.deepEqual(prog.base.layers.map(l => l.id), ['ocean', 'relief'])
+    const combinedLayers = [
+      ...prog.base.layers.map(l => l.id),
+      ...prog.dem.layers.map(l => l.id),
+      prog.water.layer.id,
+      ...prog.rivers.layers.map(l => l.id),
+      ...prog.detail.layers.map(l => l.id),
+    ]
+    assert.deepEqual(combinedLayers, full.layers.map(l => l.id))
   }
 })
 

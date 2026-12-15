@@ -3,6 +3,11 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# Static atlas relief tiles and natural earth vectors change rarely; allow browser HTTP caching
+# while keeping them out of initial PWA install precache.
+/atlas/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 # Service Worker must always revalidate so offline shell updates activate promptly.
 /sw.js
   Cache-Control: no-cache

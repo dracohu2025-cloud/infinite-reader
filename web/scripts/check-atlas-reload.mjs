@@ -11,6 +11,8 @@ try {
   await page.setRequestInterception(true)
   page.on('request', req => {
     const url = new URL(req.url())
+    // Avoid Service Worker taking over navigation while Puppeteer request interception is active.
+    if (url.pathname === '/sw.js') return void req.abort()
     if (/\/assets\/AtlasMap-.*\.js$/.test(url.pathname) && breakModule) {
       blocked++; return void req.respond({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Old asset missing</title>' })
     }
@@ -40,7 +42,8 @@ try {
   await page.goto(process.env.READER_URL || 'http://127.0.0.1:5202/?sample=zh&lang=en', { waitUntil: 'domcontentloaded' })
   await openMap()
   await page.waitForFunction(() => document.querySelector('.atlas-map-status button')?.textContent === 'Refresh page')
-  assert.equal(blocked, 1)
+  // Vite emits both a <link rel="modulepreload"> and the dynamic import() for the target chunk.
+  assert.ok(blocked >= 1 && blocked <= 2, `unexpected AtlasMap retry count: ${blocked}`)
   assert.equal(await page.$('.atlas-map-canvas'), null)
   assert.match(await page.$eval('.atlas-map-status', el => el.textContent), /Saved recognition results will be kept/)
   assert.equal(await page.$$eval('.atlas-places button', els => els.length), 1)
@@ -53,7 +56,7 @@ try {
   await page.waitForSelector('.atlas-map-controls button:not(:disabled)')
   assert.ok(await page.$('.maplibregl-canvas'))
   assert.equal(await page.$('.atlas-map-status'), null)
-  assert.ok(await page.$('.atlas-map-notice'))
+  await page.waitForSelector('.atlas-map-notice')
   await page.click('.atlas-map-controls button:nth-child(2)')
   await page.waitForFunction(() => document.querySelector('.atlas-map-canvas')?.dataset.labels === 'hidden')
   await page.screenshot({ path: '/tmp/atlas-reload-globe.png' })

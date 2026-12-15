@@ -1,30 +1,53 @@
 import { getLocale, useT } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
-import type { Map as GlobeMap } from 'maplibre-gl'
+import type { Map as GlobeMap, SourceSpecification } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { BookMap } from '../atlas/catalog'
-import { formatGeoLineBadge, GRATICULE_HIT_LAYER, GRATICULE_SOURCE, buildGraticuleFeatureCollection, graticuleFocusTarget, graticuleLayers } from '../atlas/graticule'
-import { WATER_DETAIL_SOURCE, watchWaterDetail } from '../atlas/hydrology'
-import { atlasStyle } from '../atlas/mapStyle'
+import { formatGeoLineBadge, GRATICULE_GLOBAL_LAYER, GRATICULE_HIT_LAYER, GRATICULE_SOURCE, buildGraticuleFeatureCollection, graticuleFocusTarget, graticuleLayers } from '../atlas/graticule'
+import { WATER_DETAIL_SOURCE, WATER_DETAIL_ZOOM, watchWaterDetail } from '../atlas/hydrology'
+import { progressiveAtlasStyle } from '../atlas/mapStyle'
 import { ATLAS_MAX_ZOOM, findTerrainFocus, TERRAIN_VIEW } from '../atlas/terrainView'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 maplibregl.setWorkerUrl(workerUrl)
+maplibregl.prewarm()
 
-export interface AtlasMapProps { atlas: Omit<BookMap, 'image'>; selected: string | null; onSelect: (id: string | null) => void; compact?: boolean; readingMap?: boolean; focusPlace?: Pick<BookMap['places'][number], 'id' | 'coordinates' | 'line'> }
+export interface AtlasCameraSnapshot {
+  center: [number, number]
+  zoom: number
+  pitch: number
+  bearing: number
+  terrain: boolean
+}
+
+export interface AtlasMapProps {
+  atlas: Omit<BookMap, 'image'>
+  selected: string | null
+  onSelect: (id: string | null) => void
+  compact?: boolean
+  readingMap?: boolean
+  focusPlace?: Pick<BookMap['places'][number], 'id' | 'coordinates' | 'line'>
+  initialView?: AtlasCameraSnapshot
+  onViewChange?: (view: AtlasCameraSnapshot) => void
+}
 
 const RECOGNIZED_PLACE_ZOOM = 9
 
-export default function AtlasMap({ atlas, selected, onSelect, compact = false, readingMap = false, focusPlace }: AtlasMapProps) {
+export default function AtlasMap({ atlas, selected, onSelect, compact = false, readingMap = false, focusPlace, initialView, onViewChange }: AtlasMapProps) {
   const t = useT()
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<GlobeMap | null>(null)
   const requestedFocus = useRef(focusPlace)
+  const initialViewRef = useRef(initialView)
+  const onViewChangeRef = useRef(onViewChange)
+  const readyRef = useRef(false)
+  const skipRestoreFlyRef = useRef<string | null>(!focusPlace && initialView && selected ? selected : null)
   const markers = useRef(new Map<string, HTMLButtonElement>())
   const select = useRef(onSelect)
   const terrainFlight = useRef<'overview' | 'refine' | 'detail' | null>(null)
   const terrainTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const terrainSourceRef = useRef<SourceSpecification | null>(null)
   const returnView = useRef<{ center: [number, number]; zoom: number; pitch: number; bearing: number } | null>(null)
   const [ready, setReady] = useState(false)
   const [fatal, setFatal] = useState(false)
@@ -43,21 +66,38 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
 
   useEffect(() => { select.current = onSelect }, [onSelect])
   useEffect(() => { requestedFocus.current = focusPlace }, [focusPlace])
+  useEffect(() => { initialViewRef.current = initialView }, [initialView])
+  useEffect(() => { onViewChangeRef.current = onViewChange }, [onViewChange])
   useEffect(() => {
     const el = container.current!
+    readyRef.current = false
     // A changed set of places creates a fresh map; never retain the old readiness/terrain UI.
     // eslint-disable-next-line react/set-state-in-effect
     setReady(false); setTerrain(false); setTerrainLoading(false); setFatal(false); setLimited(false); setWaterLimited(false)
     let map: GlobeMap | null = null
     let stopWaterDetail: (() => void) | undefined
+    let disposed = false
+    let waterFailed = false
+    let postWaterAttached = false
+    let detailAttached = false
+    let onWaterData: ((event: { sourceId?: string }) => void) | undefined
+    let onZoomDetail: (() => void) | undefined
     const buttons = markers.current
     try {
+      const spec = progressiveAtlasStyle(location.origin, getLocale())
+      const restore = !requestedFocus.current ? initialViewRef.current : undefined
+      terrainSourceRef.current = spec.terrain.source
       map = new maplibregl.Map({
         locale: { 'Map.Title': t('Map'), 'AttributionControl.ToggleAttribution': t('Toggle attribution'),
           'NavigationControl.ZoomIn': t('放大'), 'NavigationControl.ZoomOut': t('缩小'),
           'NavigationControl.ResetBearing': t('Drag to rotate map, click to reset north') },
-        container: el, style: atlasStyle(location.origin, getLocale()), center: [atlas.center[0] - 24, 20], zoom: 1.35,
+        container: el, style: spec.base,
+        center: restore ? restore.center : [atlas.center[0] - 24, 20],
+        zoom: restore ? restore.zoom : 1.35,
+        pitch: restore ? restore.pitch : 0,
+        bearing: restore ? restore.bearing : 0,
         minZoom: 0.6, maxZoom: ATLAS_MAX_ZOOM, maxPitch: 75, renderWorldCopies: false,
+        ...(compact && typeof window !== 'undefined' ? { pixelRatio: Math.min(window.devicePixelRatio || 1, 2) } : {}),
         // The miniature shares the reading workspace: arrow keys belong to the book.
         keyboard: !compact,
         attributionControl: false, canvasContextAttributes: { antialias: true },
@@ -68,7 +108,41 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
       map.addControl(new maplibregl.ScaleControl({ maxWidth: 100, unit: 'metric' }), 'bottom-left')
       const current = map
       stopWaterDetail = watchWaterDetail(current, setWaterLimited)
+      const graticuleBeforeId = () => (current.getLayer(GRATICULE_GLOBAL_LAYER) ? GRATICULE_GLOBAL_LAYER : undefined)
+      const maybeAttachDetail = () => {
+        if (disposed || detailAttached || current.getZoom() < WATER_DETAIL_ZOOM - 1.5) return
+        detailAttached = true
+        if (!current.getSource(spec.detail.sourceId)) current.addSource(spec.detail.sourceId, spec.detail.source)
+        const beforeId = graticuleBeforeId()
+        for (const layer of spec.detail.layers) if (!current.getLayer(layer.id)) current.addLayer(layer, beforeId)
+      }
+      const attachPostWater = () => {
+        if (disposed || postWaterAttached) return
+        postWaterAttached = true
+        if (!waterFailed) {
+          if (!current.getSource('elevation')) current.addSource('elevation', spec.dem.sources.elevation)
+          if (!current.getSource('shading')) current.addSource('shading', spec.dem.sources.shading)
+          const waterBefore = current.getLayer(spec.water.layer.id) ? spec.water.layer.id : graticuleBeforeId()
+          for (const layer of spec.dem.layers) if (!current.getLayer(layer.id)) current.addLayer(layer, waterBefore)
+        }
+        if (!current.getSource(spec.terrain.sourceId)) current.addSource(spec.terrain.sourceId, spec.terrain.source)
+        if (!current.getSource(spec.rivers.sourceId)) current.addSource(spec.rivers.sourceId, spec.rivers.source)
+        const riverBefore = graticuleBeforeId()
+        for (const layer of spec.rivers.layers) if (!current.getLayer(layer.id)) current.addLayer(layer, riverBefore)
+        maybeAttachDetail()
+      }
+      onWaterData = (event: { sourceId?: string }) => {
+        if (event.sourceId === spec.water.sourceId && current.isSourceLoaded(spec.water.sourceId)) {
+          if (onWaterData) current.off('sourcedata', onWaterData)
+          attachPostWater()
+        }
+      }
+      onZoomDetail = () => {
+        if (postWaterAttached) maybeAttachDetail()
+      }
+      current.on('zoomend', onZoomDetail)
       current.on('load', () => {
+        if (disposed) return
         const graticules = buildGraticuleFeatureCollection(atlas.places)
         if (graticules.features.length > 0) {
           current.addSource(GRATICULE_SOURCE, { type: 'geojson', data: graticules })
@@ -80,6 +154,7 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
           current.on('mouseenter', GRATICULE_HIT_LAYER, () => { current.getCanvas().style.cursor = 'pointer' })
           current.on('mouseleave', GRATICULE_HIT_LAYER, () => { current.getCanvas().style.cursor = '' })
         }
+        readyRef.current = true
         setReady(true)
         const focus = requestedFocus.current
         if (focus) {
@@ -92,7 +167,22 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
             current.flyTo({ center: targetPlace.coordinates, zoom: RECOGNIZED_PLACE_ZOOM, duration: motion() ? 1200 : 0 })
           }
         }
+        else if (restore) {
+          if (restore.terrain) {
+            if (!current.getSource(spec.terrain.sourceId)) current.addSource(spec.terrain.sourceId, spec.terrain.source)
+            current.setTerrain({ source: spec.terrain.sourceId, exaggeration: TERRAIN_VIEW.exaggeration })
+            setTerrain(true)
+          }
+        }
         else current.fitBounds(atlas.bounds, { padding: 64, duration: motion() ? 1500 : 0, maxZoom: readingMap ? 10 : 5.7 })
+        // Layer the coastline mask first, then DEM relief, rivers, and close-up hydrology without blocking the globe opening.
+        if (onWaterData) current.on('sourcedata', onWaterData)
+        if (!current.getSource(spec.water.sourceId)) current.addSource(spec.water.sourceId, spec.water.source)
+        if (!current.getLayer(spec.water.layer.id)) current.addLayer(spec.water.layer, graticuleBeforeId())
+        if (current.isSourceLoaded(spec.water.sourceId)) {
+          if (onWaterData) current.off('sourcedata', onWaterData)
+          attachPostWater()
+        }
       })
       current.on('error', (event) => {
         if ('sourceId' in event) {
@@ -106,9 +196,12 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
             setTerrain(false)
           }
           if (event.sourceId === 'water') {
+            waterFailed = true
             // The land-only DEM palette must never render without its coastline mask.
-            current.setLayoutProperty('elevation-color', 'visibility', 'none')
-            current.setLayoutProperty('hillshade', 'visibility', 'none')
+            if (current.getLayer('elevation-color')) current.setLayoutProperty('elevation-color', 'visibility', 'none')
+            if (current.getLayer('hillshade')) current.setLayoutProperty('hillshade', 'visibility', 'none')
+            if (onWaterData) current.off('sourcedata', onWaterData)
+            attachPostWater()
           }
         }
         else setFatal(true)
@@ -204,7 +297,21 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
       const keyboardTarget = compact ? el : window
       keyboardTarget.addEventListener('keydown', key as EventListener)
       return () => {
+        disposed = true
+        if (readyRef.current) {
+          const center = current.getCenter()
+          onViewChangeRef.current?.({
+            center: [center.lng, center.lat],
+            zoom: current.getZoom(),
+            pitch: current.getPitch(),
+            bearing: current.getBearing(),
+            terrain: Boolean(current.getTerrain()),
+          })
+        }
+        readyRef.current = false
         cancelTerrainFlight()
+        if (onWaterData) current.off('sourcedata', onWaterData)
+        if (onZoomDetail) current.off('zoomend', onZoomDetail)
         current.off('idle', finishTerrainFlight)
         current.off('moveend', exitDistantTerrain)
         el.removeEventListener('pointerdown', cancelTerrainFlight)
@@ -242,6 +349,11 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
       button.setAttribute('aria-pressed', String(id === selected))
     }
     const place = atlas.places.find((p) => p.id === selected)
+    if (skipRestoreFlyRef.current !== null) {
+      const restoredId = skipRestoreFlyRef.current
+      skipRestoreFlyRef.current = null
+      if (place && place.id === restoredId) return
+    }
     if (place) {
       // Synchronize the external map's pending camera request with the newly selected location.
       // eslint-disable-next-line react/set-state-in-effect
@@ -290,6 +402,7 @@ export default function AtlasMap({ atlas, selected, onSelect, compact = false, r
     terrainFlight.current = local ? 'detail' : 'overview'
     setTerrainLoading(true)
     setTerrain(true)
+    if (!map.getSource('terrain') && terrainSourceRef.current) map.addSource('terrain', terrainSourceRef.current)
     map.setTerrain({ source: 'terrain', exaggeration: TERRAIN_VIEW.exaggeration })
     // A failed or stalled DEM must not leave a highlighted button implying completed 3D terrain.
     terrainTimer.current = setTimeout(() => {

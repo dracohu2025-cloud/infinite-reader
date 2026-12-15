@@ -4,6 +4,7 @@ import type { BookMap } from '../atlas/catalog'
 import type { ParsedBook } from '../book/types'
 import type { ReaderScene } from '../engine/scene'
 import type { AtlasMapProps } from './AtlasMap'
+import { loadAtlasMap } from './atlasLoader'
 import type { AtlasRecognition } from '../../../shared/atlas'
 import { recognizeBookMap } from '../api/atlas'
 import { ApiError } from '../api/http'
@@ -100,7 +101,7 @@ export function AtlasDialog({ selection, scene, onClose, onSignIn, onRecognized 
   useEffect(() => {
     if (!map) return
     let active = true
-    import('./AtlasMap').then((mod) => { if (active) setMapView(() => mod.default) }).catch((error: unknown) => {
+    loadAtlasMap().then((mod) => { if (active) setMapView(() => mod) }).catch((error: unknown) => {
       console.error('Atlas component could not be loaded', error)
       if (active) setMapError(true)
     })
