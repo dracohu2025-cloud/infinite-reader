@@ -196,7 +196,10 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
 
   await page.evaluateOnNewDocument(() => {
-    try { localStorage.setItem('ir:locale', 'zh-CN') } catch { /* ignore */ }
+    try {
+      localStorage.setItem('ir:locale', 'zh-CN')
+      if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact')
+    } catch { /* ignore */ }
   })
 
   // 1. Open shelf online, verify manifest + SW registration + activation.

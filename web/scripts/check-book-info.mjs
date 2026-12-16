@@ -6,6 +6,9 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN 
   args: ['--no-sandbox', '--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader'], defaultViewport: { width: 1280, height: 900 } })
 const page = await browser.newPage(), errors = [], calls = []
 page.on('pageerror', e => errors.push(e.message))
+await page.evaluateOnNewDocument(() => {
+  try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
+})
 const source = { kind: 'opf', path: 'OEBPS/content.opf', field: 'dc:title', index: 0 }
 const value = text => ({ value: text, source })
 const b = { schemaVersion: 1, extractorVersion: 1, format: 'epub', extractedAt: Date.now(), titles: [value('小王子：双语版')],

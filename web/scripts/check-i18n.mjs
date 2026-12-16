@@ -6,7 +6,10 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN 
   args: ['--no-sandbox', '--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader'], defaultViewport: { width: 1280, height: 900 } })
 const page = await browser.newPage(), errors = [], calls = []
 page.on('pageerror', error => errors.push(error.message))
-await page.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'language', { get: () => 'zh-CN' }))
+await page.evaluateOnNewDocument(() => {
+  Object.defineProperty(navigator, 'language', { get: () => 'zh-CN' })
+  try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
+})
 const epub = await fs.readFile(new URL('../public/samples/zh-sample.epub', import.meta.url))
 const user = { id: 'i18n-user', email: 'i18n@example.com', name: 'Reader', avatar_url: null }
 const book = { id: 'i18n-book', title: 'Contents', author: '目录', language: 'zh-CN', filename: 'sample.epub', sizeBytes: epub.length,

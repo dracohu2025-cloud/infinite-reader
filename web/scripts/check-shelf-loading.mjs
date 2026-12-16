@@ -6,6 +6,9 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN 
   args: ['--no-sandbox', '--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader'], defaultViewport: { width: 1280, height: 900 } })
 const page = await browser.newPage(), errors = []
 page.on('pageerror', e => errors.push(e.message))
+await page.evaluateOnNewDocument(() => {
+  try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
+})
 const epub = await fs.readFile(new URL('../public/samples/zh-sample.epub', import.meta.url))
 const user = { id: 'loading-user', email: 'loading@example.com', name: 'Reader', avatar_url: null }
 const book = { id: 'loading-test', title: 'Test book', author: 'Test author', language: 'zh-CN', filename: 'test.epub', sizeBytes: epub.length,

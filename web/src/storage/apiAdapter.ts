@@ -14,6 +14,7 @@ import {
 } from '../book/annotations.ts'
 import { noteTagsFromAnchor, noteWireAnchor } from '../book/noteTags.ts'
 import type { BookMeta } from '../book/types.ts'
+import { readCachedPageCount } from '../shelf/bookMetrics.ts'
 import type { StorageAdapter } from './adapter.ts'
 import { cloudOfflineCache, type CloudOfflineCache, type OfflineBookInfo } from './offlineCache.ts'
 import { isBrowserOnline } from './offlineSession.ts'
@@ -117,6 +118,9 @@ export function fromServerBook(b: BookSummary): BookMeta {
     lastReadAt: b.progress?.updatedAt,
     status: b.status,
     indexPercent: b.chunkCount ? Math.round((b.indexedChunks / b.chunkCount) * 100) : undefined,
+    pageCount: readCachedPageCount(b.id),
+    chapterCount: b.chapterCount > 0 ? b.chapterCount : undefined,
+    chunkCount: b.chunkCount > 0 ? b.chunkCount : undefined,
   }
 }
 

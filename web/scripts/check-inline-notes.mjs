@@ -44,10 +44,11 @@ const inspect = (id) => page.evaluate((id) => {
     legacyObjects: r.notes?.size ?? 0,
   }
 }, id)
+const selectAllKey = process.platform === 'darwin' ? 'Meta' : 'Control'
 const editText = async (text) => {
   await page.waitForSelector('.note-rich-content', {visible:true})
   await page.focus('.note-rich-content')
-  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control')
+  await page.keyboard.down(selectAllKey); await page.keyboard.press('a'); await page.keyboard.up(selectAllKey)
   await page.keyboard.sendCharacter(text)
 }
 const finish = async (id, text) => {
@@ -173,15 +174,24 @@ try {
   state=await inspect(id)
   check(state.annotation.note.tags.includes('思考')&&state.pages.flatMap(p=>p.notes).some(n=>n.text.includes('思考')),'tags persist and render inside the quote block')
   const markColor = state.annotation.color
+  check(state.annotation.note.textColor === 'blue' && state.pages.flatMap(p => p.notes).filter(n => n.id === id).every(n => n.textColor === 'blue'), 'new inline notes default to blue text ink')
+  await page.locator(`.inline-note-hit[data-inline-note-id="${id}"]`).click()
+  check(await page.$eval('.note-rich-content', el => getComputedStyle(el).color) === 'rgb(49, 95, 145)', 'new inline note editor opens in blue text ink')
+  await page.click('.note-color-btn')
+  await page.click('[data-note-color-option="violet"]')
+  check(await page.$eval('.note-rich-content', el => getComputedStyle(el).color) === 'rgb(105, 70, 154)', 'note palette previews another selected text ink')
+  await finish(id, short)
+  state = await inspect(id)
+  check(state.annotation.color === markColor && state.annotation.note.textColor === 'violet' && state.pages.flatMap(p => p.notes).filter(n => n.id === id).every(n => n.textColor === 'violet'), 'changing note ink leaves the source mark unchanged and paints the note')
   await page.locator(`.inline-note-hit[data-inline-note-id="${id}"]`).click()
   await page.click('.note-color-btn')
   await page.click('[data-note-color-option="blue"]')
   check(await page.$eval('.note-rich-content', el => getComputedStyle(el).color) === 'rgb(49, 95, 145)', 'note palette previews the selected text ink')
   await finish(id,short)
   state=await inspect(id)
-  check(state.annotation.color===markColor&&state.annotation.note.textColor==='blue'&&state.pages.flatMap(p=>p.notes).filter(n=>n.id===id).every(n=>n.textColor==='blue'), 'changing note ink leaves the source mark unchanged and paints the note')
+  check(state.annotation.color===markColor&&state.annotation.note.textColor==='blue'&&state.pages.flatMap(p=>p.notes).filter(n=>n.id===id).every(n=>n.textColor==='blue'), 'switching note ink back to blue repaints without changing the source mark')
   await page.evaluate(id=>window.__store.getState().setPopover({kind:'mark',id,rect:{left:500,top:300,width:80,height:24}}),id)
-  await page.click('.pop .swatches [title="Pink"]')
+  await page.click('.pop .swatches [title="Pink"], .pop .swatches [title="粉色"]')
   state=await inspect(id)
   check(state.annotation.color==='pink'&&state.annotation.note.textColor==='blue', 'original-text toolbar changes the mark without changing note ink')
   await page.evaluate(()=>window.__store.getState().setPopover(null))

@@ -1476,6 +1476,50 @@
     "宽松",
     "Spacious"
   ],
+  "Bookshelf": [
+    "仿真",
+    "Bookshelf"
+  ],
+  "3D Bookshelf": [
+    "3D 仿真书架",
+    "3D Bookshelf"
+  ],
+  "Loading 3D bookshelf…": [
+    "正在布置 3D 书架…",
+    "Loading 3D bookshelf…"
+  ],
+  "3D bookshelf is unavailable on this device.": [
+    "当前设备暂不支持 3D 书架显示。",
+    "3D bookshelf is unavailable on this device."
+  ],
+  "Switch to compact view": [
+    "切换为紧凑视图",
+    "Switch to compact view"
+  ],
+  "{0} pages": [
+    "{0} 页",
+    "{0} pages"
+  ],
+  "~{0} pages": [
+    "约 {0} 页",
+    "~{0} pages"
+  ],
+  "Shelf {0} of {1}": [
+    "第 {0} / {1} 层",
+    "Shelf {0} of {1}"
+  ],
+  "Scroll bookshelf": [
+    "滚动书架",
+    "Scroll bookshelf"
+  ],
+  "Hover or tap a spine to inspect; click to read": [
+    "悬停或轻点书脊可预览，点击打开阅读",
+    "Hover or tap a spine to inspect; click to read"
+  ],
+  "Click a spine to pull it out; click again to read": [
+    "点击书脊可捏出预览，再次点击打开阅读",
+    "Click a spine to pull it out; click again to read"
+  ],
   "Books": [
     "书籍",
     "Books"

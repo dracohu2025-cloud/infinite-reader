@@ -17,6 +17,7 @@ const history = Array.from({ length: 16 }, (_, index) => ({
 }))
 history.at(-1).content += '\n\n![Delayed illustration](/scroll-fixture.svg)\n\nLATEST SAVED MESSAGE'
 await page.evaluateOnNewDocument(() => {
+  try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
   const originalFetch = window.fetch.bind(window)
   window.fetch = (url, options) => {
     if (String(url) !== '/api/ask') return originalFetch(url, options)

@@ -1,0 +1,413 @@
+.bookshelf3d {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  height: 100%;
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--shelf-line);
+  background: radial-gradient(ellipse at 50% 24%, rgba(255, 232, 194, 0.08), rgba(10, 7, 4, 0.42) 78%);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 224, 0.08), 0 18px 46px rgba(0, 0, 0, 0.24);
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.bookshelf3d[data-pale] {
+  background: radial-gradient(ellipse at 50% 22%, rgba(255, 252, 245, 0.42), rgba(76, 68, 56, 0.14) 82%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 14px 36px rgba(32, 28, 22, 0.12);
+}
+
+.bookshelf3d:focus-visible {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.bookshelf3d-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.bookshelf3d-sr-list {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.bookshelf3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bookshelf3d-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: rgba(244, 234, 214, 0.72);
+  background: rgba(22, 16, 11, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(244, 234, 214, 0.12);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-hint {
+  color: rgba(34, 40, 34, 0.76);
+  background: rgba(247, 243, 234, 0.78);
+  border-color: rgba(38, 42, 36, 0.14);
+}
+
+.bookshelf3d-hover-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #f4ead6;
+  background: rgba(24, 18, 13, 0.78);
+  border: 1px solid rgba(244, 234, 214, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.bookshelf3d-hover-pill strong {
+  font-family: 'EB Garamond Variable', Georgia, 'Noto Serif SC', serif;
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bookshelf3d-hover-pill span {
+  color: rgba(244, 234, 214, 0.72);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-hover-pill {
+  color: #232923;
+  background: rgba(248, 244, 235, 0.88);
+  border-color: rgba(38, 42, 36, 0.16);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-hover-pill span {
+  color: rgba(35, 41, 35, 0.72);
+}
+
+.bookshelf3d-rail-wrap {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  bottom: 84px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.bookshelf3d-tier {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(244, 234, 214, 0.8);
+  background: rgba(22, 16, 11, 0.64);
+  border: 1px solid rgba(244, 234, 214, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  white-space: nowrap;
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-tier {
+  color: rgba(34, 40, 34, 0.82);
+  background: rgba(247, 243, 234, 0.84);
+  border-color: rgba(38, 42, 36, 0.16);
+}
+
+.bookshelf3d-rail {
+  position: relative;
+  width: 12px;
+  flex: 1;
+  min-height: 60px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.bookshelf3d-rail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 3px;
+  width: 3px;
+  border-radius: 999px;
+  background: rgba(244, 234, 214, 0.18);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-rail::before {
+  background: rgba(38, 42, 36, 0.16);
+}
+
+.bookshelf3d-rail-thumb {
+  position: absolute;
+  right: 2px;
+  width: 5px;
+  border-radius: 999px;
+  background: rgba(226, 194, 132, 0.88);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-rail-thumb {
+  background: rgba(58, 68, 56, 0.72);
+}
+
+.bookshelf3d-inspector {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(620px, calc(100% - 28px));
+  padding: 10px 12px 10px 10px;
+  border-radius: 14px;
+  background: rgba(26, 20, 15, 0.86);
+  color: #f4ead6;
+  border: 1px solid rgba(244, 234, 214, 0.18);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  animation: bookshelf-card-in 0.18s var(--ease);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-inspector {
+  background: rgba(248, 244, 235, 0.9);
+  color: #232923;
+  border-color: rgba(38, 42, 36, 0.18);
+  box-shadow: 0 12px 32px rgba(24, 20, 14, 0.16);
+}
+
+@keyframes bookshelf-card-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookshelf3d-inspector { animation: none; }
+}
+
+.bookshelf3d-inspector-cover {
+  flex: none;
+  width: 36px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 3px 5px 5px 3px;
+  overflow: hidden;
+  border: 1px solid rgba(244, 234, 214, 0.22);
+  background: rgba(244, 234, 214, 0.08);
+  font-family: 'EB Garamond Variable', Georgia, 'Noto Serif SC', serif;
+  font-size: 18px;
+  color: inherit;
+}
+
+.bookshelf3d-inspector-cover[data-image] {
+  border: 0;
+  background: #eee9dc;
+}
+
+.bookshelf3d-inspector-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bookshelf3d-inspector-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bookshelf3d-inspector-title {
+  font-family: 'EB Garamond Variable', 'Iowan Old Style', Georgia, 'Noto Serif SC', 'Source Han Serif SC', serif;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bookshelf3d-inspector-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: rgba(244, 234, 214, 0.72);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-inspector-meta {
+  color: rgba(35, 41, 35, 0.74);
+}
+
+.bookshelf3d-inspector-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+
+.bookshelf3d-inspector-pages,
+.bookshelf3d-inspector-pct {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bookshelf3d-inspector-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bookshelf3d-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: #211a12;
+  background: linear-gradient(180deg, #ecd099, #cfa662);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+  white-space: nowrap;
+  transition: filter 0.15s, transform 0.15s;
+}
+
+.bookshelf3d-open-btn:hover {
+  filter: brightness(1.06);
+}
+
+.bookshelf3d-open-btn:active {
+  transform: scale(0.98);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-open-btn {
+  color: #f7f4eb;
+  background: #2d3c32;
+}
+
+.bookshelf3d-inspector .shelf-book-more {
+  color: inherit;
+  opacity: 0.76;
+}
+
+.bookshelf3d-inspector .shelf-book-more:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.bookshelf3d[data-pale] .bookshelf3d-inspector .shelf-book-more:hover {
+  background: rgba(35, 41, 35, 0.08);
+}
+
+.bookshelf3d-loading,
+.bookshelf3d-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  height: 100%;
+  min-height: 320px;
+  color: var(--muted);
+  font-size: 13.5px;
+  border-radius: 16px;
+  border: 1px solid var(--shelf-line);
+  background: var(--shelf-control-hover);
+}
+
+.bookshelf3d-fallback button {
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--shelf-line);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.bookshelf3d-fallback button:hover {
+  background: var(--shelf-control-hover);
+}
+
+@media (max-width: 640px) {
+  .bookshelf3d {
+    min-height: 300px;
+    border-radius: 12px;
+  }
+
+  .bookshelf3d-inspector {
+    width: calc(100% - 16px);
+    bottom: 10px;
+    gap: 10px;
+    padding: 9px 10px;
+  }
+
+  .bookshelf3d-inspector-cover {
+    width: 30px;
+    height: 44px;
+    font-size: 15px;
+  }
+
+  .bookshelf3d-inspector-title {
+    font-size: 16px;
+  }
+
+  .bookshelf3d-open-btn {
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .bookshelf3d-rail-wrap {
+    right: 6px;
+    bottom: 76px;
+  }
+
+  .bookshelf3d-hint {
+    font-size: 11px;
+    max-width: calc(100% - 24px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

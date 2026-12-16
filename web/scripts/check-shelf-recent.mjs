@@ -15,7 +15,10 @@ const page = await browser.newPage(), errors = []
 page.on('pageerror', e => errors.push(e.message))
 // Keep interface assertions independent of the browser's own language.
 await page.evaluateOnNewDocument(() => {
-  try { localStorage.setItem('ir:locale', 'en') } catch { /* Storage may be disabled. */ }
+  try {
+    localStorage.setItem('ir:locale', 'en')
+    if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact')
+  } catch { /* Storage may be disabled. */ }
 })
 const epub = await fs.readFile(new URL('../public/samples/zh-sample.epub', import.meta.url))
 const user = { id: 'recent-user', email: 'recent@example.com', name: 'Reader', avatar_url: null }

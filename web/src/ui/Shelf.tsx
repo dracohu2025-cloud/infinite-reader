@@ -1,5 +1,5 @@
 import { t, useT, localeUrl } from '../i18n'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { DESK_SURFACES } from '../settings'
 import { canImportBook, useReader } from '../store/useReader'
@@ -7,6 +7,33 @@ import { Icon } from './icons'
 import { ShelfControls } from './ShelfControls'
 import { BookInfoDialog } from './BookInfoDialog'
 import { getStorageMode, isLocalBookId } from '../storage/mode'
+
+const Bookshelf3D = lazy(() => import('./Bookshelf3D'))
+
+type ShelfLayout = 'bookshelf' | 'spacious' | 'compact'
+
+function readShelfLayout(): ShelfLayout {
+  try {
+    const saved = localStorage.getItem(SHELF_LAYOUT_KEY)
+    if (saved === 'bookshelf' || saved === 'spacious' || saved === 'compact') return saved
+  } catch {
+    /* Storage may be unavailable. */
+  }
+  return 'bookshelf'
+}
+
+class BookshelfBoundary extends Component<{ children: ReactNode; onFallback: () => void }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? (
+      <div className="bookshelf3d-fallback" role="status">
+        <p>{t("3D bookshelf is unavailable on this device.")}</p>
+        <button type="button" onClick={this.props.onFallback}>{t("Switch to compact view")}</button>
+      </div>
+    ) : this.props.children
+  }
+}
 
 const PAGE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 't', 'T'])
 const SHELF_BATCH = 60
@@ -317,9 +344,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
   } = useReader()
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(SHELF_BATCH)
-  const [layout, setLayout] = useState<'compact' | 'spacious'>(() => {
-    try { return localStorage.getItem(SHELF_LAYOUT_KEY) === 'spacious' ? 'spacious' : 'compact' } catch { return 'compact' }
-  })
+  const [layout, setLayout] = useState<ShelfLayout>(readShelfLayout)
   const listRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const t = useT()
@@ -334,7 +359,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     setLimit(SHELF_BATCH)
     listRef.current?.scrollTo({ top: 0 })
   }
-  const changeLayout = (value: 'compact' | 'spacious') => {
+  const changeLayout = (value: ShelfLayout) => {
     setLayout(value)
     try { localStorage.setItem(SHELF_LAYOUT_KEY, value) } catch { /* Keep the choice for this visit. */ }
   }
@@ -405,8 +430,9 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             {query && <button type="button" aria-label={t("Clear search")} title={t("Clear search")} onClick={() => { changeQuery(''); searchRef.current?.focus() }}><Icon.close size={16} /></button>}
           </form>
           <div className="shelf-layout" role="group" aria-label={t("Book layout")}>
-            <button type="button" aria-pressed={layout === 'compact'} onClick={() => changeLayout('compact')}>{t("Compact")}</button>
+            <button type="button" aria-pressed={layout === 'bookshelf'} onClick={() => changeLayout('bookshelf')}>{t("Bookshelf")}</button>
             <button type="button" aria-pressed={layout === 'spacious'} onClick={() => changeLayout('spacious')}>{t("Spacious")}</button>
+            <button type="button" aria-pressed={layout === 'compact'} onClick={() => changeLayout('compact')}>{t("Compact")}</button>
           </div>
         </div>
         <div className="shelf-summary">
@@ -464,6 +490,27 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
         )}
         <div ref={listRef} className="shelf-list" role="region" aria-label={t("Books")} tabIndex={0}>
           {showSamples ? <ShelfSamples /> : matches.length ? (
+            layout === 'bookshelf' ? (
+              <BookshelfBoundary onFallback={() => changeLayout('compact')}>
+                <Suspense fallback={<div className="bookshelf3d-loading" role="status"><span className="spinner" aria-hidden="true" /><span>{t("Loading 3D bookshelf…")}</span></div>}>
+                  <Bookshelf3D
+                    books={matches}
+                    desk={desk}
+                    pale={pale}
+                    isCloud={isCloud}
+                    online={online}
+                    offlineBooks={offlineBooks}
+                    offlineDownloads={offlineDownloads}
+                    onOpen={(id) => void openFromLibrary(id)}
+                    onInfo={(id, anchor) => setInfoTarget({ id, owner, anchor })}
+                    onDownloadOffline={(id) => void downloadBookOffline(id)}
+                    onRemoveOffline={(id) => void removeBookOffline(id)}
+                    onDelete={(id, title) => { setDeleteError(null); setDeleteTarget({ id, title }) }}
+                    onFallbackLayout={() => changeLayout('compact')}
+                  />
+                </Suspense>
+              </BookshelfBoundary>
+            ) : (
             <ul className="shelf-books">
               {matches.slice(0, limit).map((b) => {
                 const cloudBook = isCloud && !isLocalBookId(b.id)
@@ -496,13 +543,14 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
                 )
               })}
             </ul>
+            )
           ) : (
             <div className="shelf-empty">
               <p className="empty">{library.length ? t("No matching books.") : t("Nothing on the shelf yet.")}</p>
               {library.length > 0 && <button type="button" onClick={() => { changeQuery(''); searchRef.current?.focus() }}>{t("Clear search")}</button>}
             </div>
           )}
-          {matches.length > limit && <div className="shelf-more">
+          {layout !== 'bookshelf' && matches.length > limit && <div className="shelf-more">
             <span>{t('Showing {0} of {1}', limit, matches.length)}</span>
             <button type="button" onClick={() => setLimit(value => value + SHELF_BATCH)}>{t("Show more books")}</button>
           </div>}

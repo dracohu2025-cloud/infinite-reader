@@ -10,6 +10,9 @@ try {
     const context = await browser.createBrowserContext(), page = await context.newPage(), writes = [], errors = []
     page.setDefaultTimeout(60000)
     page.on('pageerror', error => errors.push(error.message))
+    await page.evaluateOnNewDocument(() => {
+      try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
+    })
     await page.setRequestInterception(true)
     page.on('request', request => {
       const path = new URL(request.url()).pathname

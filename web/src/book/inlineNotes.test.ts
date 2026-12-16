@@ -2,7 +2,7 @@ import { t } from '../i18n/runtime.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_LAYOUT, paginate, type Paginated, type LayoutConfig } from './layout.ts'
-import { noteLayoutSignature, type Annotation } from './annotations.ts'
+import { DEFAULT_NOTE_TEXT_COLOR, noteLayoutSignature, type Annotation } from './annotations.ts'
 import type { ParsedBook } from './types.ts'
 
 // A deterministic text measurer lets these tests exercise the full paginator in Node.
@@ -71,6 +71,7 @@ test('text, tags, colour and other notes invalidate the rendered snapshot, while
 })
 
 test('note fragments use their own text colour across pages, independently of source marks', async () => {
+  assert.equal(DEFAULT_NOTE_TEXT_COLOR, 'blue')
   const a = note('coloured', 0, 2, '独立文字颜色'.repeat(200))
   a.color = 'yellow'
   a.note!.textColor = 'blue'

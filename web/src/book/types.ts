@@ -80,6 +80,12 @@ export interface BookMeta {
   status?: 'uploaded' | 'parsing' | 'indexing' | 'ready' | 'failed' | 'deleting'
   indexPercent?: number
   size?: number
+  /** Paginated page count on desktop layout, when measured locally. */
+  pageCount?: number
+  /** Parsed chapter count (from server indexing or local parsing). */
+  chapterCount?: number
+  /** Indexed text chunk count (server ~780–900 net chars per chunk). */
+  chunkCount?: number
 }
 
 export interface ParsedBook {

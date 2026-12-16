@@ -8,6 +8,7 @@ const page = await browser.newPage(), errors = []
 page.on('pageerror', e => errors.push(e.message))
 // Record the initial rendered state even when software WebGL delays test commands.
 await page.evaluateOnNewDocument(() => {
+  try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
   window.__dockInitialStates = []
   const seen = new WeakSet()
   new MutationObserver(() => {

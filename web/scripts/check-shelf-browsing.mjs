@@ -11,6 +11,9 @@ const browser = await puppeteer.launch({
 })
 const page = await browser.newPage()
 page.setDefaultTimeout(60000)
+await page.evaluateOnNewDocument(() => {
+  try { if (!localStorage.getItem('ir.shelf.layout')) localStorage.setItem('ir.shelf.layout', 'compact') } catch { /* ignore */ }
+})
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
 const check = (value, label) => { assert.ok(value, label); console.log('PASS', label) }
@@ -98,7 +101,7 @@ try {
   check(await page.$eval('.shelf-list', e => e.scrollWidth<=e.clientWidth), 'spacious cards fit at 320px too')
   await page.setViewport({width:1440,height:900})
 
-  await page.click('.shelf-layout button:first-child')
+  await page.click('.shelf-layout button:nth-child(3)')
   await page.evaluate(() => window.__store.getState().setDesk('ash'))
   const output = process.env.SCREENSHOT_DIR
   if (output) { await fs.mkdir(output, { recursive: true }); await page.screenshot({ path: `${output}/shelf-desktop.png` }) }

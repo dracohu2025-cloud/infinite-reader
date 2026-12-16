@@ -10,6 +10,7 @@ import { authApi, type User } from '../api/auth'
 import { billingApi, formatBillingNotice } from '../api/billing'
 import type { BillingStatus } from '../../../shared/billing'
 import {
+    DEFAULT_NOTE_TEXT_COLOR,
     JUDOU_DEFAULT_SYMBOL,
     MARK_COLORS,
     resolveJudou,
@@ -50,6 +51,7 @@ import {
 } from '../storage'
 import type { OfflineBookInfo } from '../storage/offlineCache'
 import { clearOfflineUser, isBrowserOnline, loadOfflineUser, saveOfflineUser } from '../storage/offlineSession'
+import { readCachedPageCount, rememberBookPageCount } from '../shelf/bookMetrics'
 import { warmServiceWorkerUrls } from '../pwa/register'
 
 export type Session =
@@ -890,7 +892,12 @@ export const useReader = create<ReaderState>((set, get) => ({
 
   async refreshLibrary() {
     try {
-      const library = orderLibrary(mergeReadTimes(await storage.listBooks(), sessionReadAt))
+      const library = orderLibrary(mergeReadTimes(await storage.listBooks(), sessionReadAt)).map((book) =>
+        book.pageCount ? book : (() => {
+          const cached = readCachedPageCount(book.id)
+          return cached ? { ...book, pageCount: cached } : book
+        })(),
+      )
       set({ library })
       window.clearTimeout(libraryTimer)
       if (library.some((b) => b.status && b.status !== 'ready' && b.status !== 'failed') && isBrowserOnline()) libraryTimer = window.setTimeout(() => void get().refreshLibrary(), 4000)
@@ -945,6 +952,8 @@ export const useReader = create<ReaderState>((set, get) => ({
             lastLeaf: 0,
             size: blob.size,
             filename: name,
+            pageCount: prepared.loaded.pag.pages.length || undefined,
+            chapterCount: prepared.parsed.chapters.length || undefined,
           },
           blob,
         )
@@ -956,6 +965,14 @@ export const useReader = create<ReaderState>((set, get) => ({
         const fonts = await ensureBookFonts(get().readerFont, bookAndNoteText(prepared.parsed, annotations), annotations, { id: get().quoteFont, book: prepared.parsed }, { allowOfflineFallback: true })
         prepared.loaded.pag = await paginate(prepared.parsed, prepared.loaded.pag.config, undefined, annotations)
         prepared.loaded.pag.fonts = fonts
+      }
+      const desktopPageCount = prepared.loaded.pag.pages.length
+      if (desktopPageCount > 0) {
+        rememberBookPageCount(id, desktopPageCount)
+        if (meta.pageCount !== desktopPageCount) {
+          meta = { ...meta, pageCount: desktopPageCount }
+          if (keepLocal) void storage.updateBook(id, { pageCount: desktopPageCount }).catch(() => undefined)
+        }
       }
       let turned = meta.lastLeaf ?? 0
       await waitForScene()
@@ -1070,7 +1087,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       updatedAt: now,
     }
     if (withNote && scene) {
-      a.note = { text: '', font: DEFAULT_NOTE_FONT, x: 0, y: 0, rot: 0 }
+      a.note = { text: '', textColor: DEFAULT_NOTE_TEXT_COLOR, font: DEFAULT_NOTE_FONT, x: 0, y: 0, rot: 0 }
     }
     const annotations = [...get().annotations, a]
     set({ annotations, lastColor: color, lastKind: kind, popover: null })
@@ -1284,7 +1301,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     // A repeated click must reopen the note, never replace a draft with empty text.
     if (target.note) { await get().editNote(id); return }
     const pos = { x: 0, y: 0, rot: 0 }
-    const annotations = get().annotations.map((a) => (a.id === id ? { ...a, note: { text: '', font: DEFAULT_NOTE_FONT, ...pos }, updatedAt: Date.now() } : a))
+    const annotations = get().annotations.map((a) => (a.id === id ? { ...a, note: { text: '', textColor: DEFAULT_NOTE_TEXT_COLOR, font: DEFAULT_NOTE_FONT, ...pos }, updatedAt: Date.now() } : a))
     set({ annotations, popover: null })
     scene.setAnnotations(annotations)
     const a = annotations.find((x) => x.id === id)!

@@ -59,6 +59,8 @@ export function resolveJudou(chapter: Chapter | undefined, range: Locator, marks
 }
 
 export type NoteTextColor = 'default' | MarkColor
+/** Newly created inline notes default to blue ink while legacy notes without textColor stay on default ink. */
+export const DEFAULT_NOTE_TEXT_COLOR: NoteTextColor = 'blue'
 
 /** Reading inks, deliberately darker than the original-text highlight swatches. */
 export const NOTE_TEXT_COLORS: Record<NoteTextColor, { ink: string; label: string }> = {
