@@ -18,6 +18,26 @@ const jump = async (p, index) => {
 const position = p => p.evaluate(() => { const r = __reader, page = r.pagination.pages[r.visiblePages.right]; return { chapter: page.chapter, start: page.start, end: page.end, index: page.index } })
 try {
   const page = await browser.newPage(), errors = [], api = []
+  await page.evaluateOnNewDocument(() => {
+    const log = (window.__wakeLockLog = { requests: 0, releases: 0, active: 0 })
+    const orig = navigator.wakeLock?.request?.bind(navigator.wakeLock)
+    const wrap = (sentinel) => {
+      log.active++
+      const origRelease = sentinel.release.bind(sentinel)
+      let done = false
+      sentinel.release = async () => {
+        if (!done) { done = true; log.releases++; log.active = Math.max(0, log.active - 1) }
+        return origRelease()
+      }
+      return sentinel
+    }
+    if (navigator.wakeLock && orig) {
+      navigator.wakeLock.request = async (type) => {
+        log.requests++
+        return wrap(await orig(type))
+      }
+    }
+  })
   page.setDefaultTimeout(60000)
   page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) api.push(request.url()) })
@@ -103,6 +123,18 @@ try {
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.phone-bottom')).transform === 'none')
   await page.click('.phone-bottom nav button:last-child')
   await page.waitForSelector('.phone-settings', { visible: true })
+  check(await page.evaluate(() => __store.getState().screenAwakeMinutes === 30 && document.querySelector('[data-screen-awake="30"]')?.getAttribute('aria-checked') === 'true'), 'phone reading defaults to 30-minute screen wake lock')
+  check(await page.evaluate(() => {
+    const labels = [...document.querySelectorAll('.phone-settings .awake-group [role="radio"]')].map(b => b.textContent.trim())
+    const group = document.querySelector('.phone-settings .awake-group')
+    return JSON.stringify(labels) === JSON.stringify(['跟随系统', '5 分钟', '10 分钟', '30 分钟']) && group.scrollWidth <= group.clientWidth
+  }), '320px phone settings shows all 4 keep-awake presets without overflow')
+  check(await page.evaluate(() => !navigator.wakeLock || window.__wakeLockLog.requests >= 1), 'native Screen Wake Lock is requested while reading')
+  await page.click('.phone-settings [data-screen-awake="0"]')
+  await page.waitForFunction(() => __store.getState().screenAwakeMinutes === 0)
+  check(await page.evaluate(() => !navigator.wakeLock || window.__wakeLockLog.active === 0), 'switching to Follow system releases the screen wake lock')
+  await page.click('.phone-settings [data-screen-awake="10"]')
+  await page.waitForFunction(() => __store.getState().screenAwakeMinutes === 10)
   await page.click('.phone-type-size button:last-child')
   await page.waitForFunction(() => __reader.pagination.config.fontSize === 21)
   check(true, 'text size changes repaginate the phone page')
@@ -111,6 +143,7 @@ try {
   await page.evaluate(() => __store.getState().saveReadingProgress())
   const beforeReload = await position(page)
   await page.reload(); await ready(page)
+  check(await page.evaluate(() => __store.getState().screenAwakeMinutes === 10), 'reload preserves the selected keep-awake duration')
   const reloaded = await position(page)
   check(reloaded.chapter === beforeReload.chapter && reloaded.start === beforeReload.start, 'reload restores the precise phone passage')
   await jump(page, 0)

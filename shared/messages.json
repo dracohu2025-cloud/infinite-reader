@@ -4204,5 +4204,15 @@
   "Checking your notes…": ["正在查看你的笔记…", "Checking your notes…"],
   "Searching your shelf…": ["正在检索你的书架…", "Searching your shelf…"],
   "Another book": ["书架中的另一本书", "Another book"],
-  "Reference {0}: {1}, {2}. Open in new tab": ["引用 {0}：{1}，{2}。在新标签页打开", "Reference {0}: {1}, {2}. Open in new tab"]
+  "Reference {0}: {1}, {2}. Open in new tab": ["引用 {0}：{1}，{2}。在新标签页打开", "Reference {0}: {1}, {2}. Open in new tab"],
+  "Keep screen awake": ["防熄屏", "Keep screen awake"],
+  "Follow system": ["跟随系统", "System"],
+  "Follow system (off)": ["跟随系统（关闭）", "Follow system (off)"],
+  "5 min": ["5 分钟", "5 min"],
+  "10 min": ["10 分钟", "10 min"],
+  "30 min": ["30 分钟", "30 min"],
+  "Keep screen awake for {0} minutes": ["阅读时防熄屏 {0} 分钟", "Keep screen awake for {0} minutes"],
+  "Uses your device’s automatic screen lock timer.": ["跟随设备自身的自动熄屏时间。", "Uses your device’s automatic screen lock timer."],
+  "Returns to system sleep after {0} min of inactivity while reading.": ["阅读时无操作 {0} 分钟后自动恢复系统熄屏。", "Returns to system sleep after {0} min of inactivity while reading."],
+  "Screen wake lock is not supported in this browser.": ["当前浏览器不支持防熄屏。", "Screen wake lock is not supported in this browser."]
 }

@@ -3,6 +3,7 @@ import { t } from '../i18n'
 import { DESK_SURFACES, ENDPAPER_SURFACES } from '../settings'
 import { useReader } from '../store/useReader'
 import { FontOptions } from './FontOptions'
+import { ScreenAwakeOptions } from './ScreenAwakeOptions'
 import { SurfaceOptions } from './SurfaceOptions'
 import { Icon } from './icons'
 
@@ -37,6 +38,7 @@ export function AppearanceControl({ open, onOpenChange }: { open: boolean; onOpe
       <SurfaceOptions label={t('Desk')} value={desk} items={DESK_SURFACES} onChange={setDesk} />
       <SurfaceOptions label={t('Endpaper')} value={endpaper} items={ENDPAPER_SURFACES} onChange={setEndpaper} />
       <FontOptions />
+      <ScreenAwakeOptions />
     </div>}
   </div>
 }

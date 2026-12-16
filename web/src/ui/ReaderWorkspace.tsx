@@ -3,6 +3,7 @@ import { Toolbar } from './Toolbar'
 import { LibraryDrawer, TocDrawer } from './Drawers'
 import { MarkPopover, NoteEditor, SelectionPopover } from './Popovers'
 import { AskPanel } from './AskPanel'
+import { useScreenWakeLock } from './useScreenWakeLock'
 import { useReader } from '../store/useReader'
 import { useRef, useState } from 'react'
 import type { AtlasDockHandle } from './AtlasDock'
@@ -15,7 +16,11 @@ export default function ReaderWorkspace() {
   const panel = useReader(s => s.panel)
   const session = useReader(s => s.session)
   const current = useReader(s => s.current)
+  const loading = useReader(s => s.loading)
+  const showLogin = useReader(s => s.showLogin)
+  const screenAwakeMinutes = useReader(s => s.screenAwakeMinutes)
   const scene = useReader(s => s.scene)
+  useScreenWakeLock(!!current && !loading && !showLogin, screenAwakeMinutes)
   const owner = `${current?.meta.id ?? ''}:${session.status === 'user' ? session.user.id : session.status}`
   const [textMap, setTextMap] = useState<{ owner: string; text: string; locator?: TextAtlasLocator } | null>(null)
   const [savedTextMap, setSavedTextMap] = useState<{ owner: string; results: TextAtlasResult[] } | null>(null)

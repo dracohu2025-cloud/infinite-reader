@@ -91,7 +91,7 @@ try {
   check(true, 'returning to the reading area dismisses the toolbar')
   check(await page.$$eval('.read-chrome button', buttons => buttons.length === 1 && buttons[0].getAttribute('aria-label') === 'Back'), 'top corner keeps only Back')
   await reveal(); await page.click('[aria-label="Reading appearance"]'); await page.waitForSelector('.appearance-pop')
-  check(await page.$$eval('.appearance-pop .appearance-section', sections => sections.length === 3), 'dock appearance groups desk, endpaper, and typeface')
+  check(await page.$$eval('.appearance-pop .appearance-section', sections => sections.length === 4), 'dock appearance groups desk, endpaper, typeface, and keep screen awake')
   await page.evaluate(() => document.activeElement.blur()); await page.mouse.move(100, 100); await sleep(4400)
   check(await expanded() && !!await page.$('.appearance-pop'), 'open appearance menu prevents idle hiding without hover or focus')
   await page.click('.appearance-pop [role="radiogroup"][aria-label="Desk"] [aria-label="Linen"]')

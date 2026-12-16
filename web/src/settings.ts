@@ -104,6 +104,20 @@ export function endpaperSurface(id: EndpaperId) {
   return ENDPAPER_SURFACES.find((surface) => surface.id === id) ?? ENDPAPER_SURFACES[0]
 }
 
+/** Auto-release timeouts (minutes) for Screen Wake Lock while reading; 0 follows system sleep. */
+export const SCREEN_AWAKE_OPTIONS = [
+  { id: 0, label: 'Follow system' },
+  { id: 5, label: '5 min' },
+  { id: 10, label: '10 min' },
+  { id: 30, label: '30 min' },
+] as const
+export type ScreenAwakeMinutes = (typeof SCREEN_AWAKE_OPTIONS)[number]['id']
+export const DEFAULT_SCREEN_AWAKE_MINUTES: ScreenAwakeMinutes = 30
+
+export function screenAwakeMinutesOf(value: unknown): ScreenAwakeMinutes {
+  return SCREEN_AWAKE_OPTIONS.find((option) => option.id === value)?.id ?? DEFAULT_SCREEN_AWAKE_MINUTES
+}
+
 export interface Prefs {
   readerFont: ReaderFontId
   quoteFont: QuoteFontId
@@ -117,6 +131,8 @@ export interface Prefs {
   desk: DeskId
   /** inner cover paper, shared by the front and back boards */
   endpaper: EndpaperId
+  /** inactivity timeout in minutes before releasing screen wake lock while reading (0 = off) */
+  screenAwakeMinutes: ScreenAwakeMinutes
 }
 
 const KEY = 'infinite-reader:prefs:v1'
@@ -129,7 +145,16 @@ export const TILT_PRESETS = [
   { id: 'oblique', label: 'Oblique', value: 0.9 },
 ] as const
 
-const defaults: Prefs = { readerFont: DEFAULT_READER_FONT, quoteFont: DEFAULT_QUOTE_FONT, tilt: TILT_DEFAULT, turnHintSeen: false, tiltHintSeen: false, desk: 'walnut', endpaper: DEFAULT_ENDPAPER }
+const defaults: Prefs = {
+  readerFont: DEFAULT_READER_FONT,
+  quoteFont: DEFAULT_QUOTE_FONT,
+  tilt: TILT_DEFAULT,
+  turnHintSeen: false,
+  tiltHintSeen: false,
+  desk: 'walnut',
+  endpaper: DEFAULT_ENDPAPER,
+  screenAwakeMinutes: DEFAULT_SCREEN_AWAKE_MINUTES,
+}
 
 export function loadPrefs(): Prefs {
   try {
@@ -137,7 +162,16 @@ export function loadPrefs(): Prefs {
     if (!raw) return { ...defaults }
     const p = JSON.parse(raw) as Partial<Prefs>
     const tilt = typeof p.tilt === 'number' && isFinite(p.tilt) ? Math.min(TILT_MAX, Math.max(TILT_MIN, p.tilt)) : defaults.tilt
-    return { readerFont: readerFontIdOf(p.readerFont), quoteFont: quoteFontIdOf(p.quoteFont), tilt, turnHintSeen: !!p.turnHintSeen, tiltHintSeen: !!p.tiltHintSeen, desk: deskIdOf(p.desk), endpaper: endpaperIdOf(p.endpaper) }
+    return {
+      readerFont: readerFontIdOf(p.readerFont),
+      quoteFont: quoteFontIdOf(p.quoteFont),
+      tilt,
+      turnHintSeen: !!p.turnHintSeen,
+      tiltHintSeen: !!p.tiltHintSeen,
+      desk: deskIdOf(p.desk),
+      endpaper: endpaperIdOf(p.endpaper),
+      screenAwakeMinutes: screenAwakeMinutesOf(p.screenAwakeMinutes),
+    }
   } catch {
     return { ...defaults }
   }

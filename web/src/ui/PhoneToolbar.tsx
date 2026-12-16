@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { t } from '../i18n'
 import { useReader } from '../store/useReader'
 import { FontOptions } from './FontOptions'
+import { ScreenAwakeOptions } from './ScreenAwakeOptions'
 import { Icon } from './icons'
 import './phone-reader.css'
 
@@ -29,6 +30,7 @@ export function PhoneToolbar() {
         <header><strong>{t('Reading appearance')}</strong><button className="ib" aria-label={t('Close')} onClick={() => setSettings(false)}><Icon.close size={18} /></button></header>
         <div className="phone-type-size"><span>{t('Text size')}</span><button disabled={fontSize <= 16} aria-label={t('Smaller text')} onClick={() => { setFontSize(fontSize - 1); scene.setPhoneFontSize(fontSize - 1) }}>A−</button>
           <output>{fontSize}</output><button disabled={fontSize >= 28} aria-label={t('Larger text')} onClick={() => { setFontSize(fontSize + 1); scene.setPhoneFontSize(fontSize + 1) }}>A+</button></div>
+        <ScreenAwakeOptions />
         <FontOptions />
       </section>}
       <div className="phone-progress">

@@ -26,7 +26,7 @@ import {
 import { sanitizeNoteTags } from '../book/noteTags'
 import type { BookMeta, ParsedBook } from '../book/types'
 import type { ReaderScene } from '../engine/scene'
-import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, TILT_MAX, TILT_MIN, type DeskId, type EndpaperId } from '../settings'
+import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, screenAwakeMinutesOf, TILT_MAX, TILT_MIN, type DeskId, type EndpaperId, type ScreenAwakeMinutes } from '../settings'
 import { BOOK_UNAVAILABLE, bookIdFromPath } from '../route/bookPath'
 import { resolveHashLocator } from '../ui/citationTarget'
 import { runHistoryNav } from '../route/historyLock'
@@ -101,6 +101,7 @@ interface ReaderState {
   readerFont: ReaderFontId
   quoteFont: QuoteFontId
   endpaper: EndpaperId
+  screenAwakeMinutes: ScreenAwakeMinutes
   turnHintSeen: boolean
   tiltHintSeen: boolean
   lastColor: MarkColor
@@ -149,6 +150,7 @@ interface ReaderState {
   setReadingFonts(reader: ReaderFontId, quote: QuoteFontId): Promise<void>
   setDesk(id: DeskId): void
   setEndpaper(id: EndpaperId): void
+  setScreenAwakeMinutes(minutes: ScreenAwakeMinutes): void
   /** the scene moved the tilt itself (drag, glide, T): mirror it into the store, persist once settled */
   syncTilt(rad: number, persist: boolean): void
   dismissTurnHint(): void
@@ -322,6 +324,7 @@ export const useReader = create<ReaderState>((set, get) => ({
   readerFont: loadPrefs().readerFont,
   quoteFont: loadPrefs().quoteFont,
   endpaper: loadPrefs().endpaper,
+  screenAwakeMinutes: loadPrefs().screenAwakeMinutes,
   turnHintSeen: loadPrefs().turnHintSeen,
   tiltHintSeen: loadPrefs().tiltHintSeen,
   lastColor: 'yellow',
@@ -867,6 +870,11 @@ export const useReader = create<ReaderState>((set, get) => ({
     set({ endpaper })
     savePrefs({ endpaper })
     get().scene?.setEndpaper(endpaper)
+  },
+  setScreenAwakeMinutes: (minutes) => {
+    const screenAwakeMinutes = screenAwakeMinutesOf(minutes)
+    set({ screenAwakeMinutes })
+    savePrefs({ screenAwakeMinutes })
   },
   setTilt: (rad, animate = true) => {
     const tilt = Math.min(TILT_MAX, Math.max(TILT_MIN, rad))
