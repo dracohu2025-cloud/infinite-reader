@@ -2,7 +2,7 @@ import { t } from '../i18n/runtime.ts'
 import JSZip from 'jszip'
 import { resolveFootnotes } from './footnotes'
 import { annotateChapterOpening, annotateLiteraryBlocks, literaryRole } from './typography'
-import type { Align, Block, BlockKind, Chapter, Footnote, InlineImageHint, InlineVerticalAlign, ParsedBook, TextRun, TocItem } from './types'
+import type { Align, Block, BlockKind, Chapter, Footnote, InlineImageHint, InlineQuoteStyle, InlineVerticalAlign, ParsedBook, TextRun, TocItem } from './types'
 
 /* ----------------------------- path helpers ----------------------------- */
 
@@ -46,6 +46,12 @@ function descendants(el: Element | Document, name: string) {
 
 /* ---------------------------- tiny CSS support --------------------------- */
 
+interface RgbColor {
+  r: number
+  g: number
+  b: number
+}
+
 interface CssProps {
   align?: Align
   italic?: boolean
@@ -60,6 +66,9 @@ interface CssProps {
   borderTopBottom?: boolean
   quoteFont?: boolean
   smallerFont?: boolean
+  fontScale?: number
+  fontPx?: number
+  color?: RgbColor | 'reset'
   widthEm?: number
   heightEm?: number
   imageBlock?: boolean
@@ -136,7 +145,110 @@ function parseVerticalAlign(value: string): InlineVerticalAlign | undefined {
 }
 
 const QUOTE_FONT_RE =
-  /(?:^|[\s,"'])(?:st)?(?:kaiti|fangsong|wenkai)(?:sc|tc|jp|kr)?(?:_gb2312)?(?:$|[\s,"'])|dfkai|biaukai|fzkai|fzfangsong|lxgw\s*wenkai|楷体|楷书|标楷|仿宋/i
+  /(?:^|[\s,"'])(?:st)?(?:kaiti|fangsong|wenkai|youyuan|lishu|xingkai)(?:sc|tc|jp|kr)?(?:_gb2312)?(?:$|[\s,"'])|dfkai|biaukai|fzkai|fzfangsong|lxgw\s*wenkai|楷体|楷书|标楷|仿宋|幼圆|隶书|行楷/i
+
+const clampQuoteScale = (scale: number) => Math.round(Math.min(0.92, Math.max(0.76, scale)) * 100) / 100
+
+const NAMED_COLORS: Record<string, RgbColor> = {
+  black: { r: 0, g: 0, b: 0 },
+  silver: { r: 192, g: 192, b: 192 },
+  gray: { r: 128, g: 128, b: 128 },
+  grey: { r: 128, g: 128, b: 128 },
+  dimgray: { r: 105, g: 105, b: 105 },
+  dimgrey: { r: 105, g: 105, b: 105 },
+  slategray: { r: 112, g: 128, b: 144 },
+  slategrey: { r: 112, g: 128, b: 144 },
+  darkslategray: { r: 47, g: 79, b: 79 },
+  darkslategrey: { r: 47, g: 79, b: 79 },
+  white: { r: 255, g: 255, b: 255 },
+  maroon: { r: 128, g: 0, b: 0 },
+  darkred: { r: 139, g: 0, b: 0 },
+  red: { r: 255, g: 0, b: 0 },
+  firebrick: { r: 178, g: 34, b: 34 },
+  crimson: { r: 220, g: 20, b: 60 },
+  indianred: { r: 205, g: 92, b: 92 },
+  brown: { r: 165, g: 42, b: 42 },
+  sienna: { r: 160, g: 82, b: 45 },
+  saddlebrown: { r: 139, g: 69, b: 19 },
+  chocolate: { r: 210, g: 105, b: 30 },
+  peru: { r: 205, g: 133, b: 63 },
+  darkorange: { r: 255, g: 140, b: 0 },
+  orange: { r: 255, g: 165, b: 0 },
+  olive: { r: 128, g: 128, b: 0 },
+  green: { r: 0, g: 128, b: 0 },
+  darkgreen: { r: 0, g: 100, b: 0 },
+  forestgreen: { r: 34, g: 139, b: 34 },
+  seagreen: { r: 46, g: 139, b: 87 },
+  teal: { r: 0, g: 128, b: 128 },
+  navy: { r: 0, g: 0, b: 128 },
+  darkblue: { r: 0, g: 0, b: 139 },
+  midnightblue: { r: 25, g: 25, b: 112 },
+  blue: { r: 0, g: 0, b: 255 },
+  royalblue: { r: 65, g: 105, b: 225 },
+  steelblue: { r: 70, g: 130, b: 180 },
+  darkslateblue: { r: 72, g: 61, b: 139 },
+  indigo: { r: 75, g: 0, b: 130 },
+  purple: { r: 128, g: 0, b: 128 },
+  darkmagenta: { r: 139, g: 0, b: 139 },
+  blueviolet: { r: 138, g: 43, b: 226 },
+}
+
+function parseCssColor(value: string): RgbColor | 'reset' | undefined {
+  const v = value.trim().toLowerCase()
+  if (!v) return undefined
+  if (v === 'inherit' || v === 'initial' || v === 'unset' || v === 'currentcolor') return 'reset'
+  if (NAMED_COLORS[v]) return NAMED_COLORS[v]
+  const hex = v.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/)
+  if (hex) {
+    const h = hex[1]
+    if (h.length === 3 || h.length === 4) {
+      if (h.length === 4 && parseInt(h[3] + h[3], 16) < 64) return undefined
+      return { r: parseInt(h[0] + h[0], 16), g: parseInt(h[1] + h[1], 16), b: parseInt(h[2] + h[2], 16) }
+    }
+    if (h.length === 8 && parseInt(h.slice(6, 8), 16) < 64) return undefined
+    return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16) }
+  }
+  const rgb = v.match(/^rgba?\(\s*([^)]+)\)$/)
+  if (rgb) {
+    const body = rgb[1].replace(/\s*\/\s*/, ',')
+    const parts = body.includes(',') ? body.split(',') : body.trim().split(/\s+/)
+    if (parts.length < 3 || parts.length > 4) return undefined
+    if (parts[3] !== undefined) {
+      const rawA = parts[3].trim()
+      const a = rawA.endsWith('%') ? parseFloat(rawA) / 100 : parseFloat(rawA)
+      if (!Number.isFinite(a) || a < 0.25) return undefined
+    }
+    const ch = parts.slice(0, 3).map((tok) => {
+      const t = tok.trim()
+      const n = t.endsWith('%') ? (parseFloat(t) / 100) * 255 : parseFloat(t)
+      return Number.isFinite(n) ? Math.min(255, Math.max(0, Math.round(n))) : NaN
+    })
+    if (ch.some(Number.isNaN)) return undefined
+    return { r: ch[0], g: ch[1], b: ch[2] }
+  }
+  return undefined
+}
+
+function toPaperInkColor(raw: RgbColor | 'reset' | undefined, baseColor?: RgbColor): string | undefined {
+  if (!raw || raw === 'reset') return undefined
+  if (baseColor && Math.max(Math.abs(raw.r - baseColor.r), Math.abs(raw.g - baseColor.g), Math.abs(raw.b - baseColor.b)) <= 8) {
+    return undefined
+  }
+  let { r, g, b } = raw
+  const maxC = Math.max(r, g, b)
+  const minC = Math.min(r, g, b)
+  // Default dark black/charcoal and near-white inks do not signal intentional annotation tint.
+  if (maxC <= 64 && maxC - minC <= 18) return undefined
+  if (minC >= 235 && maxC - minC <= 20) return undefined
+  const perceptual = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  if (perceptual > 0.28) {
+    const scale = 0.26 / perceptual
+    r = Math.round(r * scale)
+    g = Math.round(g * scale)
+    b = Math.round(b * scale)
+  }
+  return '#' + [r, g, b].map((c) => Math.min(255, Math.max(0, c)).toString(16).padStart(2, '0')).join('')
+}
 
 function isPositiveInset(token: string) {
   const m = token.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))(em|rem|ex|ch|pt|pc|px|mm|cm|in|%)?$/i)
@@ -192,14 +304,45 @@ function parseDecls(body: string): CssProps {
     else if (k === 'font-variant') props.smallcaps = v.includes('small-caps')
     else if (k === 'text-indent') props.noIndent = /^0/.test(v)
     else if (k === 'font-family') props.quoteFont = QUOTE_FONT_RE.test(v)
-    else if (k === 'font-size') {
-      if (v === 'smaller') props.smallerFont = true
-      else {
-        const m = v.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(em|rem|%)$/)
+    else if (k === 'color') {
+      const col = parseCssColor(v)
+      if (col) props.color = col
+    } else if (k === 'font-size') {
+      if (v === 'smaller' || v === 'small') {
+        props.smallerFont = true
+        props.fontScale = 0.86
+        props.fontPx = undefined
+      } else if (v === 'x-small' || v === 'xx-small') {
+        props.smallerFont = true
+        props.fontScale = 0.8
+        props.fontPx = undefined
+      } else if (/^(?:medium|normal|larger|x?-?large|xx-large)$/.test(v)) {
+        props.smallerFont = false
+        props.fontScale = undefined
+        props.fontPx = undefined
+      } else {
+        const m = v.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(em|rem|%|px|pt)$/)
         if (m) {
           const n = parseFloat(m[1])
-          props.smallerFont = m[2] === '%' ? n >= 70 && n <= 96 : n >= 0.7 && n <= 0.96
-        } else props.smallerFont = false
+          const unit = m[2]
+          if (unit === '%') {
+            props.smallerFont = n >= 55 && n <= 96
+            props.fontScale = props.smallerFont ? clampQuoteScale(n / 100) : undefined
+            props.fontPx = undefined
+          } else if (unit === 'em' || unit === 'rem') {
+            props.smallerFont = n >= 0.55 && n <= 0.96
+            props.fontScale = props.smallerFont ? clampQuoteScale(n) : undefined
+            props.fontPx = n > 0.96 ? n * 16 : undefined
+          } else {
+            props.smallerFont = undefined
+            props.fontScale = undefined
+            props.fontPx = n > 0 ? (unit === 'pt' ? n * (4 / 3) : n) : undefined
+          }
+        } else {
+          props.smallerFont = false
+          props.fontScale = undefined
+          props.fontPx = undefined
+        }
       }
     } else if (k === 'margin') {
       const sides = boxSides(v)
@@ -366,6 +509,24 @@ function parseCss(css: string): CssRule[] {
 
 function styleFor(el: Element, rules: CssRule[]): CssProps {
   const out: CssProps = {}
+  const tagName = local(el)
+  if (tagName === 'small') {
+    out.smallerFont = true
+    out.fontScale = 0.86
+  } else if (tagName === 'font') {
+    const fc = el.getAttribute('color')
+    if (fc) {
+      const col = parseCssColor(fc)
+      if (col) out.color = col
+    }
+    const face = el.getAttribute('face')
+    if (face && QUOTE_FONT_RE.test(face)) out.quoteFont = true
+    const fsz = el.getAttribute('size')?.trim()
+    if (fsz === '-1' || fsz === '-2' || fsz === '1' || fsz === '2') {
+      out.smallerFont = true
+      out.fontScale = fsz === '-2' || fsz === '1' ? 0.8 : 0.86
+    }
+  }
   let blockSpec = -1
   const apply = (props: CssProps, spec: number) => {
     Object.assign(out, props)
@@ -396,11 +557,16 @@ function styleFor(el: Element, rules: CssRule[]): CssProps {
 
 interface InlineStyle {
   footnote?: Footnote
+  inlineQuote?: InlineQuoteStyle
   bold?: boolean
   italic?: boolean
   sup?: boolean
   mono?: boolean
   smallcaps?: boolean
+}
+
+function inlineQuoteEqual(a?: InlineQuoteStyle, b?: InlineQuoteStyle): boolean {
+  return Boolean(a) === Boolean(b) && a?.color === b?.color && a?.scale === b?.scale && Boolean(a?.quoteFont) === Boolean(b?.quoteFont)
 }
 
 const BLOCK_TAGS = new Set([
@@ -468,6 +634,11 @@ function isExcludedFromCssQuote(el: Element) {
   return EXCLUDED_SEMANTIC_ROLES.test(`${type} ${role}`) || EXCLUDED_QUOTE_CLASSES.test(cls)
 }
 
+const COMMENTARY_CLASSES_RE =
+  /\b(?:pizhu|jiazhu|meipi|cepi|jiapi|zhipi|qiapi|comment|commentary|annotation|gloss|inline-quote)\b/i
+const NON_COMMENTARY_CLASSES_RE =
+  /\b(?:caption|figcaption|footer|copyright|noteref|footnote-mark|footnote|endnote|dropcap|initial)\b/i
+
 function convertChapter(doc: Document, ctx: Ctx): Block[] {
   const blocks: Block[] = []
   let cur: Block | null = null
@@ -485,7 +656,22 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     {},
   )
   const bodyUsesQuoteFont = Boolean(baseParagraphCss.quoteFont ?? bodyCss.quoteFont)
-  const hasStyledQuoteText = (css: CssProps) => Boolean((css.quoteFont && !bodyUsesQuoteFont) || css.smallerFont || css.italic)
+  const baseFontPx = baseParagraphCss.fontPx ?? bodyCss.fontPx ?? 16
+  const baseColor =
+    baseParagraphCss.color && baseParagraphCss.color !== 'reset'
+      ? baseParagraphCss.color
+      : bodyCss.color && bodyCss.color !== 'reset'
+        ? bodyCss.color
+        : undefined
+  const isSmallerSize = (css: CssProps): { smaller: boolean; scale?: number } => {
+    if (css.smallerFont) return { smaller: true, scale: css.fontScale }
+    if (css.fontPx && css.fontPx >= 8 && css.fontPx <= baseFontPx * 0.94) {
+      return { smaller: true, scale: clampQuoteScale(css.fontPx / baseFontPx) }
+    }
+    return { smaller: false }
+  }
+  const hasStyledQuoteText = (css: CssProps) =>
+    Boolean((css.quoteFont && !bodyUsesQuoteFont) || isSmallerSize(css).smaller || css.italic)
 
   const isCssQuoteBlock = (el: Element, css: CssProps): boolean => {
     const tag = local(el)
@@ -571,6 +757,7 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     if (!t) return
     const run: TextRun = { text: t }
     if (st.footnote) run.footnote = st.footnote
+    if (st.inlineQuote) run.inlineQuote = st.inlineQuote
     if (st.bold) run.bold = true
     if (st.italic) run.italic = true
     if (st.sup) run.sup = true
@@ -579,6 +766,7 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     if (
       prev &&
       prev.footnote === run.footnote &&
+      inlineQuoteEqual(prev.inlineQuote, run.inlineQuote) &&
       !!prev.bold === !!run.bold &&
       !!prev.italic === !!run.italic &&
       !!prev.sup === !!run.sup &&
@@ -722,7 +910,17 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
       const path = imageFrom(el)
       if (path) {
         const hint = imageHintFor(el, tag, css)
-        begin('img', { img: { path, alt: el.getAttribute('alt') || '', footnote: st.footnote, ...hint }, align: 'center' })
+        const inlineQuote = st.inlineQuote && !hint.block && !hint.isolated ? st.inlineQuote : undefined
+        begin('img', {
+          img: {
+            path,
+            alt: el.getAttribute('alt') || '',
+            footnote: st.footnote,
+            ...hint,
+            ...(inlineQuote ? { inlineQuote } : {}),
+          },
+          align: 'center',
+        })
         flush()
       }
       return
@@ -754,6 +952,33 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     if (tag === 'pre' || tag === 'code' || tag === 'kbd' || tag === 'samp' || (tag === 'tt' && !quotedProse)) nextSt.mono = true
     if (css.smallcaps) nextSt.smallcaps = true
 
+    const resolveInlineQuote = (targetKind: BlockKind, isBlock: boolean, blockCls: string): InlineQuoteStyle | undefined => {
+      if (activeDefinition || targetKind === 'pre' || /^h[1-6]$/.test(targetKind)) return undefined
+      if (nextSt.footnote || tag === 'sup' || tag === 'sub' || css.valign === 'super' || css.valign === 'sub' || css.floated) {
+        return st.inlineQuote
+      }
+      if (isBlock && (targetKind === 'quote' || activeLiterary)) return st.inlineQuote
+      if (NON_COMMENTARY_CLASSES_RE.test(blockCls) || tag === 'figcaption' || el.closest('figure, figcaption') || isExcludedFromCssQuote(el)) {
+        return st.inlineQuote
+      }
+      if (isBlock) {
+        if (tag !== 'p' && tag !== 'li' && tag !== 'div' && tag !== 'aside') return st.inlineQuote
+        if (css.align === 'center' || css.align === 'right') return st.inlineQuote
+      }
+      const isLink = !isBlock && tag === 'a' && el.hasAttribute('href')
+      const inkColor = isLink ? undefined : toPaperInkColor(css.color, baseColor)
+      const hasQuoteFont = Boolean(css.quoteFont && !bodyUsesQuoteFont)
+      const smallerInfo = isLink ? { smaller: false } : isSmallerSize(css)
+      const hasSmaller = isBlock ? Boolean(smallerInfo.smaller && !baseParagraphCss.smallerFont) : Boolean(smallerInfo.smaller)
+      const explicitInline = (!isBlock && tag === 'q') || COMMENTARY_CLASSES_RE.test(blockCls)
+      if (explicitInline || inkColor || hasQuoteFont || hasSmaller) {
+        const color = inkColor ?? st.inlineQuote?.color
+        const scale = smallerInfo.scale ?? st.inlineQuote?.scale ?? 0.88
+        return { ...(color ? { color } : {}), scale, quoteFont: true }
+      }
+      return st.inlineQuote
+    }
+
     if (BLOCK_TAGS.has(tag)) {
       flush()
       const inherited = activeLiterary
@@ -780,6 +1005,7 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
         k = 'li'
         flush()
       }
+      nextSt.inlineQuote = resolveInlineQuote(k, true, cls)
       const noInd = css.noIndent ?? noIndent
       flush()
       if (tag === 'li' && counter) {
@@ -793,6 +1019,7 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
       activeLiterary = inherited
       return
     }
+    nextSt.inlineQuote = resolveInlineQuote(kind, false, el.getAttribute('class') || '')
     for (const c of Array.from(el.childNodes)) walk(c, nextSt, kind, css.align ?? align, noIndent, listCounter)
   }
 

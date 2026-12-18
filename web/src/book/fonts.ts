@@ -46,7 +46,19 @@ export function quoteFontFamily(id: QuoteFontId) {
 
 async function ensureQuoteFont(id: QuoteFontId, book: ParsedBook, opts?: FontLoadOptions): Promise<FontAsset[]> {
   if (id === 'inherit') return []
-  const text = book.chapters.flatMap(ch => ch.blocks.filter(isSourceQuote).map(b => b.text)).join('')
+  const parts: string[] = []
+  for (const ch of book.chapters) {
+    for (const b of ch.blocks) {
+      if (isSourceQuote(b)) {
+        parts.push(b.text)
+        continue
+      }
+      for (const r of b.runs) {
+        if (r.inlineQuote && r.text) parts.push(r.text)
+      }
+    }
+  }
+  const text = parts.join('')
   return text ? ensureReaderFont(id, text, opts) : []
 }
 

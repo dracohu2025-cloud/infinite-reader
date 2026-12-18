@@ -5,6 +5,15 @@ export interface Footnote {
 
 export type InlineVerticalAlign = 'middle' | 'baseline' | 'text-bottom' | 'text-top' | 'sub' | 'super'
 
+export interface InlineQuoteStyle {
+  /** Paper-safe normalized ink color when source CSS distinguishes commentary/quotations by color. */
+  color?: string
+  /** Font scale relative to enclosing prose size (clamped cleanly for readability). */
+  scale?: number
+  /** Prefer quote/Kaiti font family over body serif/sans when configured. */
+  quoteFont?: boolean
+}
+
 export interface InlineImageHint {
   inline?: boolean
   block?: boolean
@@ -14,11 +23,14 @@ export interface InlineImageHint {
   valign?: InlineVerticalAlign
   spaceBefore?: boolean
   spaceAfter?: boolean
+  inlineQuote?: InlineQuoteStyle
 }
 
 export interface TextRun {
   footnote?: Footnote
   inlineImage?: { path: string; alt: string } & InlineImageHint
+  /** Inline quotation or commentary styling (e.g. ancient glosses / marginalia spans). */
+  inlineQuote?: InlineQuoteStyle
   /** Source character offsets bridged by a layout-rejoined block without inserting whitespace. */
   offsetSpan?: number
   text: string

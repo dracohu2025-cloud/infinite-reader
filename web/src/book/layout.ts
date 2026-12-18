@@ -55,6 +55,7 @@ export interface Word {
   noteCode?: boolean
   footnote?: Footnote
   inlineImage?: PlacedInlineImage
+  inlineQuote?: { color?: string }
   text: string
   x: number
   w: number
@@ -157,6 +158,7 @@ const paginationCaches = new WeakMap<Paginated, PaginationCache>()
 interface Token {
   footnote?: Footnote
   inlineImage?: PlacedInlineImage
+  inlineQuote?: { color?: string }
   text: string
   w: number
   font: string
@@ -238,9 +240,9 @@ export function measure(font: string, text: string) {
   return w
 }
 
-export function fontString(cfg: LayoutConfig, size: number, run: { bold?: boolean; italic?: boolean; mono?: boolean; weight?: number }) {
+export function fontString(cfg: LayoutConfig, size: number, run: { bold?: boolean; italic?: boolean; mono?: boolean; weight?: number; family?: string }) {
   const weight = run.weight ?? (run.bold ? 650 : 440)
-  const fam = run.mono ? 'ui-monospace, "SF Mono", Menlo, monospace' : cfg.family
+  const fam = run.mono ? 'ui-monospace, "SF Mono", Menlo, monospace' : (run.family ?? cfg.family)
   return `${run.italic ? 'italic ' : ''}${weight} ${size}px ${fam}`
 }
 
@@ -381,7 +383,10 @@ function tokenize(
     }
     if (run.inlineImage) {
       const im = run.inlineImage
-      const font = fontString(cfg, st.size, { bold: run.bold, italic: run.italic || baseItalic || (quote && !run.mono), mono: run.mono, weight: run.bold ? 660 : st.weight })
+      const iq = im.inlineQuote
+      const imSize = !quote && iq ? st.size * (iq.scale ?? 0.88) : st.size
+      const family = !run.mono && !quote && iq?.quoteFont && cfg.quoteFamily ? cfg.quoteFamily : cfg.family
+      const font = fontString(cfg, imSize, { bold: run.bold, italic: run.italic || baseItalic || (quote && !run.mono), mono: run.mono, weight: run.bold ? 660 : st.weight, family })
       if (im.spaceBefore) {
         const prev = tokens[tokens.length - 1]
         if (prev && prev.text !== '\n' && !prev.space) {
@@ -389,19 +394,20 @@ function tokenize(
           prev.spaceW = measure(prev.font, ' ')
         }
       }
-      const box = inlineImageBox(im, st.size, avail, imageSizes)
+      const box = inlineImageBox(im, imSize, avail, imageSizes)
       const span = run.offsetSpan ?? run.text.length
       const space = !!im.spaceAfter
       tokens.push({
         text: '\uFFFC',
         inlineImage: { path: im.path, alt: im.alt, h: box.h, descent: box.descent },
+        ...(iq ? { inlineQuote: iq.color ? { color: iq.color } : {} } : {}),
         w: box.w,
         font,
         s: offset,
         e: offset + span,
         space,
         spaceW: space ? measure(font, ' ') : 0,
-        size: st.size,
+        size: imSize,
         breakAfter: !cjkBlock,
         cjk: cjkBlock,
         gap: 0,
@@ -420,9 +426,13 @@ function tokenize(
       offset += 1
       continue
     }
-    const size = run.sup ? st.size * 0.62 : st.size
+    const iq = run.inlineQuote
+    const baseRunSize = !quote && iq ? st.size * (iq.scale ?? 0.88) : st.size
+    const size = run.sup ? baseRunSize * 0.62 : baseRunSize
     const smallcaps = run.smallcaps
-    const font = fontString(cfg, size, { bold: run.bold, italic: run.italic || baseItalic || (quote && !run.mono), mono: run.mono, weight: run.bold ? 660 : st.weight })
+    const family = !run.mono && !quote && iq?.quoteFont && cfg.quoteFamily ? cfg.quoteFamily : cfg.family
+    const font = fontString(cfg, size, { bold: run.bold, italic: run.italic || baseItalic || (quote && !run.mono), mono: run.mono, weight: run.bold ? 660 : st.weight, family })
+    const inlineQuote = iq ? (iq.color ? { color: iq.color } : {}) : undefined
     const text = run.text
     const f = smallcaps ? font.replace(/(\d+(\.\d+)?)px/, (_, n) => `${(parseFloat(n) * 0.82).toFixed(2)}px`) : font
     const push = (display: string, s: number, e: number, cjk: boolean, breakAfter: boolean) => {
@@ -438,13 +448,13 @@ function tokenize(
           while (to < chars.length && measure(f, chars.slice(from, to + 1).join('')) <= avail) to++
           const chunk = chars.slice(from, to).join('')
           const last = to >= chars.length
-          tokens.push({ text: chunk, w: measure(f, chunk), font: f, s: po, e: po + chunk.length, space: false, spaceW: 0, sup: run.sup, smallcaps, size, breakAfter: last ? breakAfter : true, cjk: false, gap: 0, hang: false })
+          tokens.push({ text: chunk, w: measure(f, chunk), font: f, s: po, e: po + chunk.length, space: false, spaceW: 0, ...(inlineQuote ? { inlineQuote } : {}), sup: run.sup, smallcaps, size, breakAfter: last ? breakAfter : true, cjk: false, gap: 0, hang: false })
           po += chunk.length
           from = to
         }
         return
       }
-      tokens.push({ text: shown, w, font: f, s, e, space: false, spaceW: 0, sup: run.sup, smallcaps, size, breakAfter, cjk, gap: 0, hang: cjk && HANGABLE.has(shown) })
+      tokens.push({ text: shown, w, font: f, s, e, space: false, spaceW: 0, ...(inlineQuote ? { inlineQuote } : {}), sup: run.sup, smallcaps, size, breakAfter, cjk, gap: 0, hang: cjk && HANGABLE.has(shown) })
     }
     const breaks = new Map<number, number>()
     for (const at of run.breaks ?? []) breaks.set(at, (breaks.get(at) ?? 0) + 1)
@@ -603,7 +613,7 @@ function breakLines(tokens: Token[], st: BlockStyle, maxW: number, cfg: LayoutCo
     slice.forEach((t, idx) => {
       const isLast = idx === m - 1
       if (t.text !== '\n') {
-        words.push({ footnote: t.footnote, inlineImage: t.inlineImage, text: t.text, x, w: t.w, font: t.font, s: t.s, e: t.e, sup: t.sup, smallcaps: t.smallcaps, space: t.space && !isLast, size: t.size })
+        words.push({ footnote: t.footnote, inlineImage: t.inlineImage, ...(t.inlineQuote ? { inlineQuote: t.inlineQuote } : {}), text: t.text, x, w: t.w, font: t.font, s: t.s, e: t.e, sup: t.sup, smallcaps: t.smallcaps, space: t.space && !isLast, size: t.size })
       }
       if (!isLast) x += t.w + (t.space ? t.spaceW : 0) + t.gap + weights[idx] * extra
     })

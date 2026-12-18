@@ -25,6 +25,8 @@ export interface RenderOptions {
 }
 
 export const INK = '#241c15'
+const INLINE_QUOTE_INK = '#574331'
+const INLINE_QUOTE_WASH = 'rgba(84, 70, 48, 0.068)'
 
 export type PageCanvas = HTMLCanvasElement | OffscreenCanvas
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
@@ -267,11 +269,45 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
   c.translate(origin.x, origin.y)
   for (const line of page.lines) {
     const quote = line.quoteDecoration
-    if (!quote) continue
-    c.fillStyle = 'rgba(74, 65, 47, 0.045)'
-    c.fillRect(quote.x, line.y, quote.w, line.h)
-    c.fillStyle = 'rgba(91, 103, 79, 0.48)'
-    c.fillRect(quote.x, line.y, Math.max(1.5, cfg.fontSize * 0.09), line.h)
+    if (quote) {
+      c.fillStyle = 'rgba(74, 65, 47, 0.045)'
+      c.fillRect(quote.x, line.y, quote.w, line.h)
+      c.fillStyle = 'rgba(91, 103, 79, 0.48)'
+      c.fillRect(quote.x, line.y, Math.max(1.5, cfg.fontSize * 0.09), line.h)
+      continue
+    }
+    // Paint a single pale translucent parchment wash pill per contiguous inline quote/commentary span.
+    const padX = Math.max(1.5, cfg.fontSize * 0.08)
+    const padY = Math.max(1.5, cfg.fontSize * 0.08)
+    for (let wi = 0; wi < line.words.length;) {
+      if (!line.words[wi].inlineQuote) { wi++; continue }
+      let end = wi + 1
+      while (end < line.words.length && line.words[end].inlineQuote) end++
+      const first = line.words[wi]
+      const last = line.words[end - 1]
+      let maxAsc = 0
+      let maxDesc = 0
+      for (let k = wi; k < end; k++) {
+        const w = line.words[k]
+        if (w.inlineImage) {
+          maxAsc = Math.max(maxAsc, w.inlineImage.h - w.inlineImage.descent)
+          maxDesc = Math.max(maxDesc, w.inlineImage.descent)
+        } else {
+          maxAsc = Math.max(maxAsc, w.size * 0.86)
+          maxDesc = Math.max(maxDesc, w.size * 0.22)
+        }
+      }
+      const x0 = first.x - padX
+      const x1 = last.x + last.w + padX
+      const top = Math.max(line.y + 0.5, line.y + line.baseline - maxAsc - padY)
+      const bot = Math.min(line.y + line.h - 0.5, line.y + line.baseline + maxDesc + padY)
+      if (x1 > x0 && bot > top) {
+        c.fillStyle = INLINE_QUOTE_WASH
+        roundedRectPath(c, x0, top, x1 - x0, bot - top, Math.min(4, (bot - top) * 0.24))
+        c.fill()
+      }
+      wi = end
+    }
   }
   c.restore()
 
@@ -373,11 +409,11 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
   // ink
   c.save()
   c.translate(origin.x, origin.y)
-  c.fillStyle = INK
   for (const line of page.lines) {
-    c.fillStyle = line.tone === 'attribution' ? '#514637' : line.tone === 'literary' ? '#342a20' : INK
+    const lineInk = line.tone === 'attribution' ? '#514637' : line.tone === 'literary' ? '#342a20' : INK
     for (const w of line.words) {
       c.font = w.font
+      c.fillStyle = w.inlineQuote ? (w.inlineQuote.color ?? INLINE_QUOTE_INK) : lineInk
       const y = line.y + line.baseline - (w.sup ? w.size * 0.55 : 0)
       if (w.footnote) {
         c.save()

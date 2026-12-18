@@ -124,6 +124,7 @@ export function inlineImageFootnotes(
               widthEm: block.img.widthEm,
               heightEm: block.img.heightEm,
               valign: block.img.valign,
+              inlineQuote: block.img.inlineQuote,
               spaceBefore: Boolean(block.img.spaceBefore && prevCh && !CJK_EDGE_RE.test(prevCh)),
               spaceAfter: Boolean(block.img.spaceAfter && nextCh && !CJK_EDGE_RE.test(nextCh)),
             },
