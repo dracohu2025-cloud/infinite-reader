@@ -361,8 +361,13 @@ export async function extractPdfPageOverlay(
   return { lines, links, text: text.trimEnd(), fit }
 }
 
+const FULLWIDTH_PUNCT_RE = /[\u3000-\u303f\uff00-\uffef\u2014\u2026]/
+const CJK_QUOTE_RE = /[\u2018\u2019\u201c\u201d]/
+
 function charVisualWeight(ch: string): number {
   if (CJK_RE.test(ch)) return 1.0
+  if (FULLWIDTH_PUNCT_RE.test(ch)) return 0.95
+  if (CJK_QUOTE_RE.test(ch)) return 0.7
   if (/\s/.test(ch)) return 0.35
   return 0.55
 }
@@ -373,27 +378,213 @@ function textVisualWeight(s: string): number {
   return w
 }
 
-/** Split a block's text into `targetLines` visually balanced lines without breaking inside Latin words. */
-function splitIntoBalancedLines(text: string, targetLines: number): string[] {
+/** Pixel surface abstraction so ink-projection line detection works on both browser Canvas and pure Node tests. */
+export interface OcrOverlaySurface {
+  width: number
+  height: number
+  /** Pixels per logical page coordinate unit (canvas.width / pageW). */
+  scale: number
+  getImageData(sx: number, sy: number, sw: number, sh: number): { data: Uint8ClampedArray; width: number; height: number } | null
+}
+
+export function canvasToOverlaySurface(canvas: HTMLCanvasElement, scale: number): OcrOverlaySurface | null {
+  const ctx = canvas.getContext('2d')
+  if (!ctx || canvas.width < 4 || canvas.height < 4 || scale <= 0) return null
+  return {
+    width: canvas.width,
+    height: canvas.height,
+    scale,
+    getImageData(sx, sy, sw, sh) {
+      try {
+        return ctx.getImageData(sx, sy, sw, sh)
+      } catch {
+        return null
+      }
+    },
+  }
+}
+
+export interface DetectedInkLine {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/**
+ * Detect exact printed text-line ink bands `[x, y, w, h]` inside an OCR block's `sourceBbox`
+ * directly from the rendered PDF page pixels via 1D horizontal ink-density projection.
+ * Automatically captures true line count, exact glyph top/bottom, first-line CJK indents, and short final lines.
+ */
+export function detectCanvasInkLines(
+  surface: OcrOverlaySurface,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): DetectedInkLine[] {
+  const s = surface.scale
+  const padPx = Math.max(1, Math.round(2 * s))
+  const px0 = Math.max(0, Math.floor(x * s) - padPx)
+  const py0 = Math.max(0, Math.floor(y * s) - padPx)
+  const px1 = Math.min(surface.width, Math.ceil((x + w) * s) + padPx)
+  const py1 = Math.min(surface.height, Math.ceil((y + h) * s) + padPx)
+  const pw = px1 - px0
+  const ph = py1 - py0
+  if (pw < 8 || ph < 6) return []
+
+  const img = surface.getImageData(px0, py0, pw, ph)
+  if (!img || img.width < 8 || img.height < 6) return []
+  const data = img.data
+
+  // 1. Estimate local paper background luminance (85th percentile) and ink darkness (1st percentile)
+  //    using odd strides so sampling cannot alias with regular glyph/halftone spacing.
+  const lumSamples: number[] = []
+  const sampleStepX = Math.max(1, Math.floor(pw / 44) | 1)
+  const sampleStepY = Math.max(1, Math.floor(ph / 44) | 1)
+  for (let r = 0; r < ph; r += sampleStepY) {
+    const rowOff = r * pw * 4
+    for (let c = 0; c < pw; c += sampleStepX) {
+      const idx = rowOff + c * 4
+      lumSamples.push(0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!)
+    }
+  }
+  if (lumSamples.length === 0) return []
+  lumSamples.sort((a, b) => a - b)
+  const paperWhite = lumSamples[Math.floor(lumSamples.length * 0.85)] ?? 245
+  const darkLow = lumSamples[Math.floor(lumSamples.length * 0.01)] ?? 0
+  if (paperWhite - darkLow < 18) return []
+  const inkThresh = Math.min(paperWhite - 24, paperWhite * 0.86)
+
+  // 2. Horizontal row ink density profile.
+  const stepX = Math.max(1, Math.floor(pw / 260))
+  const sampledCols = Math.ceil(pw / stepX)
+  const rowActiveThresh = Math.max(2, Math.ceil(sampledCols * 0.01))
+  const rowInk = new Uint16Array(ph)
+
+  for (let r = 0; r < ph; r++) {
+    const rowOff = r * pw * 4
+    let count = 0
+    for (let c = 0; c < pw; c += stepX) {
+      const idx = rowOff + c * 4
+      const lum = 0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]!
+      if (lum < inkThresh) count++
+    }
+    rowInk[r] = count
+  }
+
+  // 3. Extract contiguous vertical ink runs.
+  interface RowRun {
+    r0: number
+    r1: number
+  }
+  const rawRuns: RowRun[] = []
+  let inRun = false
+  let runStart = 0
+  for (let r = 0; r < ph; r++) {
+    const active = rowInk[r]! >= rowActiveThresh
+    if (active && !inRun) {
+      inRun = true
+      runStart = r
+    } else if (!active && inRun) {
+      inRun = false
+      rawRuns.push({ r0: runStart, r1: r })
+    }
+  }
+  if (inRun) rawRuns.push({ r0: runStart, r1: ph })
+  if (rawRuns.length === 0) return []
+
+  // 4. Merge split intra-glyph strokes (e.g., top radicals, accents, or faint thin horizontal strokes).
+  const substantialHeights = rawRuns.map((r) => r.r1 - r.r0).filter((rh) => rh >= Math.max(3, 3.5 * s))
+  substantialHeights.sort((a, b) => a - b)
+  const medRunH = substantialHeights.length > 0
+    ? substantialHeights[Math.floor(substantialHeights.length * 0.5)]!
+    : Math.max(6, 10 * s)
+
+  const maxIntraGap = Math.max(2, Math.min(medRunH * 0.34, 4.5 * s))
+  const merged: RowRun[] = []
+  for (const run of rawRuns) {
+    const prev = merged[merged.length - 1]
+    if (prev && run.r0 - prev.r1 <= maxIntraGap) {
+      prev.r1 = run.r1
+    } else {
+      merged.push({ ...run })
+    }
+  }
+
+  // Drop tiny noise specks (dust / scan artifacts) when real lines exist.
+  const minLinePx = Math.max(3, Math.min(medRunH * 0.4, 5 * s))
+  const cleanRuns = merged.filter((r) => r.r1 - r.r0 >= minLinePx)
+  const finalRuns = cleanRuns.length > 0 ? cleanRuns : merged
+
+  // 5. Measure exact horizontal ink bounds [cLeft, cRight] for each detected line band.
+  const lines: DetectedInkLine[] = []
+  const padXLog = 1.5
+  const padYLog = 0.6
+  for (const run of finalRuns) {
+    let cLeft = pw
+    let cRight = 0
+    for (let r = run.r0; r < run.r1; r++) {
+      const rowOff = r * pw * 4
+      for (let c = 0; c < cLeft; c++) {
+        const idx = rowOff + c * 4
+        if (0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]! < inkThresh) {
+          cLeft = c
+          break
+        }
+      }
+      for (let c = pw - 1; c > cRight; c--) {
+        const idx = rowOff + c * 4
+        if (0.299 * data[idx]! + 0.587 * data[idx + 1]! + 0.114 * data[idx + 2]! < inkThresh) {
+          cRight = c + 1
+          break
+        }
+      }
+    }
+    const lx0 = cRight > cLeft ? Math.max(x, (px0 + cLeft) / s - padXLog) : x
+    const lx1 = cRight > cLeft ? Math.min(x + w, (px0 + cRight) / s + padXLog) : x + w
+    const ly0 = Math.max(y - 1, (py0 + run.r0) / s - padYLog)
+    const ly1 = Math.min(y + h + 1, (py0 + run.r1) / s + padYLog)
+    lines.push({
+      x: lx0,
+      y: ly0,
+      w: Math.max(8, lx1 - lx0),
+      h: Math.max(6, ly1 - ly0),
+    })
+  }
+  return lines
+}
+
+/**
+ * Split a block's text into `lineCapacities.length` lines weighted proportionally to each line's
+ * horizontal ink width (handles first-line indents & short final lines without breaking inside Latin words).
+ */
+function splitIntoWeightedLines(text: string, lineCapacities: readonly number[]): string[] {
   const clean = text.replace(/\r\n?/g, '\n').trim()
+  const targetLines = lineCapacities.length
   if (!clean) return []
   const explicit = clean.split('\n').map((l) => l.trim()).filter(Boolean)
   if (explicit.length >= targetLines || targetLines <= 1) return explicit
 
-  // Tokenize into indivisible atoms (Latin words or individual CJK chars/punctuation)
   const atoms: string[] = []
   const re = /[A-Za-z0-9_'-]+|\s+|./gu
   for (const m of clean.matchAll(re)) atoms.push(m[0]!)
 
   const totalW = textVisualWeight(clean)
-  const perLine = totalW / targetLines
+  const capSum = lineCapacities.reduce((acc, c) => acc + Math.max(0.1, c), 0)
+  const targets = lineCapacities.map((c) => (Math.max(0.1, c) / Math.max(0.1, capSum)) * totalW)
+
   const lines: string[] = []
   let cur = ''
   let curW = 0
 
   for (const atom of atoms) {
     const aw = textVisualWeight(atom)
-    if (cur && curW + aw > perLine * 1.08 && lines.length < targetLines - 1) {
+    const targetW = targets[lines.length] ?? (totalW / targetLines)
+    // Break when adding the next atom moves further from this line's target width than breaking now.
+    const overIfAdd = curW + aw - targetW
+    const underIfBreak = targetW - curW
+    if (cur && lines.length < targetLines - 1 && overIfAdd > 0 && overIfAdd >= underIfBreak * 0.85) {
       lines.push(cur.trim())
       cur = atom.trimStart()
       curW = textVisualWeight(cur)
@@ -439,10 +630,64 @@ function tokenizeOcrLine(lineText: string): { text: string; space: boolean }[] {
   return out
 }
 
+function medianOf(nums: number[]): number | null {
+  if (nums.length === 0) return null
+  const sorted = [...nums].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]!
+}
+
+/**
+ * Calibrate typical single-line glyph height & line pitch from single-line blocks on the same page
+ * so multi-line paragraph estimation is accurate even without canvas pixel projection.
+ */
+function calibratePageLineMetrics(
+  blocks: readonly CanonicalBlock[],
+  crop: readonly [number, number, number, number],
+  fit: PdfFitRect,
+): { glyphH: number | null; pitch: number | null } {
+  const [cx0, cy0, cx1, cy1] = crop
+  const cropSpanX = Math.max(0.001, cx1 - cx0)
+  const cropSpanY = Math.max(0.001, cy1 - cy0)
+
+  const singleLines: { y0: number; h: number }[] = []
+  for (const blk of blocks) {
+    if (blk.kind !== 'p' && blk.kind !== 'quote' && blk.kind !== 'li') continue
+    if (!blk.sourceBbox || !blk.text.trim()) continue
+    const [bx0, by0, bx1, by1] = blk.sourceBbox
+    const midX = (bx0 + bx1) * 0.5
+    const midY = (by0 + by1) * 0.5
+    if (midX < cx0 || midX > cx1 || midY < cy0 || midY > cy1) continue
+    const bw = ((bx1 - bx0) / cropSpanX) * fit.dw
+    const bh = ((by1 - by0) / cropSpanY) * fit.dh
+    const weight = textVisualWeight(blk.text.trim())
+    // Single-line candidate: aspect is wide/shallow and text fits comfortably in 1 line.
+    if (bh >= 7 && bh <= 30 && bw > bh * 2 && weight <= (bw / Math.max(6, bh * 0.72)) * 1.35) {
+      singleLines.push({ y0: fit.dy + ((by0 - cy0) / cropSpanY) * fit.dh, h: bh })
+    }
+  }
+  if (singleLines.length === 0) return { glyphH: null, pitch: null }
+
+  const glyphH = medianOf(singleLines.map((s) => s.h))
+  singleLines.sort((a, b) => a.y0 - b.y0)
+  const pitches: number[] = []
+  if (glyphH !== null) {
+    for (let i = 1; i < singleLines.length; i++) {
+      const dy = singleLines[i]!.y0 - singleLines[i - 1]!.y0
+      if (dy >= glyphH * 1.08 && dy <= glyphH * 2.1) pitches.push(dy)
+    }
+  }
+  return { glyphH, pitch: medianOf(pitches) }
+}
+
 /**
  * Synthesize a selectable, highlightable transparent text overlay directly from OCR `sourceBbox`
  * blocks (e.g. DeepSeek OCR `<｜box｜>` coordinates) so scanned PDFs support full selection,
  * highlights, underlines, judou, and margin notes right on the original 3D scanned page.
+ *
+ * When `surface` (the rendered PDF page canvas) is provided, horizontal ink-density projection
+ * locks every synthesized line onto the exact printed ink rows & horizontal bounds (including
+ * CJK first-line indents and short final lines). Without a surface, falls back to page-calibrated
+ * ink-bounded line geometry.
  */
 export function buildOcrPageOverlay(
   blocks: readonly CanonicalBlock[],
@@ -452,11 +697,13 @@ export function buildOcrPageOverlay(
   pageW: number,
   pageH: number,
   links: PdfPageLink[] = [],
+  surface?: OcrOverlaySurface | null,
 ): NormalizedPdfPageContent {
   const fit = computePdfFitRect(viewportW, viewportH, spec.crop, pageW, pageH)
   const [cx0, cy0, cx1, cy1] = spec.crop
   const cropSpanX = Math.max(0.001, cx1 - cx0)
   const cropSpanY = Math.max(0.001, cy1 - cy0)
+  const pageMetrics = calibratePageLineMetrics(blocks, spec.crop, fit)
 
   const lines: Line[] = []
   let text = ''
@@ -481,33 +728,97 @@ export function buildOcrPageOverlay(
     const cleanText = blk.text.trim()
     const totalWeight = Math.max(1, textVisualWeight(cleanText))
     const isHeading = blk.kind === 'h1' || blk.kind === 'h2' || blk.kind === 'h3'
-    const approxFont = Math.max(8, Math.min(26, Math.sqrt((w * h) / (totalWeight * 1.38))))
-    const estLines = isHeading && h <= w * 0.22
-      ? 1
-      : Math.max(1, Math.min(Math.ceil(totalWeight / 2), Math.round(h / (approxFont * 1.42))))
+    const cjkChars = (cleanText.match(/[\u2e80-\u9fff\uac00-\ud7ff]/g) ?? []).length
+    const isCjkBlock = cjkChars / Math.max(1, cleanText.length) >= 0.35
 
-    const wrapped = splitIntoBalancedLines(cleanText, estLines)
+    // 1. Prefer exact pixel-locked ink lines from the rendered PDF canvas when available.
+    let lineBoxes: DetectedInkLine[] = []
+    if (surface) {
+      const detected = detectCanvasInkLines(surface, x, y, w, h)
+      // Guard against inverted/solid-dark boxes that collapse a big paragraph into 1 giant band.
+      const collapsedBigBlock = detected.length === 1 && h > w * 0.16 && totalWeight > 70
+      if (detected.length > 0 && !collapsedBigBlock) {
+        lineBoxes = detected
+      }
+    }
+
+    // 2. Fallback: ink-bounded geometric estimation calibrated by page single-line metrics.
+    if (lineBoxes.length === 0) {
+      let estLines: number
+      if (isHeading && h <= w * 0.22) {
+        estLines = 1
+      } else if (pageMetrics.glyphH && pageMetrics.pitch && h > pageMetrics.glyphH * 1.4) {
+        estLines = Math.max(
+          2,
+          Math.min(Math.ceil(totalWeight / 2), Math.round((h - pageMetrics.glyphH) / pageMetrics.pitch) + 1),
+        )
+      } else {
+        const leadingRatio = isCjkBlock ? 1.44 : 1.32
+        const approxFont = Math.max(8, Math.min(26, Math.sqrt((w * h) / (totalWeight * leadingRatio))))
+        estLines = Math.max(
+          1,
+          Math.min(Math.ceil(totalWeight / 2), Math.round((h - approxFont) / (approxFont * leadingRatio)) + 1),
+        )
+      }
+
+      const leadingRatio = pageMetrics.glyphH && pageMetrics.pitch
+        ? Math.max(1.15, Math.min(1.85, pageMetrics.pitch / pageMetrics.glyphH))
+        : isCjkBlock
+          ? 1.44
+          : 1.32
+      // Tight ink bbox [y, y+h] spans (N-1)*pitch + glyphH so Line 0 sits flush at y and Line N-1 flush at y+h.
+      const glyphH = estLines === 1 ? h : Math.max(7, h / ((estLines - 1) * leadingRatio + 1))
+      const pitch = estLines === 1 ? h : (h - glyphH) / Math.max(1, estLines - 1)
+
+      const indentFirst = isCjkBlock && blk.kind === 'p' && estLines >= 3 ? Math.min(w * 0.14, glyphH * 2) : 0
+      for (let li = 0; li < estLines; li++) {
+        const lx = li === 0 ? x + indentFirst : x
+        const lw = li === 0 ? Math.max(12, w - indentFirst) : w
+        lineBoxes.push({ x: lx, y: y + li * pitch, w: lw, h: glyphH })
+      }
+    }
+
+    // 3. Distribute block text proportionally to each line's horizontal ink width.
+    const capacities = lineBoxes.map((b, li) => {
+      // In geometric fallback (no canvas), leave mild slack for a typical shorter last paragraph line.
+      if (!surface && lineBoxes.length >= 3 && li === lineBoxes.length - 1) return b.w * 0.85
+      return b.w
+    })
+    const wrapped = splitIntoWeightedLines(cleanText, capacities)
     if (wrapped.length === 0) continue
 
-    const lineH = Math.max(8, h / wrapped.length)
-    const fontSize = Math.max(7, Math.min(28, lineH * 0.72))
-    const font = makeFont(fontSize, isHeading, blk.kind === 'math')
+    // If explicit newlines produced more lines than detected boxes, fall back to uniform ink-bounded boxes.
+    const boxes: DetectedInkLine[] = wrapped.length === lineBoxes.length
+      ? lineBoxes
+      : (() => {
+          const n = wrapped.length
+          const lr = isCjkBlock ? 1.44 : 1.32
+          const gh = n === 1 ? h : Math.max(7, h / ((n - 1) * lr + 1))
+          const pt = n === 1 ? h : (h - gh) / Math.max(1, n - 1)
+          return Array.from({ length: n }, (_, li) => ({ x, y: y + li * pt, w, h: gh }))
+        })()
+
     const maxLineWeight = Math.max(...wrapped.map((l) => Math.max(0.5, textVisualWeight(l))))
 
     for (let li = 0; li < wrapped.length; li++) {
       const lineStr = wrapped[li]!
       const tokens = tokenizeOcrLine(lineStr)
       if (tokens.length === 0) continue
+      const box = boxes[li]!
+
+      const fontSize = Math.max(7, Math.min(28, box.h * 0.88))
+      const font = makeFont(fontSize, isHeading, blk.kind === 'math')
 
       const lineWeight = Math.max(0.5, textVisualWeight(lineStr))
-      // Last line of a multi-line paragraph is often shorter than full column width.
-      const fillRatio = wrapped.length > 1 && li === wrapped.length - 1
+      // When boxes come from pixel projection, box.w ALREADY equals the exact printed ink width;
+      // only shrink the last line heuristically in non-canvas fallback mode.
+      const fillRatio = !surface && wrapped.length > 1 && li === wrapped.length - 1
         ? Math.max(0.25, Math.min(1, lineWeight / maxLineWeight))
         : 1
-      const usableW = w * fillRatio
+      const usableW = box.w * fillRatio
       const totalTokenW = tokens.reduce((acc, tk) => acc + Math.max(0.4, textVisualWeight(tk.text)) + (tk.space ? 0.35 : 0), 0)
 
-      let curX = x
+      let curX = box.x
       const words: Word[] = []
       for (let ti = 0; ti < tokens.length; ti++) {
         const tk = tokens[ti]!
@@ -534,10 +845,11 @@ export function buildOcrPageOverlay(
       }
 
       if (words.length > 0) {
+        // Ink-bounded glyph box: baseline at 0.76*h with fontSize=0.88*h puts markBand squarely on [box.y, box.y+box.h].
         lines.push({
-          y: y + li * lineH,
-          h: lineH,
-          baseline: lineH * 0.82,
+          y: box.y,
+          h: box.h,
+          baseline: box.h * 0.76,
           words,
         })
         text += '\n'

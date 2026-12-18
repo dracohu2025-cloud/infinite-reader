@@ -64,7 +64,7 @@ function summary(r: BookRow) {
     pdfMeta: safeJson(r.pdf_meta),
     hasTextDoc: !!r.text_doc_key,
     hasOcrDoc: !!r.ocr_doc_key,
-    defaultView: r.default_view === "original" ? "original" : "reflow",
+    defaultView: r.format === "pdf" ? "original" : r.default_view === "original" ? "original" : "reflow",
     sizeBytes: r.size_bytes,
     hasCover: !!r.cover_key,
     status: r.status,

@@ -278,7 +278,7 @@ async function finalizeOcrJob(env: Env, job: PdfOcrJobRow, book: ActivePdfBookRo
   const t = now();
 
   await env.DB.prepare(
-    `UPDATE books SET ocr_doc_key = ?2, default_view = 'reflow', toc = ?3, chapter_count = ?4,
+    `UPDATE books SET ocr_doc_key = ?2, default_view = 'original', toc = ?3, chapter_count = ?4,
        chunk_count = ?5, indexed_chunks = 0, shelf_indexed_chunks = 0, shelf_sync_attempted_at = NULL,
        status = ?6, error = NULL, updated_at = ?7
      WHERE id = ?1 AND status != 'deleting'`,

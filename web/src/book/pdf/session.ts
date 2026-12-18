@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy } from 'pdfjs-dist'
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import type { CanonicalBlock, CanonicalDocV1 } from '../../../../shared/canonicalDoc'
 import { parsePdfCropAssetId } from '../../../../shared/pdfCrop.ts'
 import {
@@ -15,7 +15,7 @@ import { DEFAULT_LAYOUT, type LayoutConfig, type Page, type Paginated } from '..
 import type { Chapter, ParsedBook, TocItem } from '../types'
 import { buildLocalPdfReflowDoc, destroyPdfDocument, type PdfInspection } from './client'
 import { renderPdfCropToBlob } from './crop'
-import { buildOcrPageOverlay, extractPdfPageOverlay } from './textNormalize'
+import { buildOcrPageOverlay, canvasToOverlaySurface, extractPdfPageOverlay } from './textNormalize'
 
 export class PdfBookSession {
   readonly pdf: PDFDocumentProxy
@@ -51,7 +51,7 @@ export class PdfBookSession {
       ...opts.inspection.profileResult.recommendedPresentation,
       ...opts.presentation,
     }
-    this.readingMode = opts.readingMode ?? opts.inspection.profileResult.defaultView
+    this.readingMode = opts.readingMode ?? 'original'
     this.canonicalDoc = opts.canonicalDoc ?? null
     this.indexCanonicalDoc(this.canonicalDoc)
     this.coverBlob = opts.coverBlob
@@ -283,7 +283,10 @@ export class PdfBookSession {
   }
 
   /** Lazily extract text layer & links for one fixed-layout Page index and hydrate ParsedBook chapter text. */
-  async ensurePageText(pageIndex: number): Promise<boolean> {
+  async ensurePageText(
+    pageIndex: number,
+    renderCtx?: { pdfPage?: PDFPageProxy; canvas?: HTMLCanvasElement; scale?: number },
+  ): Promise<boolean> {
     if (this.disposed || !this.activePag || !this.activeParsed) return false
     const page = this.activePag.pages[pageIndex]
     if (!page || page.special || !page.pdfSpec) return false
@@ -294,7 +297,8 @@ export class PdfBookSession {
     }
 
     const task = (async () => {
-      const pdfPage = await this.pdf.getPage(page.pdfSpec!.pdfPage)
+      const ownPage = !renderCtx?.pdfPage
+      const pdfPage = renderCtx?.pdfPage ?? (await this.pdf.getPage(page.pdfSpec!.pdfPage))
       try {
         const nativeNorm = await extractPdfPageOverlay(
           this.pdf,
@@ -316,6 +320,8 @@ export class PdfBookSession {
         let norm = nativeNorm
         if (preferOcrOverlay && ocrBlocks) {
           const vp1 = pdfPage.getViewport({ scale: 1 })
+          const surface =
+            renderCtx?.canvas && renderCtx.scale ? canvasToOverlaySurface(renderCtx.canvas, renderCtx.scale) : null
           const ocrNorm = buildOcrPageOverlay(
             ocrBlocks,
             page.pdfSpec!,
@@ -324,6 +330,7 @@ export class PdfBookSession {
             this.activePag!.config.pageW,
             this.activePag!.config.pageH,
             nativeNorm.links,
+            surface,
           )
           if (ocrNorm.lines.length > 0) norm = ocrNorm
         }
@@ -341,7 +348,7 @@ export class PdfBookSession {
           ch.textLength = norm.text.length
         }
       } finally {
-        pdfPage.cleanup()
+        if (ownPage) pdfPage.cleanup()
       }
     })()
 

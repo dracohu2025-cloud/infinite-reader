@@ -103,7 +103,7 @@ export function markUnderPoint(page: Page, x: number, y: number, marks: Annotati
         if (judouHit(r, cfg, x, y)) return mark
         continue
       }
-      const band = markBand(r.line, cfg.fontSize, mark.kind)
+      const band = markBand(r.line, lineFontSizeFor(r.line, cfg.fontSize, page.fixedLayout), mark.kind)
       if (y < band.top - 1.25 || y > band.bot + 1.25) continue
       if (x < r.x0 - 2 || x > r.x1 + 2) continue
       bandHit = mark

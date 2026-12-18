@@ -145,8 +145,8 @@ export function BookInfoDialog({ book, cloud, anchor, onClose }: {
           {rawOpen && <pre>{JSON.stringify(b, null, 2)}</pre>}</details>
       </> : <dl className="book-info-fields"><div className="book-info-row"><dt>{t("书架作者")}</dt><dd>{book.author || t("未提供")}</dd></div></dl>}
       <dl className="book-info-fields book-info-file"><div className="book-info-row"><dt>{t("文件名")}</dt><dd>{book.filename || t("未提供")}</dd></div>
-        {book.format === 'pdf' && book.pdfProfile && <div className="book-info-row"><dt>{t("PDF 文档类型")}</dt><dd>{t(PDF_PROFILE_LABELS[book.pdfProfile] ?? book.pdfProfile)}{book.hasOcrDoc ? ` · ${t("已完成 OCR 重排")}` : ''}</dd></div>}
-        {book.format === 'pdf' && typeof book.pageCount === 'number' && <div className="book-info-row"><dt>{t("共 {0} 页", book.pageCount)}</dt><dd>{cloud && currentBookId === book.id && <button type="button" className="btn small" onClick={() => { onClose(); openPdfOcr() }}>{book.hasOcrDoc ? t("管理 / 查看 OCR") : t("云端 OCR 识别重排")}</button>}</dd></div>}
+        {book.format === 'pdf' && book.pdfProfile && <div className="book-info-row"><dt>{t("PDF 文档类型")}</dt><dd>{t(PDF_PROFILE_LABELS[book.pdfProfile] ?? book.pdfProfile)}{book.hasOcrDoc ? ` · ${t("已完成 OCR 文字识别")}` : ''}</dd></div>}
+        {book.format === 'pdf' && typeof book.pageCount === 'number' && <div className="book-info-row"><dt>{t("共 {0} 页", book.pageCount)}</dt><dd>{cloud && currentBookId === book.id && <button type="button" className="btn small" onClick={() => { onClose(); openPdfOcr() }}>{book.hasOcrDoc ? t("管理 / 查看 OCR") : t("云端 OCR 识别文字")}</button>}</dd></div>}
         {typeof book.size === 'number' && <div className="book-info-row"><dt>{t("文件大小")}</dt><dd>{(book.size / 1024 / 1024).toFixed(2)} MB</dd></div>}</dl>
     </div>
   </dialog>

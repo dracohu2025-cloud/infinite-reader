@@ -437,13 +437,19 @@ describe('Phase 2 PDF OCR end-to-end Worker API, Queue, Credits & Resume', () =>
     }
     expect(mocked.calls).toHaveLength(1);
 
-    // 5. Verify final OCR job status & book updated to reflow with ocr_doc_key
+    // 5. Verify final OCR job status & book keeps defaultView='original' with ocr_doc_key
     const statusRes = await client.fetch(`/api/books/${bookId}/ocr`);
     const state = (await statusRes.json()) as PdfOcrState;
     expect(state.status).toBe('ready');
     expect(state.completedPages).toBe(2);
     expect(state.chargedCredits).toBe(12);
     expect(state.hasOcrDoc).toBe(true);
+
+    const listRes = await client.fetch('/api/books');
+    const listData = (await listRes.json()) as { books: Array<{ id: string; defaultView?: string; hasOcrDoc?: boolean }> };
+    const updatedBook = listData.books.find((b) => b.id === bookId);
+    expect(updatedBook?.hasOcrDoc).toBe(true);
+    expect(updatedBook?.defaultView).toBe('original');
 
     const docRes = await client.fetch(`/api/books/${bookId}/doc`);
     expect(docRes.status).toBe(200);

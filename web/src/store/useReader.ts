@@ -185,7 +185,7 @@ interface ReaderState {
   jumpBackPdf(): void
   openPdfOcr(): void
   closePdfOcr(): void
-  applyCompletedPdfOcr(bookId: string): Promise<void>
+  applyCompletedPdfOcr(bookId: string, opts?: { closeDialog?: boolean; quiet?: boolean }): Promise<void>
   openSample(name?: string): Promise<void>
   openFromLibrary(id: string, opts?: { quiet?: boolean }): Promise<void>
   removeBook(id: string): Promise<void>
@@ -1056,7 +1056,7 @@ export const useReader = create<ReaderState>((set, get) => ({
             pageCount: prepared.parsed.meta.pageCount ?? (prepared.loaded.pag.pages.length || undefined),
             pdfProfile: prepared.parsed.meta.pdfProfile,
             pdfMeta: prepared.parsed.meta.pdfMeta,
-            defaultView: prepared.parsed.meta.defaultView,
+            defaultView: prepared.parsed.meta.format === 'pdf' ? 'original' : prepared.parsed.meta.defaultView,
             addedAt: Date.now(),
             coverDataUrl: prepared.coverDataUrl,
             lastLeaf: 0,
@@ -1121,7 +1121,7 @@ export const useReader = create<ReaderState>((set, get) => ({
           meta,
           parsed: prepared.parsed,
           pdfSession: prepared.pdfSession,
-          readingMode: prepared.readingMode ?? 'reflow',
+          readingMode: meta.format === 'pdf' ? 'original' : (prepared.readingMode ?? 'reflow'),
           pdfPresentation: prepared.pdfSession ? { ...prepared.pdfSession.presentation } : undefined,
         },
         annotations,
@@ -1392,9 +1392,10 @@ export const useReader = create<ReaderState>((set, get) => ({
     set({ pdfOcrOpen: false })
   },
 
-  async applyCompletedPdfOcr(bookId) {
+  async applyCompletedPdfOcr(bookId, opts) {
+    const closeDialog = opts?.closeDialog ?? true
     const { current, session } = get()
-    set({ pdfOcrOpen: false })
+    if (closeDialog) set({ pdfOcrOpen: false })
     void get().refreshBilling()
     void get().refreshLibrary()
     if (!current || current.meta.id !== bookId || !current.pdfSession) return
@@ -1402,16 +1403,21 @@ export const useReader = create<ReaderState>((set, get) => ({
     const freshDoc = await fetchBookCanonicalDoc(bookId, { userId, forceNetwork: true })
     if (freshDoc) {
       current.pdfSession.setCanonicalDoc(freshDoc)
+      const wasReflow = current.readingMode === 'reflow'
       set({
         current: {
           ...current,
-          meta: { ...current.meta, hasOcrDoc: true, defaultView: 'reflow' },
-          // Force reload if already in reflow so the fresh OCR document replaces Case 1.5 text-layer.
-          readingMode: 'original',
+          meta: { ...current.meta, hasOcrDoc: true, defaultView: 'original' },
         },
       })
-      await get().setPdfReadingMode('reflow')
-      get().say(t('OCR 识别已完成，已切换至重排视图'))
+      if (wasReflow) {
+        await get().setPdfReadingMode('original')
+      } else {
+        get().scene?.refreshPdfOverlays()
+      }
+      if (!opts?.quiet) {
+        get().say(t('OCR 识别已完成，原版页面现已支持划词、划线与 AI 问答'))
+      }
     }
   },
 

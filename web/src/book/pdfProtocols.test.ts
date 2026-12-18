@@ -39,7 +39,8 @@ import {
   projectAnnotationsForOriginal,
   projectAnnotationsForReflow,
 } from './pdf/annotationBridge.ts'
-import { buildOcrPageOverlay } from './pdf/textNormalize.ts'
+import { buildOcrPageOverlay, detectCanvasInkLines, type OcrOverlaySurface } from './pdf/textNormalize.ts'
+import { markBand } from './pageRender.ts'
 import type { Annotation } from './annotations.ts'
 import type { Paginated } from './layout.ts'
 import type { ParsedBook } from './types.ts'
@@ -514,5 +515,84 @@ test('buildOcrPageOverlay synthesizes selectable word boxes from DeepSeek OCR so
     for (const w of line.words) {
       assert.equal(rightOverlay.text.slice(w.s, w.e), w.text)
     }
+  }
+})
+
+test('buildOcrPageOverlay aligns highlight bands to printed ink rows via page calibration and canvas ink projection', () => {
+  const pageW = 640
+  const pageH = 914
+  const spec = { logicalIndex: 0, pdfPage: 1, kind: 'full' as const, crop: [0, 0, 1, 1] as [number, number, number, number], width: pageW, height: pageH }
+  const paraText = '这是测试中文扫描版电子书长段落逐行对齐精度的示例文本，包含全角标点符号。'.repeat(14)
+
+  // Include 4 single-line blocks above the 17-line paragraph so page calibration matches real page geometry.
+  const blocks = [
+    { kind: 'p' as const, text: '第一行诗句示例文本', sourcePage: 1, sourceBbox: [0.22, 0.181, 0.455, 0.2] as [number, number, number, number] },
+    { kind: 'p' as const, text: '第二行诗句示例文本', sourcePage: 1, sourceBbox: [0.22, 0.208, 0.455, 0.226] as [number, number, number, number] },
+    { kind: 'p' as const, text: '第三行诗句示例文本', sourcePage: 1, sourceBbox: [0.22, 0.234, 0.432, 0.252] as [number, number, number, number] },
+    { kind: 'p' as const, text: '第四行诗句示例文本', sourcePage: 1, sourceBbox: [0.22, 0.261, 0.408, 0.279] as [number, number, number, number] },
+    { kind: 'p' as const, text: paraText, sourcePage: 1, sourceBbox: [0.12, 0.422, 0.864, 0.876] as [number, number, number, number] },
+  ]
+
+  // 1. Page-calibrated geometric mode (no canvas): must detect 17 lines with < 1.5px highlight center drift
+  const geo = buildOcrPageOverlay(blocks, spec, pageW, pageH, pageW, pageH)
+  const geoPara = geo.lines.slice(4)
+  assert.equal(geoPara.length, 17, 'page-calibrated OCR overlay must estimate exact 17 lines')
+  for (let i = 0; i < 17; i++) {
+    const l = geoPara[i]!
+    const band = markBand(l, l.words[0]!.size)
+    const realY0 = 0.422 * pageH + (i * ((0.876 - 0.422) * pageH - 0.019 * pageH)) / 16
+    const realY1 = realY0 + 0.019 * pageH
+    const delta = Math.abs((band.top + band.bot) / 2 - (realY0 + realY1) / 2)
+    assert.ok(delta < 1.5, `line ${i + 1} geometric highlight drift ${delta.toFixed(2)}px must be < 1.5px`)
+  }
+
+  // 2. Canvas pixel ink-projection mode: locks onto 17 printed rows, 2-em CJK indent on line 1, and shorter line 17
+  const scale = 2
+  const cw = pageW * scale
+  const ch = pageH * scale
+  const buf = new Uint8ClampedArray(cw * ch * 4)
+  buf.fill(244)
+  for (let i = 0; i < 17; i++) {
+    const ry0 = Math.round((0.422 * pageH + (i * ((0.876 - 0.422) * pageH - 0.019 * pageH)) / 16) * scale)
+    const ry1 = Math.round(ry0 + 0.019 * pageH * scale)
+    const xStart = Math.round((i === 0 ? 0.168 : 0.12) * pageW * scale)
+    const xEnd = Math.round((i === 16 ? 0.74 : 0.864) * pageW * scale)
+    for (let r = ry0; r < ry1; r++) {
+      for (let c = xStart; c < xEnd; c++) {
+        if (c % 6 < 4) {
+          const idx = (r * cw + c) * 4
+          buf[idx] = buf[idx + 1] = buf[idx + 2] = 32
+        }
+      }
+    }
+  }
+  const surface: OcrOverlaySurface = {
+    width: cw,
+    height: ch,
+    scale,
+    getImageData(sx, sy, sw, sh) {
+      const out = new Uint8ClampedArray(sw * sh * 4)
+      for (let r = 0; r < sh; r++) {
+        out.set(buf.subarray(((sy + r) * cw + sx) * 4, ((sy + r) * cw + sx + sw) * 4), r * sw * 4)
+      }
+      return { data: out, width: sw, height: sh }
+    },
+  }
+
+  const detected = detectCanvasInkLines(surface, 0.12 * pageW, 0.422 * pageH, (0.864 - 0.12) * pageW, (0.876 - 0.422) * pageH)
+  assert.equal(detected.length, 17)
+  assert.ok(detected[0]!.x > 100 && detected[0]!.x < 112, 'must detect 2-em CJK first-line indent')
+  assert.ok(detected[16]!.x + detected[16]!.w < 480, 'must detect shorter last paragraph line')
+
+  const pix = buildOcrPageOverlay(blocks, spec, pageW, pageH, pageW, pageH, [], surface)
+  const pixPara = pix.lines.slice(4)
+  assert.equal(pixPara.length, 17)
+  for (let i = 0; i < 17; i++) {
+    const l = pixPara[i]!
+    const band = markBand(l, l.words[0]!.size)
+    const realY0 = 0.422 * pageH + (i * ((0.876 - 0.422) * pageH - 0.019 * pageH)) / 16
+    const realY1 = realY0 + 0.019 * pageH
+    const delta = Math.abs((band.top + band.bot) / 2 - (realY0 + realY1) / 2)
+    assert.ok(delta < 1.0, `line ${i + 1} pixel-locked highlight drift ${delta.toFixed(2)}px must be < 1.0px`)
   }
 })

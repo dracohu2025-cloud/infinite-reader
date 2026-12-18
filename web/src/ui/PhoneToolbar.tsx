@@ -9,7 +9,7 @@ import './phone-reader.css'
 import './pdf-controls.css'
 
 export function PhoneToolbar() {
-  const { current, scene, turned, leafCount, phoneControls: expanded, loading, showLogin, panel, setPanel, openAsk, returnToShelf, setPdfReadingMode, openPdfOcr } = useReader()
+  const { current, scene, turned, leafCount, phoneControls: expanded, loading, showLogin, panel, setPanel, openAsk, returnToShelf, openPdfOcr } = useReader()
   const [settings, setSettings] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const [fontSize, setFontSize] = useState(() => scene?.phoneFontSize ?? 20)
@@ -32,23 +32,10 @@ export function PhoneToolbar() {
         <header><strong>{t('Reading appearance')}</strong><button className="ib" aria-label={t('Close')} onClick={() => setSettings(false)}><Icon.close size={18} /></button></header>
         {current.meta.format === 'pdf' && current.pdfSession && (() => {
           const pdfSession = current.pdfSession
-          const mode = current.readingMode ?? 'original'
           const hasOcrDoc = Boolean(current.meta.hasOcrDoc || pdfSession.canonicalDoc?.source === 'pdf_ocr' || pdfSession.canonicalDoc?.source === 'pdf_hybrid')
-          const canReflow = pdfSession.canReflow || hasOcrDoc
           const needsOcr = needsOcrProfile(pdfSession.profile)
           return (
             <div className="phone-pdf-section">
-              <div className="phone-pdf-row">
-                <span>{t('阅读模式')}</span>
-                <div className="pdf-seg">
-                  <button type="button" className={mode === 'original' ? 'on' : ''} onClick={() => { setSettings(false); void setPdfReadingMode('original') }}>
-                    {t('原版保真')}
-                  </button>
-                  <button type="button" className={mode === 'reflow' ? 'on' : ''} disabled={!canReflow} onClick={() => { setSettings(false); void setPdfReadingMode('reflow') }}>
-                    {t('智能重排')}
-                  </button>
-                </div>
-              </div>
               <button
                 type="button"
                 className={'pdf-ocr-cta' + (needsOcr && !hasOcrDoc ? ' primary' : '')}
@@ -57,7 +44,7 @@ export function PhoneToolbar() {
                   openPdfOcr()
                 }}
               >
-                {hasOcrDoc ? t('管理 / 查看 OCR') : needsOcr ? t('OCR 识别文字') : t('AI 精排 / OCR 识别')}
+                {hasOcrDoc ? t('管理 / 查看 OCR') : t('OCR 识别文字')}
               </button>
             </div>
           )

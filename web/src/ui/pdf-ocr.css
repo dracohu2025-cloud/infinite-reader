@@ -24,6 +24,7 @@
   gap: 12px;
   padding: 18px 20px 14px;
   border-bottom: 1px solid rgba(74, 58, 40, 0.12);
+  flex-shrink: 0;
 }
 
 .pdf-ocr-eyebrow {
@@ -51,12 +52,145 @@
   color: #6b5b49;
 }
 
+.pdf-ocr-header .ib {
+  color: #6b5b49;
+  flex-shrink: 0;
+}
+
+.pdf-ocr-header .ib:hover {
+  color: #241c15;
+  background: rgba(74, 58, 40, 0.08);
+}
+
 .pdf-ocr-body {
   padding: 16px 20px 20px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.pdf-ocr-body > * {
+  flex-shrink: 0;
+}
+
+.pdf-ocr-field-error {
+  color: #8a2720;
+  font-size: 12px;
+}
+
+.pdf-ocr-summary-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(58, 114, 72, 0.085);
+  border: 1px solid rgba(58, 114, 72, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pdf-ocr-summary-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.pdf-ocr-summary-badge {
+  color: #266037;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.pdf-ocr-summary-head strong {
+  display: block;
+  font-size: 14px;
+  color: #1f442a;
+}
+
+.pdf-ocr-summary-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #2e4d37;
+}
+
+.pdf-ocr-summary-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #496652;
+  padding-top: 8px;
+  border-top: 1px solid rgba(58, 114, 72, 0.14);
+}
+
+.pdf-ocr-summary-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 16px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(58, 114, 72, 0.14);
+}
+
+.pdf-ocr-reocr-wrap {
+  border-radius: 12px;
+  border: 1px solid rgba(74, 58, 40, 0.14);
+  background: rgba(255, 253, 248, 0.72);
+  overflow: hidden;
+}
+
+.pdf-ocr-reocr-toggle {
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: #241c15;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.pdf-ocr-reocr-toggle:hover {
+  background: rgba(74, 58, 40, 0.045);
+}
+
+.pdf-ocr-reocr-toggle strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2f251c;
+}
+
+.pdf-ocr-reocr-toggle small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #7c6b58;
+}
+
+.pdf-ocr-reocr-chevron {
+  color: #7c6b58;
+  flex-shrink: 0;
+}
+
+.pdf-ocr-reocr-panel {
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgba(74, 58, 40, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: rgba(74, 58, 40, 0.025);
+}
+
+.pdf-ocr-reocr-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .pdf-ocr-section {
@@ -252,6 +386,21 @@
   padding-top: 4px;
 }
 
+.pdf-ocr-dialog .btn:not(.primary) {
+  color: #2c2218;
+  background: rgba(74, 58, 40, 0.055);
+  border-color: rgba(74, 58, 40, 0.22);
+}
+
+.pdf-ocr-dialog .btn:not(.primary):hover:not(:disabled) {
+  background: rgba(74, 58, 40, 0.11);
+}
+
+.pdf-ocr-dialog .btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 .pdf-ocr-actions .btn {
   font-size: 13px;
 }
@@ -260,7 +409,8 @@
   .pdf-ocr-scopes {
     grid-template-columns: 1fr;
   }
-  .pdf-ocr-card {
+  .pdf-ocr-card,
+  .pdf-ocr-summary-stats {
     grid-template-columns: 1fr;
   }
 }

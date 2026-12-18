@@ -262,11 +262,6 @@ export class PdfPageTextures implements PageTextureProvider {
       ctx.fillRect(0, 0, canvas.width, canvas.height)
 
       if (!pg.special && pg.pdfSpec) {
-        // Hydrate lazy text layer & links in parallel so overlays and DOM text align right away.
-        const hydratedNow = await this.session.ensurePageText(job.page)
-        if (hydratedNow && !this.disposed) this.onPageHydrated?.(job.page)
-        if (cancelled || this.disposed) return
-
         const pdfPage = await this.session.pdf.getPage(pg.pdfSpec.pdfPage)
         try {
           if (cancelled || this.disposed) return
@@ -287,6 +282,11 @@ export class PdfPageTextures implements PageTextureProvider {
           if (this.session.presentation.scanEnhance === 'clean_paper') {
             enhanceScannedCanvas(ctx, canvas.width, canvas.height)
           }
+
+          // Hydrate text layer AFTER rendering so OCR overlays can lock directly onto the rendered ink rows.
+          const hydratedNow = await this.session.ensurePageText(job.page, { pdfPage, canvas, scale })
+          if (hydratedNow && !this.disposed) this.onPageHydrated?.(job.page)
+          if (cancelled || this.disposed) return
 
           // Composite highlights, underlines, judou, text-atlas place washes, and margin note badges.
           ctx.save()
