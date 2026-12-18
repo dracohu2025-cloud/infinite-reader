@@ -183,7 +183,8 @@ function ReadingToolbar() {
           event.preventDefault(); event.stopPropagation()
           if (menu) {
             setMenu(null)
-            dock.current?.querySelector<HTMLButtonElement>(menu === 'tilt' ? '.tilt-wrap > button' : '.appearance-menu > button')?.focus()
+            const selector = menu === 'tilt' ? '.tilt-wrap > button' : menu === 'pdf' ? '.pdf-layout-btn' : '.appearance-menu > button'
+            dock.current?.querySelector<HTMLButtonElement>(selector)?.focus()
           }
           else collapse()
         }

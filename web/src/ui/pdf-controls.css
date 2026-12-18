@@ -14,6 +14,7 @@
   color: var(--ink);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -26,9 +27,27 @@
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-.pdf-pill-tag {
-  font-size: 11px;
-  opacity: 0.78;
+.pdf-pill-ocr {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pdf-pill-ocr:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #16110c;
+}
+
+.pdf-chevron {
+  display: inline-flex;
+  opacity: 0.7;
+  transition: transform 0.16s var(--ease);
+}
+
+.pdf-layout-btn.on .pdf-chevron {
+  transform: rotate(180deg);
 }
 
 .pdf-back-btn {
@@ -249,4 +268,90 @@
 .pdf-link-hit:hover {
   background: rgba(186, 112, 57, 0.14) !important;
   border-bottom: 1px solid rgba(186, 112, 57, 0.55) !important;
+}
+
+.pdf-scan-notice {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  max-width: calc(100vw - 128px);
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-solid) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--hair));
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.32);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.pdf-scan-notice-text {
+  color: color-mix(in srgb, var(--ink) 88%, transparent);
+  line-height: 1.35;
+}
+
+.pdf-scan-notice-action {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #16110c;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.pdf-scan-notice-action:hover {
+  filter: brightness(1.06);
+}
+
+.pdf-scan-notice-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+
+.pdf-scan-notice-close:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+@media (max-width: 640px) {
+  .pdf-scan-notice {
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    max-width: calc(100vw - 24px);
+    padding: 6px 8px 6px 12px;
+    gap: 8px;
+    font-size: 12px;
+  }
+}
+
+.phone-pdf-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 10px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.phone-pdf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
 }

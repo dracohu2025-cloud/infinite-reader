@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { needsOcrProfile } from '../../../shared/pdfProfile.ts'
 import { t } from '../i18n'
 import { useReader } from '../store/useReader'
+import { Icon } from './icons'
 import './pdf-controls.css'
 
 export function PdfControls({ openMenu, onOpenChange }: { openMenu: boolean; onOpenChange: (open: boolean) => void }) {
@@ -42,6 +43,7 @@ export function PdfControls({ openMenu, onOpenChange }: { openMenu: boolean; onO
   const needsOcr = needsOcrProfile(profile)
   const hasOcrDoc = Boolean(current.meta.hasOcrDoc || session.canonicalDoc?.source === 'pdf_ocr' || session.canonicalDoc?.source === 'pdf_hybrid')
   const canReflow = session.canReflow || hasOcrDoc
+  const promoteOcrAction = needsOcr && !hasOcrDoc && profile !== 'hybrid'
 
   const profileHint =
     profile === 'scanned_with_ocr_layer'
@@ -66,16 +68,42 @@ export function PdfControls({ openMenu, onOpenChange }: { openMenu: boolean; onO
           ↩
         </button>
       )}
+      {promoteOcrAction ? (
+        <button
+          type="button"
+          className="pdf-pill pdf-pill-ocr"
+          title={t('识别扫描文字以支持划词、划线与重排')}
+          onClick={() => {
+            onOpenChange(false)
+            openPdfOcr()
+          }}
+        >
+          <Icon.sparkle size={13} />
+          <span>{t('OCR 识别')}</span>
+        </button>
+      ) : canReflow ? (
+        <button
+          type="button"
+          className="pdf-pill"
+          title={mode === 'original' ? t('切换为智能重排视图，支持自由调字号与行内笔记') : t('切换回 PDF 原版保真视图')}
+          onClick={() => {
+            onOpenChange(false)
+            void setPdfReadingMode(mode === 'original' ? 'reflow' : 'original')
+          }}
+        >
+          <span>{mode === 'original' ? t('切到重排') : t('切回原版')}</span>
+        </button>
+      ) : null}
       <button
         type="button"
-        className={'pdf-pill' + (openMenu ? ' on' : '')}
+        className={'pdf-pill pdf-layout-btn' + (openMenu ? ' on' : '')}
         aria-expanded={openMenu}
         aria-haspopup="dialog"
-        title={t('PDF 版式与视图设置')}
+        title={t('PDF 版式、模式与页码设置')}
         onClick={() => onOpenChange(!openMenu)}
       >
-        <span>{t('PDF')}</span>
-        <span className="pdf-pill-tag">{mode === 'reflow' ? t('重排') : t('原版')}</span>
+        <span>{t('版式')}</span>
+        <span className="pdf-chevron" aria-hidden="true"><Icon.up size={11} /></span>
       </button>
 
       {openMenu && (
@@ -206,6 +234,61 @@ export function PdfControls({ openMenu, onOpenChange }: { openMenu: boolean; onO
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Quiet, dismissible top capsule shown when opening an un-OCR'd scanned/garbled PDF so readers immediately know why text cannot be highlighted yet. */
+export function PdfScanNotice() {
+  const current = useReader((s) => s.current)
+  const loading = useReader((s) => s.loading)
+  const showLogin = useReader((s) => s.showLogin)
+  const pdfOcrOpen = useReader((s) => s.pdfOcrOpen)
+  const openPdfOcr = useReader((s) => s.openPdfOcr)
+  const [dismissedId, setDismissedId] = useState<string | null>(null)
+
+  if (!current || loading || showLogin || pdfOcrOpen) return null
+  if (current.meta.format !== 'pdf' || !current.pdfSession) return null
+  if ((current.readingMode ?? 'original') !== 'original') return null
+  if (dismissedId === current.meta.id) return null
+
+  const session = current.pdfSession
+  const profile = session.profile
+  const hasOcrDoc = Boolean(
+    current.meta.hasOcrDoc ||
+      session.hasOcrOverlayBoxes ||
+      session.canonicalDoc?.source === 'pdf_ocr' ||
+      session.canonicalDoc?.source === 'pdf_hybrid',
+  )
+  if (hasOcrDoc || (profile !== 'scanned_image' && profile !== 'digital_garbled')) return null
+
+  const label =
+    profile === 'digital_garbled'
+      ? t('文字层编码异常，建议 OCR 重建后划词')
+      : t('纯扫描图片页，OCR 识别后即可划词、划线与重排')
+
+  return (
+    <div
+      className="pdf-scan-notice"
+      data-ui
+      role="status"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <span className="pdf-scan-notice-text">{label}</span>
+      <button type="button" className="pdf-scan-notice-action" onClick={() => openPdfOcr()}>
+        <Icon.sparkle size={13} />
+        <span>{t('OCR 识别文字')}</span>
+      </button>
+      <button
+        type="button"
+        className="pdf-scan-notice-close"
+        aria-label={t('关闭提示')}
+        title={t('关闭提示')}
+        onClick={() => setDismissedId(current.meta.id)}
+      >
+        <Icon.close size={14} />
+      </button>
     </div>
   )
 }
