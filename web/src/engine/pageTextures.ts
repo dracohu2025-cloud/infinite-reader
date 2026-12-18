@@ -195,6 +195,14 @@ export class PageTextures {
         const bmp = this.images.get(im.path)
         if (bmp) images[im.path] = bmp
       }
+      for (const line of pg.lines) {
+        for (const w of line.words) {
+          if (w.inlineImage) {
+            const bmp = this.images.get(w.inlineImage.path)
+            if (bmp) images[w.inlineImage.path] = bmp
+          }
+        }
+      }
       this.inflight.set(id, { page, version: this.version.get(page) ?? 0 })
       this.active++
       w.postMessage({

@@ -61,6 +61,7 @@ export function contentOrigin(page: Page, cfg: LayoutConfig) {
 
 function wordPrefixWidth(w: Word, n: number) {
   if (n <= 0) return 0
+  if (w.inlineImage) return w.w
   if (n >= w.text.length) return w.w
   return measure(w.font, w.text.slice(0, n))
 }
@@ -391,6 +392,16 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
         c.textBaseline = 'middle'
         c.fillText(t("注"), cx, cy)
         c.restore()
+      } else if (w.inlineImage) {
+        const bmp = o.images.get(w.inlineImage.path)
+        if (bmp) {
+          c.save()
+          c.globalCompositeOperation = 'multiply'
+          c.drawImage(bmp, w.x, y - w.inlineImage.h + w.inlineImage.descent, w.w, w.inlineImage.h)
+          c.restore()
+        } else if (w.inlineImage.alt) {
+          c.fillText(w.inlineImage.alt, w.x, y)
+        }
       } else c.fillText(w.text, w.x, y)
     }
   }

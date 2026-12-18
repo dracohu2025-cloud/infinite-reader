@@ -39,6 +39,13 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
   family: SERIF_STACK,
 }
 
+export interface PlacedInlineImage {
+  path: string
+  alt: string
+  h: number
+  descent: number
+}
+
 export interface Word {
   /** Clickable tag identity for note ink; never a source-text offset. */
   noteTag?: string
@@ -47,6 +54,7 @@ export interface Word {
   noteStrike?: boolean
   noteCode?: boolean
   footnote?: Footnote
+  inlineImage?: PlacedInlineImage
   text: string
   x: number
   w: number
@@ -148,6 +156,7 @@ const paginationCaches = new WeakMap<Paginated, PaginationCache>()
 
 interface Token {
   footnote?: Footnote
+  inlineImage?: PlacedInlineImage
   text: string
   w: number
   font: string
@@ -297,7 +306,55 @@ function styleFor(kind: BlockKind, b: Block, cfg: LayoutConfig, prevKind: BlockK
   }
 }
 
-function tokenize(b: Block, st: BlockStyle, cfg: LayoutConfig, avail: number, cjkBlock: boolean): Token[] {
+function inlineImageBox(
+  im: NonNullable<Block['runs'][number]['inlineImage']>,
+  size: number,
+  avail: number,
+  imageSizes?: ReadonlyMap<string, { w: number; h: number }>,
+) {
+  const sz = imageSizes?.get(im.path)
+  const validSz = sz && sz.w > 0 && sz.h > 0 ? sz : undefined
+  const aspect = validSz ? validSz.w / validSz.h : 1
+  let w: number
+  let h: number
+  if (im.widthEm && im.heightEm) {
+    w = im.widthEm * size
+    h = im.heightEm * size
+  } else if (im.heightEm) {
+    h = im.heightEm * size
+    w = h * aspect
+  } else if (im.widthEm) {
+    w = im.widthEm * size
+    h = w / Math.max(0.1, aspect)
+  } else {
+    h = size * 0.96
+    w = h * aspect
+  }
+  const maxW = Math.max(size, avail)
+  if (w > maxW && w > 0) {
+    const s = maxW / w
+    w *= s
+    h *= s
+  }
+  let descent: number
+  switch (im.valign) {
+    case 'super': descent = -size * 0.3; break
+    case 'sub': descent = h * 0.32; break
+    case 'middle': descent = h * 0.5 - size * 0.34; break
+    case 'text-top': descent = h - size * 0.88; break
+    default: descent = h * 0.12
+  }
+  return { w: Math.max(1, w), h: Math.max(1, h), descent }
+}
+
+function tokenize(
+  b: Block,
+  st: BlockStyle,
+  cfg: LayoutConfig,
+  avail: number,
+  cjkBlock: boolean,
+  imageSizes?: ReadonlyMap<string, { w: number; h: number }>,
+): Token[] {
   const quote = isSourceQuote(b) && b.kind !== 'pre'
   if (cfg.quoteFamily && quote) cfg = { ...cfg, family: cfg.quoteFamily }
   const tokens: Token[] = []
@@ -311,12 +368,50 @@ function tokenize(b: Block, st: BlockStyle, cfg: LayoutConfig, avail: number, cj
       // Coalesce consecutive runs from the same link into one badge while preserving exact character offsets.
       const footnote = run.footnote
       let text = run.text
+      let span = run.offsetSpan ?? text.length
       while (runIndex + 1 < b.runs.length && b.runs[runIndex + 1].footnote === footnote) {
-        text += b.runs[++runIndex].text
+        const nextRun = b.runs[++runIndex]
+        text += nextRun.text
+        span += nextRun.offsetSpan ?? nextRun.text.length
       }
       const size = st.size * 0.82
-      tokens.push({ text, footnote, w: size + 4, font: fontString(cfg, size, {}), s: offset, e: offset + text.length, space: false, spaceW: 0, size, breakAfter: true, cjk: true, gap: 0, hang: false })
-      offset += text.length
+      tokens.push({ text, footnote, w: size + 4, font: fontString(cfg, size, {}), s: offset, e: offset + span, space: false, spaceW: 0, size, breakAfter: true, cjk: true, gap: 0, hang: false })
+      offset += span
+      continue
+    }
+    if (run.inlineImage) {
+      const im = run.inlineImage
+      const font = fontString(cfg, st.size, { bold: run.bold, italic: run.italic || baseItalic || (quote && !run.mono), mono: run.mono, weight: run.bold ? 660 : st.weight })
+      if (im.spaceBefore) {
+        const prev = tokens[tokens.length - 1]
+        if (prev && prev.text !== '\n' && !prev.space) {
+          prev.space = true
+          prev.spaceW = measure(prev.font, ' ')
+        }
+      }
+      const box = inlineImageBox(im, st.size, avail, imageSizes)
+      const span = run.offsetSpan ?? run.text.length
+      const space = !!im.spaceAfter
+      tokens.push({
+        text: '\uFFFC',
+        inlineImage: { path: im.path, alt: im.alt, h: box.h, descent: box.descent },
+        w: box.w,
+        font,
+        s: offset,
+        e: offset + span,
+        space,
+        spaceW: space ? measure(font, ' ') : 0,
+        size: st.size,
+        breakAfter: !cjkBlock,
+        cjk: cjkBlock,
+        gap: 0,
+        hang: false,
+      })
+      offset += span
+      continue
+    }
+    if (!run.text && run.offsetSpan) {
+      offset += run.offsetSpan
       continue
     }
     if ((run as NoteRun).anchor) {
@@ -508,11 +603,26 @@ function breakLines(tokens: Token[], st: BlockStyle, maxW: number, cfg: LayoutCo
     slice.forEach((t, idx) => {
       const isLast = idx === m - 1
       if (t.text !== '\n') {
-        words.push({ footnote: t.footnote, text: t.text, x, w: t.w, font: t.font, s: t.s, e: t.e, sup: t.sup, smallcaps: t.smallcaps, space: t.space && !isLast, size: t.size })
+        words.push({ footnote: t.footnote, inlineImage: t.inlineImage, text: t.text, x, w: t.w, font: t.font, s: t.s, e: t.e, sup: t.sup, smallcaps: t.smallcaps, space: t.space && !isLast, size: t.size })
       }
       if (!isLast) x += t.w + (t.space ? t.spaceW : 0) + t.gap + weights[idx] * extra
     })
-    lines.push({ words, h: st.lineH, baseline: st.lineH * 0.5 + st.size * 0.32, gap: 0 })
+    let lineH = st.lineH
+    let baseline = st.lineH * 0.5 + st.size * 0.32
+    let topExcess = 0
+    let bottomExcess = 0
+    for (const word of words) {
+      if (!word.inlineImage) continue
+      const above = word.inlineImage.h - word.inlineImage.descent
+      if (above > baseline) topExcess = Math.max(topExcess, above - baseline + 2)
+      const below = word.inlineImage.descent
+      if (below > lineH - baseline) bottomExcess = Math.max(bottomExcess, below - (lineH - baseline) + 2)
+    }
+    if (topExcess > 0 || bottomExcess > 0) {
+      baseline += topExcess
+      lineH += topExcess + bottomExcess
+    }
+    lines.push({ words, h: lineH, baseline, gap: 0 })
     i = end
     first = false
   }
@@ -531,6 +641,23 @@ export async function paginate(
   const pages: Page[] = []
   const chapterFirstPage: number[] = []
   const imageSizes = new Map<string, { w: number; h: number }>()
+  const ensureImageSize = async (path: string) => {
+    let sz = imageSizes.get(path)
+    if (sz) return sz
+    const blob = await book.getImage(path)
+    sz = { w: 600, h: 400 }
+    if (blob) {
+      try {
+        const bmp = await createImageBitmap(blob)
+        sz = { w: bmp.width, h: bmp.height }
+        bmp.close()
+      } catch {
+        /* ignore undecodable images */
+      }
+    }
+    imageSizes.set(path, sz)
+    return sz
+  }
   const configKey = JSON.stringify(cfg), locale = getLocale()
   const prior = previous && paginationCaches.get(previous)
   const reusable = prior?.book === book && prior.configKey === configKey && prior.locale === locale ? prior : undefined
@@ -739,7 +866,17 @@ export async function paginate(
       for (const page of cached.pages) pages.push({ ...page })
       continue
     }
-    const visibleBlocks = inlineImageFootnotes(chapter.blocks.filter(b => !hiddenDefinition(b)))
+    const rawBlocks = chapter.blocks.filter(b => !hiddenDefinition(b))
+    const flowsWithText = new Set<number>()
+    for (const b of rawBlocks) {
+      if (b.flowId !== undefined && b.kind !== 'img' && b.kind !== 'hr' && b.text.trim().length > 0) flowsWithText.add(b.flowId)
+    }
+    for (const b of rawBlocks) {
+      if (b.kind === 'img' && b.img && !b.img.footnote && !b.img.block && b.flowId !== undefined && flowsWithText.has(b.flowId)) {
+        await ensureImageSize(b.img.path)
+      }
+    }
+    const visibleBlocks = inlineImageFootnotes(rawBlocks, imageSizes)
     if (!visibleBlocks.length) {
       chapters[ci] = { noteSignature: signature, pages: [] }
       continue
@@ -752,21 +889,7 @@ export async function paginate(
       const b = visibleBlocks[bi]
 
       if (b.kind === 'img') {
-        let sz = imageSizes.get(b.img!.path)
-        if (!sz) {
-          const blob = await book.getImage(b.img!.path)
-          sz = { w: 600, h: 400 }
-          if (blob) {
-            try {
-              const bmp = await createImageBitmap(blob)
-              sz = { w: bmp.width, h: bmp.height }
-              bmp.close()
-            } catch {
-              /* ignore undecodable images */
-            }
-          }
-          imageSizes.set(b.img!.path, sz)
-        }
+        const sz = await ensureImageSize(b.img!.path)
         const nextB = visibleBlocks[bi + 1]
         let capReserve = nextB && nextB.kind === 'p' && nextB.text.length < 90 ? cfg.fontSize * 2.4 : 0
         if (nextB?.chapterHeading === 'number') {
@@ -813,7 +936,7 @@ export async function paginate(
       }
       const quoteX = Math.max(0, st.leftPad - cfg.fontSize * 0.65)
       const quoteDecoration = isQuote ? { x: quoteX, w: Math.min(contentW, contentW - st.rightPad + cfg.fontSize * 0.45) - quoteX } : undefined
-      const tokens = tokenize(b, st, cfg, contentW - st.leftPad - st.rightPad, cjk)
+      const tokens = tokenize(b, st, cfg, contentW - st.leftPad - st.rightPad, cjk, imageSizes)
       if (!tokens.length) continue
       const lines = breakLines(tokens, st, contentW, cfg, b.marker)
       const total = lines.length

@@ -2,7 +2,7 @@ import { t } from '../i18n/runtime.ts'
 import JSZip from 'jszip'
 import { resolveFootnotes } from './footnotes'
 import { annotateChapterOpening, annotateLiteraryBlocks, literaryRole } from './typography'
-import type { Align, Block, BlockKind, Chapter, Footnote, ParsedBook, TextRun, TocItem } from './types'
+import type { Align, Block, BlockKind, Chapter, Footnote, InlineImageHint, InlineVerticalAlign, ParsedBook, TextRun, TocItem } from './types'
 
 /* ----------------------------- path helpers ----------------------------- */
 
@@ -60,12 +60,79 @@ interface CssProps {
   borderTopBottom?: boolean
   quoteFont?: boolean
   smallerFont?: boolean
+  widthEm?: number
+  heightEm?: number
+  imageBlock?: boolean
+  displayBlock?: boolean
+  displayInline?: boolean
+  floated?: boolean
+  centeredAuto?: boolean
+  valign?: InlineVerticalAlign
+}
+
+interface SelectorPart {
+  tag?: string
+  classes?: string[]
+  id?: string
 }
 
 interface CssRule {
-  tag?: string
-  cls?: string
+  parts: SelectorPart[]
+  /** For each adjacent pair (parts[i], parts[i+1]), true requires direct child `>`. */
+  direct: boolean[]
+  spec: number
+  order: number
   props: CssProps
+}
+
+const MAX_INLINE_IMAGE_EM = 2.8
+const MAX_INLINE_IMAGE_PX = 64
+
+function parseCssSize(value: string, defaultUnit = ''): { em?: number; block?: boolean; auto?: boolean } | null {
+  const token = value.trim().toLowerCase()
+  if (!token) return null
+  if (token === 'auto') return { auto: true }
+  const m = token.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(em|rem|ex|ch|pt|pc|px|mm|cm|in|%|vw|vh)?$/)
+  if (!m) return null
+  const n = parseFloat(m[1])
+  const unit = m[2] || defaultUnit
+  if (!(n > 0) || !unit) return null
+  let px: number | undefined
+  switch (unit) {
+    case 'em':
+    case 'rem':
+      return n > MAX_INLINE_IMAGE_EM ? { block: true } : { em: n }
+    case 'ex': {
+      const em = n * 0.55
+      return em > MAX_INLINE_IMAGE_EM ? { block: true } : { em }
+    }
+    case 'ch': {
+      const em = n * 0.6
+      return em > MAX_INLINE_IMAGE_EM ? { block: true } : { em }
+    }
+    case 'px': px = n; break
+    case 'pt': px = n * (4 / 3); break
+    case 'pc': px = n * 16; break
+    case 'mm': px = n * (96 / 25.4); break
+    case 'cm': px = n * (96 / 2.54); break
+    case 'in': px = n * 96; break
+    case '%':
+    case 'vw':
+    case 'vh':
+      return n >= 20 ? { block: true } : null
+    default:
+      return null
+  }
+  return px > MAX_INLINE_IMAGE_PX ? { block: true } : { em: px / 16 }
+}
+
+function parseVerticalAlign(value: string): InlineVerticalAlign | undefined {
+  const v = value.trim().toLowerCase()
+  if (v === 'middle' || v === 'baseline' || v === 'text-bottom' || v === 'text-top' || v === 'sub' || v === 'super') return v
+  if (v === 'bottom') return 'text-bottom'
+  if (v === 'top') return 'text-top'
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:em|rem|ex|px|pt)$/.test(v)) return 'text-bottom'
+  return undefined
 }
 
 const QUOTE_FONT_RE =
@@ -139,10 +206,15 @@ function parseDecls(body: string): CssProps {
       if (sides) {
         props.marginLeftInset = isPositiveInset(sides.left)
         props.marginRightInset = isPositiveInset(sides.right)
+        props.centeredAuto = sides.left === 'auto' && sides.right === 'auto'
       }
-    } else if (k === 'margin-left') props.marginLeftInset = isPositiveInset(v)
-    else if (k === 'margin-right') props.marginRightInset = isPositiveInset(v)
-    else if (k === 'padding') {
+    } else if (k === 'margin-left') {
+      props.marginLeftInset = isPositiveInset(v)
+      if (v !== 'auto') props.centeredAuto = false
+    } else if (k === 'margin-right') {
+      props.marginRightInset = isPositiveInset(v)
+      if (v !== 'auto') props.centeredAuto = false
+    } else if (k === 'padding') {
       const sides = boxSides(v)
       if (sides) {
         props.paddingLeftInset = isPositiveInset(sides.left)
@@ -169,9 +241,90 @@ function parseDecls(body: string): CssProps {
         props.borderLeft = left
         if (tb) props.borderTopBottom = true
       }
+    } else if (k === 'width' || k === 'height') {
+      const dim = parseCssSize(v)
+      if (dim?.auto) {
+        if (k === 'width') props.widthEm = undefined
+        else props.heightEm = undefined
+        props.imageBlock = false
+      } else if (dim?.block) {
+        props.imageBlock = true
+        if (k === 'width') props.widthEm = undefined
+        else props.heightEm = undefined
+      } else if (dim?.em) {
+        if (k === 'width') props.widthEm = dim.em
+        else props.heightEm = dim.em
+        props.imageBlock = false
+      }
+    } else if (k === 'max-width' || k === 'max-height') {
+      const dim = parseCssSize(v)
+      // `max-width: 100%` is a generic responsive guard in EPUB stylesheets, not a block-figure signal.
+      if (dim?.em) {
+        if (k === 'max-width') props.widthEm = props.widthEm ? Math.min(props.widthEm, dim.em) : dim.em
+        else props.heightEm = props.heightEm ? Math.min(props.heightEm, dim.em) : dim.em
+      }
+    } else if (k === 'display') {
+      if (v === 'block') { props.displayBlock = true; props.displayInline = false }
+      else if (v === 'inline' || v === 'inline-block') { props.displayInline = true; props.displayBlock = false; props.centeredAuto = false }
+    } else if (k === 'float') {
+      props.floated = v === 'left' || v === 'right'
+    } else if (k === 'vertical-align') {
+      const valign = parseVerticalAlign(v)
+      if (valign) props.valign = valign
     }
   }
   return props
+}
+
+function parseSelectorPart(token: string): SelectorPart | null {
+  let rest = token.trim()
+  if (!rest) return null
+  let tag: string | undefined
+  const tagMatch = rest.match(/^[a-z][a-z0-9]*/i)
+  if (tagMatch) {
+    tag = tagMatch[0].toLowerCase()
+    rest = rest.slice(tagMatch[0].length)
+  }
+  let id: string | undefined
+  let classes: string[] | undefined
+  while (rest) {
+    const sub = rest.match(/^([.#])([\w-]+)/)
+    if (!sub) return null
+    if (sub[1] === '#') id = sub[2]
+    else (classes ??= []).push(sub[2])
+    rest = rest.slice(sub[0].length)
+  }
+  if (!tag && !classes?.length && !id) return null
+  return { tag, classes, id }
+}
+
+function matchPart(el: Element, part: SelectorPart): boolean {
+  if (part.tag && local(el) !== part.tag) return false
+  if (part.id && el.getAttribute('id') !== part.id) return false
+  if (part.classes?.length) {
+    const classes = (el.getAttribute('class') || '').split(/\s+/).filter(Boolean)
+    if (part.classes.some((c) => !classes.includes(c))) return false
+  }
+  return true
+}
+
+function matchRule(el: Element, rule: CssRule): boolean {
+  const last = rule.parts.length - 1
+  if (!matchPart(el, rule.parts[last])) return false
+  if (last === 0) return true
+  let cur: Element | null = el.parentElement
+  for (let i = last - 1; i >= 0; i--) {
+    const part = rule.parts[i]
+    if (rule.direct[i]) {
+      if (!cur || !matchPart(cur, part)) return false
+      cur = cur.parentElement
+    } else {
+      while (cur && !matchPart(cur, part)) cur = cur.parentElement
+      if (!cur) return false
+      cur = cur.parentElement
+    }
+  }
+  return true
 }
 
 function parseCss(css: string): CssRule[] {
@@ -179,28 +332,61 @@ function parseCss(css: string): CssRule[] {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
   const re = /([^{}@]+)\{([^}]*)\}/g
   let m: RegExpExecArray | null
+  let order = 0
   while ((m = re.exec(clean))) {
     const props = parseDecls(m[2])
     if (!Object.keys(props).length) continue
-    for (const sel of m[1].split(',')) {
-      const mm = sel.trim().match(/^([a-z][a-z0-9]*)?(?:\.([\w-]+))?$/i)
-      if (mm && (mm[1] || mm[2])) rules.push({ tag: mm[1]?.toLowerCase(), cls: mm[2], props })
+    for (const rawSel of m[1].split(',')) {
+      const normalized = rawSel.trim().replace(/\s*>\s*/g, ' > ')
+      if (!normalized) continue
+      const tokens = normalized.split(/\s+/)
+      const parts: SelectorPart[] = []
+      const direct: boolean[] = []
+      let valid = true
+      let pendingDirect = false
+      for (const tok of tokens) {
+        if (tok === '>') {
+          if (!parts.length || pendingDirect) { valid = false; break }
+          pendingDirect = true
+          continue
+        }
+        const part = parseSelectorPart(tok)
+        if (!part) { valid = false; break }
+        if (parts.length) direct.push(pendingDirect)
+        parts.push(part)
+        pendingDirect = false
+      }
+      if (!valid || pendingDirect || !parts.length) continue
+      const spec = parts.reduce((sum, p) => sum + (p.id ? 10000 : 0) + (p.classes?.length ?? 0) * 100 + (p.tag ? 1 : 0), 0)
+      rules.push({ parts, direct, spec, order: order++, props })
     }
   }
   return rules
 }
 
 function styleFor(el: Element, rules: CssRule[]): CssProps {
-  const tag = local(el)
-  const classes = (el.getAttribute('class') || '').split(/\s+/).filter(Boolean)
   const out: CssProps = {}
-  for (const r of rules) {
-    if (r.tag && r.tag !== tag) continue
-    if (r.cls && !classes.includes(r.cls)) continue
-    Object.assign(out, r.props)
+  let blockSpec = -1
+  const apply = (props: CssProps, spec: number) => {
+    Object.assign(out, props)
+    if (props.displayBlock || props.centeredAuto) blockSpec = spec
+    else if (
+      blockSpec >= 0 &&
+      spec > blockSpec &&
+      ((props.widthEm !== undefined && props.widthEm <= MAX_INLINE_IMAGE_EM) ||
+        (props.heightEm !== undefined && props.heightEm <= MAX_INLINE_IMAGE_EM))
+    ) {
+      // A higher-specificity rule setting glyph dimensions (e.g. `.zy { width: 1em }`)
+      // overrides a generic `img { display: block; margin: auto }` reset even without `display: inline`.
+      out.displayBlock = false
+      out.centeredAuto = false
+    }
   }
+  const matched = rules.filter((r) => matchRule(el, r))
+  matched.sort((a, b) => a.spec - b.spec || a.order - b.order)
+  for (const r of matched) apply(r.props, r.spec)
   const inline = el.getAttribute('style')
-  if (inline) Object.assign(out, parseDecls(inline))
+  if (inline) apply(parseDecls(inline), Number.POSITIVE_INFINITY)
   const align = el.getAttribute('align')?.toLowerCase()
   if (align === 'center' || align === 'right' || align === 'left' || align === 'justify') out.align = align
   return out
@@ -295,7 +481,7 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
   const body = descendants(doc, 'body')[0] || doc.documentElement
   const bodyCss = styleFor(body, ctx.rules)
   const baseParagraphCss = ctx.rules.reduce<CssProps>(
-    (acc, r) => (r.tag === 'p' && !r.cls ? Object.assign(acc, r.props) : acc),
+    (acc, r) => (r.parts.length === 1 && r.parts[0].tag === 'p' && !r.parts[0].classes?.length && !r.parts[0].id ? Object.assign(acc, r.props) : acc),
     {},
   )
   const bodyUsesQuoteFont = Boolean(baseParagraphCss.quoteFont ?? bodyCss.quoteFont)
@@ -412,6 +598,94 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     return src ? resolvePath(ctx.basePath, src) : null
   }
 
+  const adjacentMeaningful = (node: Node, dir: -1 | 1): Node | null => {
+    let curNode: Node = node
+    for (;;) {
+      let sib = dir < 0 ? curNode.previousSibling : curNode.nextSibling
+      while (sib) {
+        if (sib.nodeType === 3) {
+          if (sib.nodeValue && /\S/.test(sib.nodeValue)) return sib
+        } else if (sib.nodeType === 1) {
+          if (!SKIP_TAGS.has(local(sib as Element))) return sib
+        }
+        sib = dir < 0 ? sib.previousSibling : sib.nextSibling
+      }
+      const parent: Element | null = curNode.parentElement
+      if (!parent || BLOCK_TAGS.has(local(parent))) return null
+      curNode = parent
+    }
+  }
+
+  const startsOrEndsWithBreak = (node: Node, dir: -1 | 1): boolean => {
+    const adj = adjacentMeaningful(node, dir)
+    if (!adj) return false
+    if (adj.nodeType === 1) return local(adj as Element) === 'br'
+    return false
+  }
+
+  const nextHasLeadingSpace = (el: Element): boolean => {
+    let curNode: Node = el
+    for (;;) {
+      let sib = curNode.nextSibling
+      while (sib) {
+        if (sib.nodeType === 3) {
+          const v = sib.nodeValue || ''
+          if (!v) { sib = sib.nextSibling; continue }
+          return /^\s/.test(v)
+        }
+        if (sib.nodeType === 1) {
+          const tagName = local(sib as Element)
+          if (SKIP_TAGS.has(tagName)) { sib = sib.nextSibling; continue }
+          if (tagName === 'br' || BLOCK_TAGS.has(tagName)) return false
+          const text = sib.textContent || ''
+          if (text) return /^\s/.test(text)
+        }
+        sib = sib.nextSibling
+      }
+      const parent: Element | null = curNode.parentElement
+      if (!parent || BLOCK_TAGS.has(local(parent))) return false
+      curNode = parent
+    }
+  }
+
+  const applyHtmlDims = (el: Element, props: CssProps) => {
+    const w = el.getAttribute('width')
+    const h = el.getAttribute('height')
+    if (w) {
+      const d = parseCssSize(w, 'px')
+      if (d?.block) { props.imageBlock = true; props.widthEm = undefined }
+      else if (d?.em) { props.widthEm = d.em; props.imageBlock = false }
+    }
+    if (h) {
+      const d = parseCssSize(h, 'px')
+      if (d?.block) { props.imageBlock = true; props.heightEm = undefined }
+      else if (d?.em) { props.heightEm = d.em; props.imageBlock = false }
+    }
+  }
+
+  const imageHintFor = (el: Element, tag: string, css: CssProps): InlineImageHint => {
+    const eff: CssProps = {}
+    if (tag === 'image' && el.parentElement && local(el.parentElement) === 'svg') {
+      applyHtmlDims(el.parentElement, eff)
+      Object.assign(eff, styleFor(el.parentElement, ctx.rules))
+    }
+    applyHtmlDims(el, eff)
+    Object.assign(eff, css)
+    const block = Boolean(eff.displayBlock || eff.floated || (!eff.displayInline && eff.centeredAuto) || eff.imageBlock)
+    const inline = !block && (eff.widthEm !== undefined || eff.heightEm !== undefined)
+    const hint: InlineImageHint = {}
+    if (inline) hint.inline = true
+    if (block) hint.block = true
+    if (!block && eff.widthEm !== undefined) hint.widthEm = eff.widthEm
+    if (!block && eff.heightEm !== undefined) hint.heightEm = eff.heightEm
+    if (eff.valign) hint.valign = eff.valign
+    if (startsOrEndsWithBreak(el, -1) || startsOrEndsWithBreak(el, 1)) hint.isolated = true
+    const prevRunText = cur?.runs.at(-1)?.text ?? ''
+    if (prevRunText && /[ \t\u00a0]$/.test(prevRunText)) hint.spaceBefore = true
+    if (nextHasLeadingSpace(el)) hint.spaceAfter = true
+    return hint
+  }
+
   function walk(...args: Parameters<typeof walkNode>) {
     const previous = activeDefinition
     const previousFlow = activeFlow
@@ -447,7 +721,8 @@ function convertChapter(doc: Document, ctx: Ctx): Block[] {
     if (tag === 'img' || tag === 'image') {
       const path = imageFrom(el)
       if (path) {
-        begin('img', { img: { path, alt: el.getAttribute('alt') || '', footnote: st.footnote }, align: 'center' })
+        const hint = imageHintFor(el, tag, css)
+        begin('img', { img: { path, alt: el.getAttribute('alt') || '', footnote: st.footnote, ...hint }, align: 'center' })
         flush()
       }
       return

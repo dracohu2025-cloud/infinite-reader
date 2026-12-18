@@ -159,10 +159,13 @@ export class TextLayer {
         const sp = document.createElement('span')
         const next = line.words[wi + 1]
         sp.className = 'w'
-        sp.textContent = w.space ? w.text + ' ' : w.text
+        sp.textContent = w.inlineImage ? (w.inlineImage.alt || '\uFFFC') + (w.space ? ' ' : '') : w.space ? w.text + ' ' : w.text
         // Include justification gaps in the hit box without painting one selection per glyph.
-        const width = Math.max(measure(w.font, sp.textContent), next ? next.x - w.x : w.w)
+        const width = w.inlineImage
+          ? Math.max(w.w, next ? next.x - w.x : w.w)
+          : Math.max(measure(w.font, sp.textContent), next ? next.x - w.x : w.w)
         sp.style.width = width + 'px'
+        if (w.inlineImage) sp.style.overflow = 'hidden'
         sp.style.font = w.font
         sp.style.lineHeight = line.h + 'px'
         sp.style.height = line.h + 'px'

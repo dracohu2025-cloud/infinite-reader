@@ -3,8 +3,24 @@ export interface Footnote {
   text: string
 }
 
+export type InlineVerticalAlign = 'middle' | 'baseline' | 'text-bottom' | 'text-top' | 'sub' | 'super'
+
+export interface InlineImageHint {
+  inline?: boolean
+  block?: boolean
+  widthEm?: number
+  heightEm?: number
+  isolated?: boolean
+  valign?: InlineVerticalAlign
+  spaceBefore?: boolean
+  spaceAfter?: boolean
+}
+
 export interface TextRun {
   footnote?: Footnote
+  inlineImage?: { path: string; alt: string } & InlineImageHint
+  /** Source character offsets bridged by a layout-rejoined block without inserting whitespace. */
+  offsetSpan?: number
   text: string
   /** Visual hard breaks, measured in this run; excluded from chapter text. */
   breaks?: number[]
@@ -42,7 +58,7 @@ export interface Block {
   noIndent?: boolean
   literary?: LiteraryStyle
   marker?: string
-  img?: { path: string; alt: string; footnote?: Footnote }
+  img?: { path: string; alt: string; footnote?: Footnote } & InlineImageHint
   ids?: string[]
 }
 
