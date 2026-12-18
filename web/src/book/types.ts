@@ -1,3 +1,5 @@
+import type { BookFormat, PdfMeta, PdfProfile, ReadingMode } from '../../../shared/pdfProfile'
+
 export interface Footnote {
   id: string
   text: string
@@ -43,7 +45,7 @@ export interface TextRun {
   smallcaps?: boolean
 }
 
-export type BlockKind = 'p' | 'h1' | 'h2' | 'h3' | 'quote' | 'li' | 'pre' | 'img' | 'hr'
+export type BlockKind = 'p' | 'h1' | 'h2' | 'h3' | 'quote' | 'li' | 'pre' | 'img' | 'hr' | 'table' | 'math'
 export type Align = 'left' | 'center' | 'right' | 'justify'
 
 export interface LiteraryStyle {
@@ -71,7 +73,11 @@ export interface Block {
   literary?: LiteraryStyle
   marker?: string
   img?: { path: string; alt: string; footnote?: Footnote } & InlineImageHint
+  table?: { headers: string[]; rows: string[][] }
+  math?: { latex: string; display: boolean }
   ids?: string[]
+  /** 1-based physical PDF page provenance for bidirectional Original <-> Reflow sync. */
+  sourcePage?: number
 }
 
 export interface Chapter {
@@ -90,6 +96,8 @@ export interface TocItem {
   /** Optional block index inside the chapter for fragment links. */
   block?: number
   level: number
+  /** Optional 1-based physical PDF page number. */
+  sourcePage?: number
 }
 
 export interface BookMeta {
@@ -98,6 +106,14 @@ export interface BookMeta {
   author: string
   language: string
   addedAt: number
+  format?: BookFormat
+  /** Physical PDF page count from server/pdf.js, or paginated desktop page count measured locally. */
+  pageCount?: number
+  pdfProfile?: PdfProfile
+  pdfMeta?: PdfMeta
+  hasTextDoc?: boolean
+  hasOcrDoc?: boolean
+  defaultView?: ReadingMode
   coverDataUrl?: string
   lastLeaf?: number
   lastPercent?: number
@@ -108,8 +124,6 @@ export interface BookMeta {
   status?: 'uploaded' | 'parsing' | 'indexing' | 'ready' | 'failed' | 'deleting'
   indexPercent?: number
   size?: number
-  /** Paginated page count on desktop layout, when measured locally. */
-  pageCount?: number
   /** Parsed chapter count (from server indexing or local parsing). */
   chapterCount?: number
   /** Indexed text chunk count (server ~780–900 net chars per chunk). */

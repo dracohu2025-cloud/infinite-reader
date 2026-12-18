@@ -1,3 +1,5 @@
+import { detectBookFormat } from '../../../shared/pdfProfile.ts'
+import type { PdfPresentation, ReadingMode } from '../../../shared/pdfProfile.ts'
 import { t } from '../i18n/runtime.ts'
 import { loadPrefs } from '../settings'
 import { ensureBookFonts, readerFontFamily, quoteFontFamily } from './fonts'
@@ -10,6 +12,7 @@ import { identifyBookMap, type BookMap } from '../atlas/catalog'
 import type { LoadedBook } from '../engine/scene'
 import { parseEpub } from './epub'
 import { DEFAULT_LAYOUT, paginate, type LayoutConfig } from './layout'
+import type { PdfBookSession } from './pdf/session'
 import type { ParsedBook } from './types'
 
 export async function ensureFonts() {
@@ -27,6 +30,18 @@ export interface Prepared {
   parsed: ParsedBook
   loaded: Omit<LoadedBook, 'id' | 'turned'>
   coverDataUrl?: string
+  coverBlob?: Blob
+  pdfSession?: PdfBookSession
+  readingMode?: ReadingMode
+}
+
+export interface PrepareBookOptions {
+  filename?: string
+  password?: string
+  phone?: boolean
+  viewportW?: number
+  viewportH?: number
+  presentation?: Partial<PdfPresentation>
 }
 
 async function blobToDataUrl(b: Blob) {
@@ -49,11 +64,93 @@ async function thumb(blob: Blob) {
   return c.toDataURL('image/jpeg', 0.8)
 }
 
+async function sniffFormat(data: Blob | ArrayBuffer, filename?: string) {
+  let head: Uint8Array
+  if (data instanceof Blob) {
+    head = new Uint8Array(await data.slice(0, 1024).arrayBuffer())
+  } else {
+    head = new Uint8Array(data, 0, Math.min(data.byteLength, 1024))
+  }
+  return detectBookFormat(head, filename, data instanceof Blob ? data.type : undefined)
+}
+
+async function preparePdfBook(
+  data: Blob | ArrayBuffer,
+  cfg: LayoutConfig,
+  opts: PrepareBookOptions,
+  onProgress?: (p: number, label: string) => void,
+): Promise<Prepared> {
+  onProgress?.(0.06, t('Opening PDF'))
+  await ensureFonts()
+  const [{ openPdfDocument, inspectPdfDocument, destroyPdfDocument }, { renderPdfCover }, { PdfBookSession }] = await Promise.all([
+    import('./pdf/client'),
+    import('./pdf/cover'),
+    import('./pdf/session'),
+  ])
+
+  const pdf = await openPdfDocument(data, { password: opts.password })
+  try {
+    onProgress?.(0.28, t('Analyzing PDF layout'))
+    const inspection = await inspectPdfDocument(pdf)
+
+    const session = new PdfBookSession({
+      pdf,
+      inspection,
+      presentation: opts.presentation,
+      readingMode: 'original',
+    })
+
+    const fallbackTitle = opts.filename?.replace(/\.pdf$/i, '').trim() || t('Untitled')
+    const { parsed, pag } = session.buildOriginalView({
+      phone: Boolean(opts.phone),
+      viewportW: opts.viewportW,
+      viewportH: opts.viewportH,
+      fallbackTitle,
+    })
+
+    onProgress?.(0.75, t('Binding'))
+    const renderedCover = await renderPdfCover(pdf, session.logicalPages[0]).catch(() => ({}))
+    const coverBitmap = 'coverBitmap' in renderedCover ? renderedCover.coverBitmap : undefined
+    const coverDataUrl = 'coverDataUrl' in renderedCover ? renderedCover.coverDataUrl : undefined
+    const coverBlob = 'coverBlob' in renderedCover ? renderedCover.coverBlob : undefined
+
+    const cover = makeCover(parsed.meta.title, parsed.meta.author, coverBitmap ?? null, cfg.family)
+    if (coverBitmap) coverBitmap.close()
+    onProgress?.(1, t('Ready'))
+
+    return {
+      parsed,
+      coverDataUrl,
+      coverBlob,
+      pdfSession: session,
+      readingMode: 'original',
+      loaded: {
+        title: parsed.meta.title,
+        author: parsed.meta.author,
+        pag,
+        images: new Map(),
+        cover,
+        maps: new Map(),
+        pdfSession: session,
+      },
+    }
+  } catch (err) {
+    void destroyPdfDocument(pdf)
+    throw err
+  }
+}
+
 export async function prepareBook(
   data: Blob | ArrayBuffer,
   cfg: LayoutConfig = DEFAULT_LAYOUT,
   onProgress?: (p: number, label: string) => void,
+  opts: PrepareBookOptions = {},
 ): Promise<Prepared> {
+  const format = await sniffFormat(data, opts.filename)
+  if (format === 'pdf') {
+    return preparePdfBook(data, cfg, opts, onProgress)
+  }
+
   onProgress?.(0.02, t("Opening EPUB"))
   await ensureFonts()
   const parsed = await parseEpub(data)
@@ -96,6 +193,7 @@ export async function prepareBook(
   return {
     parsed,
     coverDataUrl,
+    readingMode: 'reflow',
     loaded: { title: parsed.meta.title, author: parsed.meta.author, pag, images, cover, maps },
   }
 }

@@ -77,8 +77,13 @@ export function removeNoteTag(tags: readonly string[], index: number): string[] 
 }
 
 /** Note anchor stored by the signed-in API. Tags are omitted when the note has none. */
-export function noteWireAnchor(note: Pick<StickyNote, 'rot' | 'tags' | 'textColor' | 'font'>, locator: { chapter: number; start: number; end: number }) {
+export function noteWireAnchor(
+  note: Pick<StickyNote, 'rot' | 'tags' | 'textColor' | 'font'>,
+  locator: { chapter: number; start: number; end: number; mode?: 'original' | 'reflow'; pdfPage?: number },
+) {
   const anchor: Record<string, unknown> = { chapter: locator.chapter, start: locator.start, end: locator.end, rot: note.rot }
+  if (locator.mode) anchor.mode = locator.mode
+  if (locator.pdfPage) anchor.pdfPage = locator.pdfPage
   if (note.tags?.length) anchor.tags = note.tags
   const textColor = noteTextColorOf(note.textColor)
   if (textColor !== 'default') anchor.textColor = textColor

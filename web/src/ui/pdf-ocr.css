@@ -1,0 +1,266 @@
+.pdf-ocr-dialog {
+  width: min(540px, calc(100vw - 28px));
+  max-height: min(86vh, 720px);
+  padding: 0;
+  border: 1px solid rgba(74, 58, 40, 0.22);
+  border-radius: 16px;
+  background: #faf6ee;
+  color: #241c15;
+  box-shadow: 0 24px 64px rgba(18, 12, 6, 0.34);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pdf-ocr-dialog::backdrop {
+  background: rgba(18, 13, 8, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+.pdf-ocr-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid rgba(74, 58, 40, 0.12);
+}
+
+.pdf-ocr-eyebrow {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a5d34;
+  margin-bottom: 4px;
+}
+
+.pdf-ocr-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #241c15;
+}
+
+.pdf-ocr-desc {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #6b5b49;
+}
+
+.pdf-ocr-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pdf-ocr-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pdf-ocr-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #3d3126;
+}
+
+.pdf-ocr-scopes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.pdf-ocr-scope-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(74, 58, 40, 0.18);
+  background: rgba(255, 252, 245, 0.8);
+  color: #3a2e23;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.pdf-ocr-scope-btn small {
+  font-size: 11px;
+  font-weight: 400;
+  color: #7c6b58;
+}
+
+.pdf-ocr-scope-btn.on {
+  border-color: #9e6532;
+  background: rgba(186, 112, 57, 0.12);
+  color: #241c15;
+}
+
+.pdf-ocr-scope-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pdf-ocr-range-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(74, 58, 40, 0.24);
+  background: #fffdf8;
+  color: #241c15;
+  font-size: 13px;
+}
+
+.pdf-ocr-range-input:focus {
+  outline: none;
+  border-color: #9e6532;
+  box-shadow: 0 0 0 2px rgba(158, 101, 50, 0.18);
+}
+
+.pdf-ocr-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(74, 58, 40, 0.045);
+  border: 1px solid rgba(74, 58, 40, 0.1);
+  cursor: pointer;
+}
+
+.pdf-ocr-check input {
+  margin-top: 2px;
+  accent-color: #9e6532;
+}
+
+.pdf-ocr-check strong {
+  display: block;
+  font-size: 12.5px;
+  color: #241c15;
+}
+
+.pdf-ocr-check small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #6b5b49;
+}
+
+.pdf-ocr-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fffdf8;
+  border: 1px solid rgba(74, 58, 40, 0.15);
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 16px;
+}
+
+.pdf-ocr-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pdf-ocr-metric span {
+  font-size: 11.5px;
+  color: #7c6b58;
+}
+
+.pdf-ocr-metric strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: #241c15;
+}
+
+.pdf-ocr-metric small {
+  font-size: 11px;
+  color: #8a7865;
+}
+
+.pdf-ocr-progress {
+  padding: 14px;
+  border-radius: 12px;
+  background: #fffdf8;
+  border: 1px solid rgba(158, 101, 50, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pdf-ocr-progress p {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #241c15;
+}
+
+.pdf-ocr-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #9e6532;
+}
+
+.pdf-ocr-progress small {
+  font-size: 12px;
+  color: #6b5b49;
+}
+
+.pdf-ocr-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.pdf-ocr-banner.info {
+  background: rgba(158, 101, 50, 0.09);
+  border: 1px solid rgba(158, 101, 50, 0.22);
+  color: #5b3b1d;
+}
+
+.pdf-ocr-banner.success {
+  background: rgba(58, 114, 72, 0.1);
+  border: 1px solid rgba(58, 114, 72, 0.26);
+  color: #264c30;
+}
+
+.pdf-ocr-banner.error {
+  background: rgba(176, 56, 46, 0.09);
+  border: 1px solid rgba(176, 56, 46, 0.25);
+  color: #8a2720;
+}
+
+.pdf-ocr-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.pdf-ocr-actions .btn {
+  font-size: 13px;
+}
+
+@media (max-width: 520px) {
+  .pdf-ocr-scopes {
+    grid-template-columns: 1fr;
+  }
+  .pdf-ocr-card {
+    grid-template-columns: 1fr;
+  }
+}

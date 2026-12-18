@@ -1,3 +1,5 @@
+import type { LogicalPageSpec } from '../../../shared/pdfLayout'
+import type { PdfPageLink } from './pdf/textNormalize'
 import type { NoteRun, NoteBlock } from './noteMarkdown.ts'
 import { inlineImageFootnotes } from './imageFootnotes.ts'
 import { getLocale, t } from '../i18n/runtime.ts'
@@ -68,6 +70,8 @@ export interface Word {
   /** trailing space belongs to the word (for copy/paste) */
   space: boolean
   size: number
+  /** Fixed-layout PDF word whose width `w` is authoritative and scaled via CSS scaleX rather than browser measureText. */
+  fixedWidth?: boolean
 }
 
 export interface NoteDecoration {
@@ -131,6 +135,12 @@ export interface Page {
   blank?: boolean
   label: string
   special?: 'title' | 'blank'
+  /** True for fixed-layout PDF pages rendered directly onto the leaf canvas (origin = 0,0). */
+  fixedLayout?: boolean
+  /** Logical PDF page specification when `fixedLayout` is true. */
+  pdfSpec?: LogicalPageSpec
+  /** Internal & external clickable links extracted from the PDF page. */
+  pdfLinks?: PdfPageLink[]
 }
 
 export interface Paginated {
@@ -142,6 +152,14 @@ export interface Paginated {
   chapterFirstPage: number[]
   /** page index for block (chapter, block) */
   pageForOffset(chapter: number, offset: number): number
+  /** True for fixed-layout PDF original view (disables reflow font/note relayout). */
+  fixedLayout?: boolean
+  /** Right-to-left binding (古籍 / 台港直排 / 日文右开本). */
+  rtl?: boolean
+  /** Single-sheet desktop showcase (e.g. 16:9 landscape PDF slide decks). */
+  desktopSingleSheet?: boolean
+  /** Custom paper show-through intensity for BookModel leaves. */
+  showThrough?: number
 }
 
 interface ChapterLayout { noteSignature: string; pages: Page[] }
@@ -294,6 +312,10 @@ function styleFor(kind: BlockKind, b: Block, cfg: LayoutConfig, prevKind: BlockK
       return { size: fs, align: b.align ?? 'left', before: 0, after: 4, indentFirst: 0, leftPad: fs * 1.6, rightPad: 0, lineH: lh }
     case 'pre':
       return { size: fs * 0.82, align: 'left', before: 8, after: 8, indentFirst: 0, leftPad: 0, rightPad: 0, lineH: lh * 0.9 }
+    case 'math':
+      return { size: fs * 1.02, italic: true, align: 'center', before: 14, after: 14, indentFirst: 0, leftPad: fs * 0.8, rightPad: fs * 0.8, lineH: lh * 1.05 }
+    case 'table':
+      return { size: fs * 0.84, align: 'left', before: 12, after: 12, indentFirst: 0, leftPad: 0, rightPad: 0, lineH: fs * 1.38 }
     default: {
       if (prevKind === 'img' && b.text.length < 90 && b.align !== 'left') {
         return { size: fs * 0.8, align: 'center', before: 0, after: 14, indentFirst: 0, leftPad: fs * 1.2, rightPad: fs * 1.2, lineH: lh * 0.92 }
@@ -934,6 +956,108 @@ export async function paginate(
         continue
       }
 
+      if (b.kind === 'table' && b.table && (b.table.headers.length > 0 || b.table.rows.length > 0)) {
+        const allRows = [b.table.headers, ...b.table.rows].filter((r) => r.length > 0)
+        const colCount = Math.max(1, ...allRows.map((r) => r.length))
+        const tblStyle = styleFor('table', b, cfg, prevKind, firstInChapter, cjkRatio(b.text) >= 0.2)
+        const cellW = contentW / colCount
+        const stacked = cellW < tblStyle.size * 2.8
+        const tableLines: LaidLine[] = []
+        let rowOffset = b.start
+
+        for (let rIdx = 0; rIdx < allRows.length; rIdx++) {
+          const rowCells = allRows[rIdx]!
+          const isHeader = rIdx === 0 && b.table.headers.length > 0
+          if (stacked) {
+            for (let cIdx = 0; cIdx < rowCells.length; cIdx++) {
+              const cellText = rowCells[cIdx] ?? ''
+              const cellBlock: Block = {
+                kind: 'p',
+                text: cellText,
+                start: rowOffset,
+                runs: [{ text: cellText, ...(isHeader ? { bold: true } : {}) }],
+              }
+              const cellSt: BlockStyle = { ...tblStyle, leftPad: 6, rightPad: 6 }
+              const cellTokens = tokenize(cellBlock, cellSt, cfg, Math.max(tblStyle.size, contentW - 12), cjkRatio(cellText) >= 0.2)
+              const cellLaid = breakLines(cellTokens, cellSt, contentW, cfg)
+              const safeLaid = cellLaid.length ? cellLaid : [{ words: [], h: tblStyle.lineH, baseline: tblStyle.lineH * 0.78, gap: 0 }]
+              safeLaid.forEach((line, li) => {
+                tableLines.push({
+                  ...line,
+                  noteDecoration: {
+                    cells: [{ x: 0, w: contentW }],
+                    tableTop: li === 0,
+                    tableBottom: li === safeLaid.length - 1,
+                    ...(isHeader ? { background: { x: 0, w: contentW } } : {}),
+                  },
+                })
+              })
+              rowOffset += cellText.length + (cIdx < rowCells.length - 1 ? 3 : 1)
+            }
+          } else {
+            const perCol: LaidLine[][] = []
+            for (let cIdx = 0; cIdx < colCount; cIdx++) {
+              const cellText = rowCells[cIdx] ?? ''
+              const cellBlock: Block = {
+                kind: 'p',
+                text: cellText,
+                start: rowOffset,
+                runs: [{ text: cellText, ...(isHeader ? { bold: true } : {}) }],
+              }
+              const cellSt: BlockStyle = {
+                ...tblStyle,
+                leftPad: cIdx * cellW + 5,
+                rightPad: contentW - (cIdx + 1) * cellW + 5,
+              }
+              const cellTokens = tokenize(cellBlock, cellSt, cfg, Math.max(tblStyle.size, cellW - 10), cjkRatio(cellText) >= 0.2)
+              const cellLaid = breakLines(cellTokens, cellSt, contentW, cfg)
+              perCol.push(cellLaid.length ? cellLaid : [{ words: [], h: tblStyle.lineH, baseline: tblStyle.lineH * 0.78, gap: 0 }])
+              rowOffset += cellText.length + (cIdx < rowCells.length - 1 ? 3 : 1)
+            }
+            const rowH = Math.max(...perCol.map((ls) => ls.length))
+            const cellBoxes = Array.from({ length: colCount }, (_, cIdx) => ({ x: cIdx * cellW, w: cellW }))
+            for (let li = 0; li < rowH; li++) {
+              tableLines.push({
+                words: perCol.flatMap((ls) => ls[li]?.words ?? []),
+                h: tblStyle.lineH,
+                baseline: perCol[0]?.[0]?.baseline ?? tblStyle.lineH * 0.78,
+                gap: 0,
+                noteDecoration: {
+                  cells: cellBoxes,
+                  tableTop: li === 0,
+                  tableBottom: li === rowH - 1,
+                  ...(isHeader ? { background: { x: 0, w: contentW } } : {}),
+                },
+              })
+            }
+          }
+        }
+
+        let tli = 0
+        let tBefore = cursor === 0 ? 0 : tblStyle.before
+        while (tli < tableLines.length) {
+          const p = page as unknown as Page
+          const room = contentH - cursor - tBefore
+          const line = tableLines[tli]!
+          if (room < line.h && (p.lines.length > 0 || p.images.length > 0 || p.notes?.length)) {
+            newPage(ci, line.words.find((w) => w.s >= 0)?.s ?? b.start, false)
+            tBefore = 0
+            continue
+          }
+          cursor += tBefore
+          tBefore = 0
+          p.lines.push({ y: cursor, h: line.h, baseline: line.baseline, words: line.words, noteDecoration: line.noteDecoration })
+          cursor += line.h
+          const lastW = line.words.filter((w) => w.e >= 0).pop()
+          if (lastW) p.end = lastW.e
+          tli++
+        }
+        cursor += tblStyle.after
+        prevKind = 'table'
+        firstInChapter = false
+        continue
+      }
+
       const cjk = cjkRatio(b.text) >= 0.2
       const st = styleFor(b.kind, b, cfg, prevKind, firstInChapter, cjk)
       const isQuote = isSourceQuote(b)
@@ -946,6 +1070,9 @@ export async function paginate(
       }
       const quoteX = Math.max(0, st.leftPad - cfg.fontSize * 0.65)
       const quoteDecoration = isQuote ? { x: quoteX, w: Math.min(contentW, contentW - st.rightPad + cfg.fontSize * 0.45) - quoteX } : undefined
+      const mathDecoration: NoteDecoration | undefined = b.kind === 'math'
+        ? { background: { x: Math.max(0, st.leftPad - cfg.fontSize * 0.4), w: Math.min(contentW, contentW - st.leftPad - st.rightPad + cfg.fontSize * 0.8) } }
+        : undefined
       const tokens = tokenize(b, st, cfg, contentW - st.leftPad - st.rightPad, cjk, imageSizes)
       if (!tokens.length) continue
       const lines = breakLines(tokens, st, contentW, cfg, b.marker)
@@ -1011,7 +1138,15 @@ export async function paginate(
         before = 0
         for (let k = 0; k < fit; k++) {
           const l = lines[li + k]
-          p.lines.push({ y: cursor, h: l.h, baseline: l.baseline, words: l.words, quoteDecoration, tone: b.literary ? b.literary.role === 'attribution' ? 'attribution' : 'literary' : undefined })
+          p.lines.push({
+            y: cursor,
+            h: l.h,
+            baseline: l.baseline,
+            words: l.words,
+            quoteDecoration,
+            ...(mathDecoration ? { noteDecoration: mathDecoration } : {}),
+            tone: b.literary ? b.literary.role === 'attribution' ? 'attribution' : 'literary' : undefined,
+          })
           cursor += l.h
         }
         const lastWord = lines[li + fit - 1].words.filter((w) => w.e >= 0).pop()

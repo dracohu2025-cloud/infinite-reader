@@ -26,6 +26,9 @@ type OwnedBookRow = {
   chapter_count: number;
   chunk_count: number;
   indexed_chunks: number;
+  format?: string | null;
+  page_count?: number | null;
+  pdf_profile?: string | null;
 };
 
 const chunk = (r: ChunkRow, bookId: string, bookTitle: string): RetrievedChunk => ({
@@ -36,7 +39,7 @@ const result = (data: unknown) => ({ output: [{ type: "text" as const, text: JSO
 
 async function resolveOwnedBook(env: Env, userId: string, bookId: string): Promise<OwnedBookRow | null> {
   return env.DB.prepare(
-    `SELECT id, title, author, description, language, status, chapter_count, chunk_count, indexed_chunks
+    `SELECT id, title, author, description, language, status, chapter_count, chunk_count, indexed_chunks, format, page_count, pdf_profile
      FROM books WHERE id = ?1 AND user_id = ?2 AND status != 'deleting'`,
   )
     .bind(bookId, userId)
@@ -69,7 +72,7 @@ export function readingTools(host: ReaderToolsHost): Extension {
       execute: async ({ query }, _api, context) => {
         const op = await host.beforeTool("list_shelf_books"); context.abortSignal?.throwIfAborted();
         const rows = await host.env.DB.prepare(
-          `SELECT id, title, author, description, language, status, chapter_count, chunk_count, indexed_chunks
+          `SELECT id, title, author, description, language, status, chapter_count, chunk_count, indexed_chunks, format, page_count, pdf_profile
            FROM books WHERE user_id = ?1 AND status != 'deleting' ORDER BY updated_at DESC LIMIT 100`,
         )
           .bind(op.userId)
@@ -90,6 +93,9 @@ export function readingTools(host: ReaderToolsHost): Extension {
             language: b.language,
             status: b.status,
             chapterCount: b.chapter_count,
+            format: b.format === "pdf" ? "pdf" : "epub",
+            ...(b.page_count ? { pageCount: b.page_count } : {}),
+            ...(b.pdf_profile ? { pdfProfile: b.pdf_profile } : {}),
             searchable: b.status === "ready" && b.indexed_chunks > 0,
             readable: b.chunk_count > 0,
             isCurrentBook: b.id === op.bookId,

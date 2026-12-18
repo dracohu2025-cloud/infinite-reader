@@ -97,6 +97,15 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
         st().setPopover(null)
         setFootnote({ note, anchor })
       },
+      onPdfLinkClick(link) {
+        st().finishNoteEditing(false)
+        st().setPopover(null)
+        if (link.targetPdfPage) {
+          st().jumpToPdfPage(link.targetPdfPage)
+        } else if (link.url && window.confirm(st().current ? `${link.url}` : link.url)) {
+          window.open(link.url, '_blank', 'noopener,noreferrer')
+        }
+      },
       onSelection(sel) {
         if (!sel) {
           if (st().popover) st().setPopover(null)

@@ -2,7 +2,8 @@ import type { SlidesResult, SlidesState } from '../../../shared/slides';
 import { HttpError } from '../lib/util';
 import { requireCredits } from '../lib/billing';
 import { createCostMeter } from '../lib/costMeter';
-import { slidesSource } from './source';
+import { slidesSource, slidesSourceFromCanonical } from './source';
+import { requireCanonicalDoc } from '../pipeline/source';
 import { generateSlideContent, parseSlides, parseSummary } from './generate';
 export const STALE_AFTER = 10 * 60_000;
 export interface SlidesMessage { type: 'slides'; bookId: string; userId: string; target: string; operationId: string; attemptId: string; part: number }
@@ -29,7 +30,7 @@ export async function deleteSlides(bucket: R2Bucket, user: string, book: string)
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
 }
-const activeBook = (env: Env, job: SlidesJob) => env.DB.prepare("SELECT file_key FROM books WHERE id = ? AND user_id = ? AND status != 'deleting'").bind(job.book_id, job.user_id).first<{ file_key: string }>();
+const activeBook = (env: Env, job: SlidesJob) => env.DB.prepare("SELECT id, user_id, file_key, format, text_doc_key, ocr_doc_key FROM books WHERE id = ? AND user_id = ? AND status != 'deleting'").bind(job.book_id, job.user_id).first<{ id: string; user_id: string; file_key: string; format: string | null; text_doc_key: string | null; ocr_doc_key: string | null }>();
 async function save(env: Env, job: SlidesJob, name: string, value: unknown) {
   await env.BOOKS.put(key(job, name), JSON.stringify(value), { httpMetadata: { contentType: 'application/json' } });
   if (!await activeBook(env, job)) { await deleteSlides(env.BOOKS, job.user_id, job.book_id); throw new HttpError(404, 'not_found', 'Book not found'); }
@@ -42,10 +43,16 @@ async function process(env: Env, job: SlidesJob, message: SlidesMessage) {
   const book = await activeBook(env, job);
   if (!book) return;
   if (!job.total_parts) {
-    const file = await env.BOOKS.get(book.file_key);
-    if (!file) throw new HttpError(404, 'slides_source_missing', 'Book source missing');
-    if (file.size > 50 * 1024 * 1024) throw new HttpError(413, 'slides_too_large', 'Book file too large');
-    const source = slidesSource(new Uint8Array(await file.arrayBuffer()), job.target);
+    let source: { title: string; parts: string[] };
+    if (book.format === 'pdf') {
+      const doc = await requireCanonicalDoc(env, book);
+      source = slidesSourceFromCanonical(doc, job.target);
+    } else {
+      const file = await env.BOOKS.get(book.file_key);
+      if (!file) throw new HttpError(404, 'slides_source_missing', 'Book source missing');
+      if (file.size > 50 * 1024 * 1024) throw new HttpError(413, 'slides_too_large', 'Book file too large');
+      source = slidesSource(new Uint8Array(await file.arrayBuffer()), job.target);
+    }
     await save(env, job, 'source', source);
     // Short chapters need one call; long ones use summaries followed by a synthesis call.
     await env.DB.prepare("UPDATE chapter_slides SET total_parts = ?, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND total_parts = 0 AND status = 'running'")

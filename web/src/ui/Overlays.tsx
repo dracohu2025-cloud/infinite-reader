@@ -142,9 +142,11 @@ export function DropZone() {
       e.preventDefault()
       depth = 0
       setOver(false)
-      const f = [...(e.dataTransfer?.files ?? [])].find((x) => /\.epub$/i.test(x.name) || x.type === 'application/epub+zip')
+      const f = [...(e.dataTransfer?.files ?? [])].find(
+        (x) => /\.(?:epub|pdf)$/i.test(x.name) || x.type === 'application/epub+zip' || x.type === 'application/pdf',
+      )
       if (f) void openBlob(f, f.name)
-      else useReader.getState().say(t("That is not an EPUB file"))
+      else useReader.getState().say(t("Please drop an EPUB or PDF file"))
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragover', over_)
@@ -161,7 +163,7 @@ export function DropZone() {
     <div className={'dropzone' + (over ? ' on' : '')}>
       <div className="inner">
         <Icon.upload size={34} />
-        <b>{canAdd ? t("Drop your EPUB on the desk") : t("Sign in to add a book.")}</b>
+        <b>{canAdd ? t("Drop your EPUB or PDF on the desk") : t("Sign in to add a book.")}</b>
       </div>
     </div>
   )

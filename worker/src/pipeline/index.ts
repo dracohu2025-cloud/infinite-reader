@@ -1,7 +1,10 @@
+import { canonicalChapterPlainText } from '../../../shared/canonicalDoc';
 import { createCostMeter, unmeteredEnv } from '../lib/costMeter';
 import { canEmbedBooks } from '../lib/billing';
 import { chunkText } from "./chunk";
 import { parseEpub } from "./epub";
+import { parsePdfFromR2 } from "./pdf";
+import { deleteBookDerivedObjects } from "./source";
 import { newId, now } from "../lib/util";
 import { startAiCall, type AiUsageContext } from "../lib/aiUsage";
 
@@ -69,13 +72,16 @@ async function activeBook(env: Env, bookId: string) {
 }
 
 async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<IndexMessage[]> {
-  const book = await env.DB.prepare("SELECT id, user_id, file_key, title, filename FROM books WHERE id = ?1 AND status != 'deleting'")
+  const book = await env.DB.prepare("SELECT id, user_id, file_key, format, size_bytes, title, filename FROM books WHERE id = ?1 AND status != 'deleting'")
     .bind(bookId)
-    .first<{ id: string; user_id: string; file_key: string; title: string; filename: string | null }>();
+    .first<{ id: string; user_id: string; file_key: string; format: string | null; size_bytes: number; title: string; filename: string | null }>();
   if (!book) {
     if (fileKey) await env.BOOKS.delete(`${fileKey}.cover`);
     await deleteBookIndex(env, bookId);
     return [];
+  }
+  if (book.format === "pdf") {
+    return parsePdfBook(env, book);
   }
   try {
     await setStatus(env, bookId, "parsing");
@@ -152,6 +158,108 @@ async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<In
     // A deletion can race parsing after its initial ownership check.
     if (!await activeBook(env, bookId)) {
       await env.BOOKS.delete(`${book.file_key}.cover`);
+      await deleteBookIndex(env, bookId);
+    }
+  }
+}
+
+async function parsePdfBook(
+  env: Env,
+  book: { id: string; user_id: string; file_key: string; size_bytes: number; title: string; filename: string | null },
+): Promise<IndexMessage[]> {
+  const bookId = book.id;
+  try {
+    await setStatus(env, bookId, "parsing");
+    const parsed = await parsePdfFromR2(env.BOOKS, book.file_key, book.size_bytes);
+    await deleteBookIndex(env, bookId);
+
+    let textDocKey: string | null = null;
+    const rows: unknown[][] = [];
+    let ordinal = 0;
+
+    if (parsed.doc && parsed.doc.chapters.length > 0) {
+      textDocKey = `users/${book.user_id}/books/${bookId}/doc/text-layer.v1.json`;
+      await env.BOOKS.put(textDocKey, JSON.stringify(parsed.doc), {
+        httpMetadata: { contentType: "application/json; charset=utf-8" },
+      });
+      for (const ch of parsed.doc.chapters) {
+        const plain = canonicalChapterPlainText(ch);
+        if (!plain) continue;
+        for (const c of chunkText(plain)) {
+          rows.push([`${bookId}:${ordinal}`, bookId, ordinal, ch.index, ch.title, ch.href, c.start, c.end, c.text]);
+          ordinal++;
+        }
+      }
+    }
+
+    const stmts: D1PreparedStatement[] = [];
+    for (let i = 0; i < rows.length; i += INSERT_ROWS) {
+      const part = rows.slice(i, i + INSERT_ROWS);
+      stmts.push(
+        env.DB.prepare(
+          `INSERT INTO chunks (id, book_id, ordinal, chapter_index, chapter_title, chapter_href, char_start, char_end, text) VALUES ${part
+            .map(() => "(?,?,?,?,?,?,?,?,?)")
+            .join(",")}`,
+        ).bind(...part.flat()),
+      );
+    }
+    for (let i = 0; i < stmts.length; i += STATEMENTS_PER_BATCH) {
+      await env.DB.batch(stmts.slice(i, i + STATEMENTS_PER_BATCH));
+    }
+
+    const shouldEmbed = await canEmbedBooks(env, book.user_id);
+    const nextStatus = shouldEmbed && rows.length > 0 ? "indexing" : "ready";
+    const tocJson = JSON.stringify(parsed.doc?.toc ?? []);
+    const chapterCount = parsed.doc?.chapters.length ?? 0;
+
+    await env.DB.prepare(
+      `UPDATE books SET status = ?12, error = NULL, title = ?2, author = ?3, language = ?4, description = ?5,
+         toc = ?6, chapter_count = ?7, chunk_count = ?8, indexed_chunks = 0, shelf_indexed_chunks = 0,
+         shelf_sync_attempted_at = NULL, updated_at = ?9, bibliography = ?10, bibliography_attempted_at = ?9,
+         bibliography_error = NULL, page_count = ?11, pdf_profile = ?13, pdf_meta = ?14, text_doc_key = ?15,
+         default_view = ?16 WHERE id = ?1 AND status != 'deleting'`,
+    )
+      .bind(
+        bookId,
+        parsed.title ?? book.title,
+        parsed.author,
+        parsed.language,
+        parsed.description?.slice(0, 2000) ?? null,
+        tocJson,
+        chapterCount,
+        rows.length,
+        now(),
+        JSON.stringify(parsed.bibliography),
+        parsed.pageCount,
+        nextStatus,
+        parsed.profile,
+        JSON.stringify(parsed.meta),
+        textDocKey,
+        parsed.defaultView,
+      )
+      .run();
+
+    if (!shouldEmbed || rows.length === 0) return [];
+    const msgs: IndexMessage[] = [];
+    for (let from = 0; from < rows.length; from += EMBED_BATCH) {
+      msgs.push({ type: "embed", bookId, from, to: Math.min(rows.length, from + EMBED_BATCH) });
+    }
+    return (await activeBook(env, bookId)) ? msgs : [];
+  } catch (error) {
+    // Never leave a valid PDF unreadable in 3D original mode when Worker-side text extraction hits an exotic PDF.
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn(JSON.stringify({ message: "pdf parse fallback to scanned_image", bookId, error: msg.slice(0, 200) }));
+    await env.DB.prepare(
+      `UPDATE books SET status = 'ready', error = NULL, pdf_profile = COALESCE(pdf_profile, 'scanned_image'),
+         updated_at = ?2 WHERE id = ?1 AND status != 'deleting'`,
+    )
+      .bind(bookId, now())
+      .run();
+    return [];
+  } finally {
+    if (!(await activeBook(env, bookId))) {
+      await env.BOOKS.delete(`${book.file_key}.cover`);
+      await deleteBookDerivedObjects(env.BOOKS, book.user_id, bookId);
       await deleteBookIndex(env, bookId);
     }
   }
@@ -352,10 +460,16 @@ export async function handleIndexMessage(env: Env, msg: IndexMessage): Promise<I
 
 /** Metadata-only backfill: no chunks, vectors, marks, display fields or reading status are changed. */
 async function extractStoredBibliography(env: Env, bookId: string) {
-  const book = await env.DB.prepare("SELECT file_key FROM books WHERE id = ? AND status = 'ready' AND bibliography IS NULL")
-    .bind(bookId).first<{ file_key: string }>();
+  const book = await env.DB.prepare("SELECT file_key, format, size_bytes FROM books WHERE id = ? AND status = 'ready' AND bibliography IS NULL")
+    .bind(bookId).first<{ file_key: string; format: string | null; size_bytes: number }>();
   if (!book) return;
   try {
+    if (book.format === 'pdf') {
+      const { bibliography } = await parsePdfFromR2(env.BOOKS, book.file_key, book.size_bytes);
+      await env.DB.prepare("UPDATE books SET bibliography = ?, bibliography_error = NULL WHERE id = ? AND status = 'ready' AND bibliography IS NULL")
+        .bind(JSON.stringify(bibliography), bookId).run();
+      return;
+    }
     const file = await env.BOOKS.get(book.file_key);
     if (!file) throw new Error('file_missing');
     const { bibliography } = parseEpub(new Uint8Array(await file.arrayBuffer()), { skipCover: true });

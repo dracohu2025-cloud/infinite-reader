@@ -1,3 +1,4 @@
+import { canonicalChapterPlainText, type CanonicalDocV1 } from '../../../shared/canonicalDoc';
 import { inferFlatTocLevels } from '../../../shared/tocHierarchy';
 import { decodeEntities, htmlToText, parseEpub, type ParsedChapter } from '../pipeline/epub';
 import { HttpError } from '../lib/util';
@@ -42,6 +43,36 @@ export function mindmapSource(bytes: Uint8Array, target: string) {
   const text = parts.join('\n\n').trim();
   if (text.length < 30) throw new HttpError(422, 'mindmap_empty', '该目录没有足够的正文可生成思维导图。');
   // Fail before billing instead of silently summarizing only the beginning of a long chapter.
+  if (text.length > 100_000) throw new HttpError(422, 'mindmap_too_long', '本章内容较长，请先为其下各节生成思维导图。');
+  return { title: item.title, text };
+}
+
+/** Resolve chapter text from a PDF CanonicalDocV1 (text-layer or OCR) by TOC href. */
+export function mindmapSourceFromCanonical(doc: CanonicalDocV1, target: string) {
+  const entries: Array<{ href: string; title: string; chapter: number; level: number; block?: number }> = doc.toc.length
+    ? doc.toc
+    : doc.chapters.map(c => ({ href: c.href, title: c.title, chapter: c.index, level: 0 }));
+  const toc = inferFlatTocLevels(entries);
+  const index = toc.findIndex(t => t.href === target);
+  if (index < 0) throw new HttpError(422, 'mindmap_target', '该目录不在原书中，请重新打开书籍。');
+  const item = toc[index]!;
+  const startCh = Math.max(0, item.chapter);
+  const startBlock = item.block ?? 0;
+  const next = toc.slice(index + 1).find(t => t.level <= item.level && t.href !== item.href);
+  const endCh = next ? next.chapter : doc.chapters.length;
+  const endBlock = next?.block ?? 0;
+
+  const parts: string[] = [];
+  for (let i = startCh; i <= endCh && i < doc.chapters.length; i++) {
+    const ch = doc.chapters[i]!;
+    if (i === endCh && endBlock === 0) break;
+    const from = i === startCh ? startBlock : 0;
+    const to = i === endCh ? endBlock : ch.blocks.length;
+    if (to <= from) continue;
+    parts.push(canonicalChapterPlainText({ ...ch, blocks: ch.blocks.slice(from, to) }));
+  }
+  const text = parts.join('\n\n').trim();
+  if (text.length < 30) throw new HttpError(422, 'mindmap_empty', '该目录没有足够的正文可生成思维导图。');
   if (text.length > 100_000) throw new HttpError(422, 'mindmap_too_long', '本章内容较长，请先为其下各节生成思维导图。');
   return { title: item.title, text };
 }

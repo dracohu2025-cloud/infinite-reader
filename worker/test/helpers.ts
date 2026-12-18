@@ -158,10 +158,97 @@ export class Client {
 }
 
 export async function resetDb() {
-  const tables = ["invoice_payments", "stripe_events", "credit_ledger", "credit_grants", "subscriptions", "billing_customers", "cost_events", "terms_acceptances", "ai_usage", "chat_messages", "notes", "annotations", "chunks", "books", "login_codes", "sessions", "rate_limits", "users"];
+  const tables = ["pdf_ocr_jobs", "invoice_payments", "stripe_events", "credit_ledger", "credit_grants", "subscriptions", "billing_customers", "cost_events", "terms_acceptances", "ai_usage", "chat_messages", "notes", "annotations", "chunks", "books", "login_codes", "sessions", "rate_limits", "users"];
   for (const t of tables) await baseEnv.DB.prepare(`DELETE FROM ${t}`).run();
   const list = await baseEnv.BOOKS.list();
   for (const o of list.objects) await baseEnv.BOOKS.delete(o.key);
+}
+
+/** Build a valid minimal multi-page PDF 1.4 binary in pure JS (no external deps) for testing. */
+export function buildPdf(opts: {
+  title?: string;
+  author?: string;
+  pages?: Array<{ width?: number; height?: number; lines?: Array<{ text: string; size?: number; x?: number; y?: number; invisible?: boolean }> }>;
+  r2l?: boolean;
+} = {}): Uint8Array {
+  const pages = opts.pages ?? [
+    {
+      width: 595,
+      height: 842,
+      lines: [
+        { text: "Chapter 1 Maritime Routes", size: 18, x: 72, y: 760 },
+        { text: "Ships crossed the eastern ocean carrying tea, porcelain, and silver across seasonal monsoon winds.", size: 11, x: 72, y: 720 },
+        { text: "Archival ledgers from Canton and Nagasaki preserve detailed port manifests and navigation notes.", size: 11, x: 72, y: 700 },
+      ],
+    },
+    {
+      width: 595,
+      height: 842,
+      lines: [
+        { text: "Chapter 2 Coastal Harbors", size: 18, x: 72, y: 760 },
+        { text: "Merchants anchored at sheltered harbors to wait for favorable currents before continuing south.", size: 11, x: 72, y: 720 },
+        { text: "ISBN 978-0-306-40615-7 published in the archival edition.", size: 11, x: 72, y: 700 },
+      ],
+    },
+  ];
+
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const objects: string[] = [];
+  const addObj = (body: string) => {
+    objects.push(body);
+    return objects.length;
+  };
+
+  // 1: Catalog, 2: Pages, 3: Helvetica Font, 4: Info
+  const catalogId = addObj("");
+  const pagesId = addObj("");
+  const fontId = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const infoParts: string[] = [];
+  if (opts.title) infoParts.push(`/Title (${esc(opts.title)})`);
+  if (opts.author) infoParts.push(`/Author (${esc(opts.author)})`);
+  const infoId = addObj(`<< ${infoParts.join(" ")} >>`);
+
+  const pageIds: number[] = [];
+  for (const p of pages) {
+    const w = p.width ?? 595;
+    const h = p.height ?? 842;
+    const ops: string[] = [];
+    for (const line of p.lines ?? []) {
+      const size = line.size ?? 11;
+      const x = line.x ?? 72;
+      const y = line.y ?? 720;
+      ops.push("BT");
+      if (line.invisible) ops.push("3 Tr");
+      ops.push(`/F1 ${size} Tf`);
+      ops.push(`1 0 0 1 ${x} ${y} Tm`);
+      ops.push(`(${esc(line.text)}) Tj`);
+      ops.push("ET");
+    }
+    const stream = ops.join("\n");
+    const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    const pageId = addObj(
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+    );
+    pageIds.push(pageId);
+  }
+
+  const viewerPrefs = opts.r2l ? " /ViewerPreferences << /Direction /R2L >>" : "";
+  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R${viewerPrefs} >>`;
+  objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
+
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+  }
+  const xrefPos = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    out += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R /Info ${infoId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return new TextEncoder().encode(out);
 }
 
 export async function setupReaderAgent(extra: Record<string, unknown> = {}) {

@@ -6,8 +6,30 @@ const SEARCH_PRICING_VERSION = '2026-11-12';
 const DEEPSEEK_SEARCH_PRICING_VERSION = '2026-11-14';
 const DEEPSEEK_SEARCH_USD_PER_REQUEST = .75 / 1000;
 const CERAMIC_USD_PER_REQUEST = .25 / 1000;
+const DEEPSEEK_OCR_USD_PER_PAGE = .225 / 1000;
+const MISTRAL_OCR3_USD_PER_PAGE = 2 / 1000;
+const MISTRAL_OCR4_USD_PER_PAGE = 4 / 1000;
 const CREDIT_PURCHASE_FEE = .05;
+
+/** Deterministic peak USD cost per billed OCR page for supported providers/models. */
+export function ocrPeakUsdPerPage(provider: string, model: string): number | null {
+  const m = model.toLowerCase();
+  if (provider === 'deepseek') {
+    if (m.startsWith('deepseek-ocr')) return DEEPSEEK_OCR_USD_PER_PAGE;
+    return null;
+  }
+  if (provider === 'mistral') {
+    // `mistral-ocr-latest` points to OCR 4.1 ($4/1k); pinned OCR 3 snapshots (e.g. mistral-ocr-2512) are $2/1k.
+    if (m === 'mistral-ocr-latest' || m.includes('ocr-4') || m.includes('ocr-26')) return MISTRAL_OCR4_USD_PER_PAGE;
+    if (m.startsWith('mistral-ocr')) return MISTRAL_OCR3_USD_PER_PAGE;
+    return null;
+  }
+  return null;
+}
+
 export const SOURCES = [
+  { label: 'DeepSeek OCR', url: 'https://api-docs.deepseek.com/api/create-ocr/' },
+  { label: 'Mistral OCR', url: 'https://docs.mistral.ai/capabilities/OCR/' },
   { label: 'DeepSeek Search', url: 'https://api-docs.deepseek.com/guides/search/' },
   { label: 'Cloudflare Web Search', url: 'https://developers.cloudflare.com/web-search/providers/' },
   { label: 'AI Gateway Unified Billing', url: 'https://developers.cloudflare.com/ai-gateway/features/unified-billing/' },
@@ -19,7 +41,7 @@ export const SOURCES = [
   { label: 'D1', url: 'https://developers.cloudflare.com/d1/platform/pricing/' },
   { label: 'R2', url: 'https://developers.cloudflare.com/r2/pricing/' },
 ];
-export const FEATURE_LABELS: Record<string, string> = { text_atlas: '阅读地图', web_search: '外部搜索', chapter_slides: '章节幻灯片', booklist: '提取书单', mindmap: '章节思维导图', highlight_mindmap: '划线思维导图', ask: 'AI 问答', ask_summary: '对话历史摘要', index_embedding: '书籍索引向量化', retrieval_embedding: '检索向量化', atlas_primary: '地图识别', atlas_fallback: '地图识别 · 备用模型' };
+export const FEATURE_LABELS: Record<string, string> = { pdf_ocr: 'PDF OCR 识别', text_atlas: '阅读地图', web_search: '外部搜索', chapter_slides: '章节幻灯片', booklist: '提取书单', mindmap: '章节思维导图', highlight_mindmap: '划线思维导图', ask: 'AI 问答', ask_summary: '对话历史摘要', index_embedding: '书籍索引向量化', retrieval_embedding: '检索向量化', atlas_primary: '地图识别', atlas_fallback: '地图识别 · 备用模型' };
 export interface UsageRow {
   id: string; operation_id: string; book_id: string | null; book_title?: string | null; feature: string; provider: string
   requested_model: string; response_model: string | null; status: string; started_at: number
@@ -33,8 +55,22 @@ export function priceAi(r: UsageRow): CostItem {
     bookId: r.book_id, bookTitle: r.book_title ?? null, startedAt: r.started_at, status: r.status, model: r.response_model ?? r.requested_model,
     usd: null, lowUsd: null, basis: 'unavailable', reason: '用量或模型单价不可用；不按零计费', parts: [],
     tokens: { input: r.input_tokens, output: r.output_tokens, cached: r.cached_input_tokens } };
-  let raw: { neurons?: number; search_requests?: number; search_attempts?: number; search_billable_requests?: number } = {};
+  let raw: { neurons?: number; search_requests?: number; search_attempts?: number; search_billable_requests?: number; ocr_billed_pages?: number } = {};
   try { raw = JSON.parse(r.raw_usage ?? '{}') ?? {}; } catch { /* unknown */ }
+  if (r.feature === 'pdf_ocr') {
+    if (r.status === 'started') { item.reason = '调用进行中或用量尚未落库'; return item; }
+    const rate = ocrPeakUsdPerPage(r.provider, item.model ?? r.requested_model);
+    if (rate === null || !valid(raw.ocr_billed_pages) || r.status !== 'succeeded') {
+      item.reason = '未确认 OCR 计费页数或单价；失败与异常调用不按零猜测';
+      return item;
+    }
+    const usd = raw.ocr_billed_pages * rate;
+    item.usd = item.lowUsd = usd;
+    item.basis = 'reported';
+    item.parts = [{ label: 'PDF OCR 识别页数', quantity: raw.ocr_billed_pages, unit: `页 × $${Number((rate * 1000).toFixed(3))} / 千页`, usd }];
+    item.reason = '按 OCR 供应商返回的处理页数 × 公开单价计算';
+    return item;
+  }
   if (r.feature === 'web_search') {
     if (r.provider === 'deepseek' && r.requested_model === 'deepseek-search') {
       const billed = raw.search_billable_requests === 0 || raw.search_billable_requests === 1 ? raw.search_billable_requests : null;
@@ -123,8 +159,14 @@ export function priceAi(r: UsageRow): CostItem {
  */
 export function billablePeakUsd(r: UsageRow): number | null {
   if (r.status === 'started' || r.feature === 'index_embedding') return null;
-  let raw: { neurons?: number; search_requests?: number; search_billable_requests?: number } = {};
+  let raw: { neurons?: number; search_requests?: number; search_billable_requests?: number; ocr_billed_pages?: number } = {};
   try { raw = JSON.parse(r.raw_usage ?? '{}') ?? {}; } catch { /* unknown */ }
+
+  if (r.feature === 'pdf_ocr') {
+    if (r.status !== 'succeeded' || !valid(raw.ocr_billed_pages)) return null;
+    const rate = ocrPeakUsdPerPage(r.provider, r.response_model ?? r.requested_model);
+    return rate === null ? null : raw.ocr_billed_pages * rate;
+  }
 
   if (r.feature === 'web_search') {
     if (r.provider === 'deepseek' && r.requested_model === 'deepseek-search') {

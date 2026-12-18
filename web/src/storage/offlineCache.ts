@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import type { CanonicalDocV1 } from '../../../shared/canonicalDoc.ts'
 import type { Annotation } from '../book/annotations.ts'
 import type { BookMeta } from '../book/types.ts'
 
@@ -68,6 +69,24 @@ interface ProgressRecord extends PendingProgress {
   userId: string
 }
 
+interface DocRecord {
+  key: string
+  userId: string
+  bookId: string
+  doc: CanonicalDocV1
+  savedAt: number
+}
+
+interface DocAssetRecord {
+  key: string
+  bookKey: string
+  userId: string
+  bookId: string
+  assetId: string
+  blob: Blob
+  savedAt: number
+}
+
 interface OfflineCacheSchema extends DBSchema {
   library: { key: string; value: LibraryRecord; indexes: { byUser: string } }
   libraryMeta: { key: string; value: LibraryMetaRecord }
@@ -76,13 +95,19 @@ interface OfflineCacheSchema extends DBSchema {
   covers: { key: string; value: CoverRecord; indexes: { byUser: string } }
   annotations: { key: string; value: AnnotationsRecord; indexes: { byUser: string } }
   progress: { key: string; value: ProgressRecord; indexes: { byUser: string } }
+  docs: { key: string; value: DocRecord; indexes: { byUser: string } }
+  docAssets: { key: string; value: DocAssetRecord; indexes: { byUser: string; byBook: string } }
 }
 
 const DB_NAME = 'infinite-reader-cloud-cache'
-const DB_VERSION = 1
+const DB_VERSION = 2
 
 function scopedKey(userId: string, bookId: string): string {
   return `${userId}:${bookId}`
+}
+
+function scopedAssetKey(userId: string, bookId: string, assetId: string): string {
+  return `${userId}:${bookId}:${assetId}`
 }
 
 export interface OfflineCacheBackend {
@@ -116,6 +141,15 @@ export interface OfflineCacheBackend {
   putProgress(record: ProgressRecord): Promise<void>
   deleteProgress(key: string): Promise<void>
 
+  getDoc(key: string): Promise<DocRecord | undefined>
+  listDocs(userId: string): Promise<DocRecord[]>
+  putDoc(record: DocRecord): Promise<void>
+  deleteDoc(key: string): Promise<void>
+
+  getDocAsset(key: string): Promise<DocAssetRecord | undefined>
+  putDocAsset(record: DocAssetRecord): Promise<void>
+  deleteDocAssetsForBook(bookKey: string): Promise<void>
+
   clearUser(userId: string): Promise<void>
 }
 
@@ -127,6 +161,8 @@ export class MemoryOfflineCacheBackend implements OfflineCacheBackend {
   private covers = new Map<string, CoverRecord>()
   private annotations = new Map<string, AnnotationsRecord>()
   private progress = new Map<string, ProgressRecord>()
+  private docs = new Map<string, DocRecord>()
+  private docAssets = new Map<string, DocAssetRecord>()
 
   async getLibraryMeta(userId: string) { return this.libraryMeta.get(userId) }
   async putLibraryMeta(record: LibraryMetaRecord) { this.libraryMeta.set(record.userId, record) }
@@ -164,9 +200,20 @@ export class MemoryOfflineCacheBackend implements OfflineCacheBackend {
   async putProgress(record: ProgressRecord) { this.progress.set(record.key, record) }
   async deleteProgress(key: string) { this.progress.delete(key) }
 
+  async getDoc(key: string) { return this.docs.get(key) }
+  async listDocs(userId: string) { return [...this.docs.values()].filter((r) => r.userId === userId) }
+  async putDoc(record: DocRecord) { this.docs.set(record.key, record) }
+  async deleteDoc(key: string) { this.docs.delete(key) }
+
+  async getDocAsset(key: string) { return this.docAssets.get(key) }
+  async putDocAsset(record: DocAssetRecord) { this.docAssets.set(record.key, record) }
+  async deleteDocAssetsForBook(bookKey: string) {
+    for (const [k, v] of this.docAssets) if (v.bookKey === bookKey) this.docAssets.delete(k)
+  }
+
   async clearUser(userId: string) {
     this.libraryMeta.delete(userId)
-    for (const map of [this.library, this.files, this.fileIndex, this.covers, this.annotations, this.progress]) {
+    for (const map of [this.library, this.files, this.fileIndex, this.covers, this.annotations, this.progress, this.docs, this.docAssets]) {
       for (const [k, v] of map) if (v.userId === userId) map.delete(k)
     }
   }
@@ -184,19 +231,42 @@ class IdbOfflineCacheBackend implements OfflineCacheBackend {
     if (!this.dbPromise) {
       this.dbPromise = openDB<OfflineCacheSchema>(this.name, DB_VERSION, {
         upgrade(db) {
-          const lib = db.createObjectStore('library', { keyPath: 'key' })
-          lib.createIndex('byUser', 'userId')
-          db.createObjectStore('libraryMeta', { keyPath: 'userId' })
-          const files = db.createObjectStore('files', { keyPath: 'key' })
-          files.createIndex('byUser', 'userId')
-          const fileIndex = db.createObjectStore('fileIndex', { keyPath: 'key' })
-          fileIndex.createIndex('byUser', 'userId')
-          const covers = db.createObjectStore('covers', { keyPath: 'key' })
-          covers.createIndex('byUser', 'userId')
-          const annotations = db.createObjectStore('annotations', { keyPath: 'key' })
-          annotations.createIndex('byUser', 'userId')
-          const progress = db.createObjectStore('progress', { keyPath: 'key' })
-          progress.createIndex('byUser', 'userId')
+          if (!db.objectStoreNames.contains('library')) {
+            const lib = db.createObjectStore('library', { keyPath: 'key' })
+            lib.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('libraryMeta')) {
+            db.createObjectStore('libraryMeta', { keyPath: 'userId' })
+          }
+          if (!db.objectStoreNames.contains('files')) {
+            const files = db.createObjectStore('files', { keyPath: 'key' })
+            files.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('fileIndex')) {
+            const fileIndex = db.createObjectStore('fileIndex', { keyPath: 'key' })
+            fileIndex.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('covers')) {
+            const covers = db.createObjectStore('covers', { keyPath: 'key' })
+            covers.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('annotations')) {
+            const annotations = db.createObjectStore('annotations', { keyPath: 'key' })
+            annotations.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('progress')) {
+            const progress = db.createObjectStore('progress', { keyPath: 'key' })
+            progress.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('docs')) {
+            const docs = db.createObjectStore('docs', { keyPath: 'key' })
+            docs.createIndex('byUser', 'userId')
+          }
+          if (!db.objectStoreNames.contains('docAssets')) {
+            const docAssets = db.createObjectStore('docAssets', { keyPath: 'key' })
+            docAssets.createIndex('byUser', 'userId')
+            docAssets.createIndex('byBook', 'bookKey')
+          }
         },
       })
     }
@@ -245,9 +315,24 @@ class IdbOfflineCacheBackend implements OfflineCacheBackend {
   async putProgress(record: ProgressRecord) { await (await this.db()).put('progress', record) }
   async deleteProgress(key: string) { await (await this.db()).delete('progress', key) }
 
+  async getDoc(key: string) { return (await this.db()).get('docs', key) }
+  async listDocs(userId: string) { return (await this.db()).getAllFromIndex('docs', 'byUser', userId) }
+  async putDoc(record: DocRecord) { await (await this.db()).put('docs', record) }
+  async deleteDoc(key: string) { await (await this.db()).delete('docs', key) }
+
+  async getDocAsset(key: string) { return (await this.db()).get('docAssets', key) }
+  async putDocAsset(record: DocAssetRecord) { await (await this.db()).put('docAssets', record) }
+  async deleteDocAssetsForBook(bookKey: string) {
+    const db = await this.db()
+    const tx = db.transaction('docAssets', 'readwrite')
+    const keys = await tx.objectStore('docAssets').index('byBook').getAllKeys(bookKey)
+    for (const k of keys) await tx.objectStore('docAssets').delete(k)
+    await tx.done
+  }
+
   async clearUser(userId: string) {
     const db = await this.db()
-    const stores = ['library', 'files', 'fileIndex', 'covers', 'annotations', 'progress'] as const
+    const stores = ['library', 'files', 'fileIndex', 'covers', 'annotations', 'progress', 'docs', 'docAssets'] as const
     const tx = db.transaction([...stores, 'libraryMeta'], 'readwrite')
     await tx.objectStore('libraryMeta').delete(userId)
     for (const storeName of stores) {
@@ -300,11 +385,12 @@ export class CloudOfflineCache {
     const keepIds = new Set(books.map((b) => b.id))
     const pending = new Map((await this.backend.listProgress(userId)).map((p) => [p.bookId, p]))
 
-    const [existingLib, existingFiles, existingCovers, existingAnns] = await Promise.all([
+    const [existingLib, existingFiles, existingCovers, existingAnns, existingDocs] = await Promise.all([
       this.backend.listLibrary(userId),
       this.backend.listFileIndex(userId),
       this.backend.listCovers(userId),
       this.backend.listAnnotations(userId),
+      this.backend.listDocs(userId),
     ])
 
     let filesChanged = false
@@ -322,6 +408,12 @@ export class CloudOfflineCache {
     }
     for (const row of existingAnns) {
       if (!keepIds.has(row.bookId)) await this.backend.deleteAnnotations(row.key)
+    }
+    for (const row of existingDocs) {
+      if (!keepIds.has(row.bookId)) {
+        await this.backend.deleteDoc(row.key)
+        await this.backend.deleteDocAssetsForBook(row.key)
+      }
     }
     for (const row of pending.values()) {
       if (!keepIds.has(row.bookId)) await this.backend.deleteProgress(row.key)
@@ -422,6 +514,8 @@ export class CloudOfflineCache {
     const key = scopedKey(userId, bookId)
     await this.backend.deleteFile(key)
     await this.backend.deleteCover(key)
+    await this.backend.deleteDoc(key)
+    await this.backend.deleteDocAssetsForBook(key)
     this.emit()
   }
 
@@ -523,6 +617,40 @@ export class CloudOfflineCache {
     this.emit()
   }
 
+  async getCanonicalDoc(userId: string, bookId: string): Promise<CanonicalDocV1 | null> {
+    try {
+      return (await this.backend.getDoc(scopedKey(userId, bookId)))?.doc ?? null
+    } catch {
+      return null
+    }
+  }
+
+  async putCanonicalDoc(userId: string, bookId: string, doc: CanonicalDocV1): Promise<void> {
+    const key = scopedKey(userId, bookId)
+    await this.backend.putDoc({ key, userId, bookId, doc, savedAt: Date.now() })
+  }
+
+  async getDocAsset(userId: string, bookId: string, assetId: string): Promise<Blob | null> {
+    try {
+      return (await this.backend.getDocAsset(scopedAssetKey(userId, bookId, assetId)))?.blob ?? null
+    } catch {
+      return null
+    }
+  }
+
+  async putDocAsset(userId: string, bookId: string, assetId: string, blob: Blob): Promise<void> {
+    const bookKey = scopedKey(userId, bookId)
+    await this.backend.putDocAsset({
+      key: scopedAssetKey(userId, bookId, assetId),
+      bookKey,
+      userId,
+      bookId,
+      assetId,
+      blob,
+      savedAt: Date.now(),
+    })
+  }
+
   async deleteBook(userId: string, bookId: string): Promise<void> {
     const key = scopedKey(userId, bookId)
     await Promise.all([
@@ -531,6 +659,8 @@ export class CloudOfflineCache {
       this.backend.deleteCover(key),
       this.backend.deleteAnnotations(key),
       this.backend.deleteProgress(key),
+      this.backend.deleteDoc(key),
+      this.backend.deleteDocAssetsForBook(key),
     ])
     this.emit()
   }

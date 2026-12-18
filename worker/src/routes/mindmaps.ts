@@ -7,7 +7,8 @@ import { requireAuth, type AppEnv } from '../auth';
 import { ownedBook } from './books';
 import { enforceRateLimit, HttpError, newId, parseBody, sha256Hex } from '../lib/util';
 import { requireCredits } from '../lib/billing';
-import { annotationMindmapSource, mindmapSource } from '../mindmap/source';
+import { annotationMindmapSource, mindmapSource, mindmapSourceFromCanonical } from '../mindmap/source';
+import { requireCanonicalDoc } from '../pipeline/source';
 import { generateMindmap } from '../mindmap/generate';
 import { parseMindmapContent, type MindmapOutput } from '../mindmap/output';
 
@@ -122,7 +123,10 @@ mindmaps.on(['GET', 'POST'], '/:id/mindmap', async c => {
       await enforceRateLimit(env.DB, `mindmap:day:${user}`, 40, 86400);
       let source: { title: string; text: string; source?: MindmapResult['source'] };
       if (excerpt) source = excerpt;
-      else {
+      else if (book.format === 'pdf') {
+        const doc = await requireCanonicalDoc(env, book);
+        source = mindmapSourceFromCanonical(doc, target);
+      } else {
         const head = await env.BOOKS.head(book.file_key);
         if (!head) throw new HttpError(404, 'book_file_missing', '原书文件不存在。');
         if (head.size > 50 * 1024 * 1024) throw new HttpError(413, 'book_too_large', '此书文件过大，暂不支持生成思维导图。');

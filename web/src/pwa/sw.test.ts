@@ -92,6 +92,8 @@ test('classifySwRequest never caches private /api/* routes and handles reader na
   assert.equal(classifySwRequest(u('/manifest.webmanifest'), false), 'manifest')
   assert.equal(classifySwRequest(u('/samples/zh-sample.epub'), false), 'static-asset')
   assert.equal(classifySwRequest(u('/pwa/icon-512.png'), false), 'static-asset')
+  assert.equal(classifySwRequest(u('/pdfjs/pdf.worker.min.mjs'), false), 'static-asset')
+  assert.equal(classifySwRequest(u('/pdfjs/cmaps/UniGB-UTF16-H.bcmap'), false), 'static-asset')
 })
 
 test('web app manifest is valid and all declared icons exist in web/public', () => {

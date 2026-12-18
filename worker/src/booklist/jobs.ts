@@ -3,6 +3,7 @@ import { createCostMeter } from '../lib/costMeter';
 import { requireCredits } from '../lib/billing';
 import { HttpError } from '../lib/util';
 import { parseEpub } from '../pipeline/epub';
+import { canonicalDocFullText, requireCanonicalDoc } from '../pipeline/source';
 import { extractReferences, mergeReferences, splitBookText, type ReferencePart } from './extract';
 
 export const STALE_AFTER = 10 * 60_000;
@@ -34,7 +35,7 @@ export async function deleteBookList(bucket: R2Bucket, user: string, book: strin
 }
 
 async function activeBook(env: Env, job: Job) {
-  return env.DB.prepare("SELECT file_key FROM books WHERE id = ? AND user_id = ? AND status != 'deleting'").bind(job.book_id, job.user_id).first<{ file_key: string }>();
+  return env.DB.prepare("SELECT id, user_id, file_key, format, text_doc_key, ocr_doc_key FROM books WHERE id = ? AND user_id = ? AND status != 'deleting'").bind(job.book_id, job.user_id).first<{ id: string; user_id: string; file_key: string; format: string | null; text_doc_key: string | null; ocr_doc_key: string | null }>();
 }
 async function save(env: Env, job: Job, suffix: string, value: unknown) {
   await env.BOOKS.put(key(job, suffix), JSON.stringify(value), { httpMetadata: { contentType: 'application/json' } });
@@ -69,11 +70,18 @@ async function processPart(env: Env, job: Job, message: BookListMessage) {
   if (!book) return;
   if (!job.total_parts) {
     // Preparation is local, safe to repeat; no model is called until a durable manifest exists.
-    const file = await env.BOOKS.get(book.file_key);
-    if (!file) throw new HttpError(404, 'booklist_source_missing', 'Book source missing');
-    if (file.size > 50 * 1024 * 1024) throw new HttpError(413, 'booklist_too_large', 'Book file too large');
-    const parsed = parseEpub(new Uint8Array(await file.arrayBuffer()), { skipCover: true, includeAllText: true });
-    const parts = splitBookText(parsed.chapters.map(ch => ch.text).join('\n\n'));
+    let fullText: string;
+    if (book.format === 'pdf') {
+      const doc = await requireCanonicalDoc(env, book);
+      fullText = canonicalDocFullText(doc);
+    } else {
+      const file = await env.BOOKS.get(book.file_key);
+      if (!file) throw new HttpError(404, 'booklist_source_missing', 'Book source missing');
+      if (file.size > 50 * 1024 * 1024) throw new HttpError(413, 'booklist_too_large', 'Book file too large');
+      const parsed = parseEpub(new Uint8Array(await file.arrayBuffer()), { skipCover: true, includeAllText: true });
+      fullText = parsed.chapters.map(ch => ch.text).join('\n\n');
+    }
+    const parts = splitBookText(fullText);
     for (let i = 0; i < parts.length; i++) await save(env, job, `sources/${i}`, parts[i]);
     await env.DB.prepare("UPDATE booklists SET total_parts = ?, updated_at = ? WHERE book_id = ? AND attempt_id = ? AND total_parts = 0 AND status = 'running'")
       .bind(parts.length, Date.now(), job.book_id, job.attempt_id).run();

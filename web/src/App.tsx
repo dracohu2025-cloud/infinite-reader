@@ -10,6 +10,8 @@ import { Shelf, ShelfUp } from './ui/Shelf'
 import { AccountChip, LoginCard } from './ui/Login'
 import { CostDebugWindow } from './ui/CostDebugWindow'
 import { BillingDialog } from './ui/BillingDialog'
+import { PdfPasswordDialog } from './ui/PdfPasswordDialog'
+import { PdfOcrDialog } from './ui/PdfOcrDialog'
 import { useReader } from './store/useReader'
 
 const ReaderWorkspace = lazy(() => import('./ui/ReaderWorkspace'))
@@ -76,6 +78,8 @@ export default function App() {
       <Toast />
       <CostDebugWindow reading={!!current} open={costsOpen} onClose={() => setCostsOpen(false)} />
       <BillingDialog />
+      <PdfPasswordDialog />
+      <PdfOcrDialog />
       <DropZone />
     </div>
   )

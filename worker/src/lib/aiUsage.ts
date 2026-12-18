@@ -7,8 +7,8 @@ export interface AiUsageContext {
   bookId: string | null;
 }
 export interface AiCallContext extends AiUsageContext {
-  feature: "chapter_slides" | "booklist" | "mindmap" | "highlight_mindmap" | "atlas_primary" | "atlas_fallback" | "text_atlas" | "ask" | "ask_summary" | "web_search" | "index_embedding" | "retrieval_embedding";
-  provider: "deepseek" | "cloudflare";
+  feature: "chapter_slides" | "booklist" | "mindmap" | "highlight_mindmap" | "atlas_primary" | "atlas_fallback" | "text_atlas" | "ask" | "ask_summary" | "web_search" | "index_embedding" | "retrieval_embedding" | "pdf_ocr";
+  provider: "deepseek" | "cloudflare" | "mistral";
   model: string;
   inputCharacters?: number;
 }
@@ -45,12 +45,13 @@ export function normalizeUsage(raw: ObjectValue) {
   const total = token(raw.total_tokens) ?? (input !== null && output !== null ? input + output : null);
   const uncached = reportedMiss ?? (input !== null && cached !== null && cached <= input ? input - cached : null);
   const reasoning = token(outputDetails.reasoning_tokens);
+  const ocrPages = token(raw.ocr_billed_pages);
   const anyTokens = [input, output, total, cached, uncached, reasoning].some((value) => value !== null);
   return {
     input_tokens: input, output_tokens: output, total_tokens: total,
     cached_input_tokens: cached, uncached_input_tokens: uncached, reasoning_tokens: reasoning,
     // A search response counter is application-observed usage, not token usage or a billing receipt.
-    usage_status: input !== null && output !== null ? "reported" : anyTokens || raw.search_requests === 1 || raw.search_billable_requests === 0 || raw.search_billable_requests === 1 ? "partial" : "unavailable",
+    usage_status: (input !== null && output !== null) || ocrPages !== null ? "reported" : anyTokens || raw.search_requests === 1 || raw.search_billable_requests === 0 || raw.search_billable_requests === 1 ? "partial" : "unavailable",
   };
 }
 

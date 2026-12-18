@@ -1,3 +1,7 @@
+import type { CanonicalDocV1 } from '../../../shared/canonicalDoc.ts'
+import { isCanonicalDocV1 } from '../../../shared/canonicalDoc.ts'
+import { isPdfCropAssetId } from '../../../shared/pdfCrop.ts'
+import type { BookFormat, PdfMeta, PdfProfile, ReadingMode } from '../../../shared/pdfProfile.ts'
 import { t } from '../i18n/runtime.ts'
 import { getStorageMode } from './mode.ts'
 import { AnnotationSaveStateStore } from './annotationSaveState.ts'
@@ -28,6 +32,13 @@ interface BookSummary {
   author: string | null
   language: string | null
   filename: string | null
+  format?: BookFormat
+  pageCount?: number | null
+  pdfProfile?: PdfProfile | null
+  pdfMeta?: PdfMeta | null
+  hasTextDoc?: boolean
+  hasOcrDoc?: boolean
+  defaultView?: ReadingMode
   sizeBytes: number
   hasCover: boolean
   status: NonNullable<BookMeta['status']>
@@ -111,6 +122,13 @@ export function fromServerBook(b: BookSummary): BookMeta {
     addedAt: b.createdAt,
     size: b.sizeBytes,
     filename: b.filename ?? undefined,
+    format: b.format === 'pdf' ? 'pdf' : 'epub',
+    pageCount: typeof b.pageCount === 'number' && b.pageCount > 0 ? b.pageCount : readCachedPageCount(b.id),
+    pdfProfile: b.pdfProfile ?? undefined,
+    pdfMeta: b.pdfMeta ?? undefined,
+    hasTextDoc: b.hasTextDoc ?? undefined,
+    hasOcrDoc: b.hasOcrDoc ?? undefined,
+    defaultView: b.defaultView ?? undefined,
     coverDataUrl: b.hasCover ? `/api/books/${enc(b.id)}/cover` : undefined,
     lastLeaf: typeof leaf === 'number' ? leaf : undefined,
     lastPercent: b.progress?.percent,
@@ -118,7 +136,6 @@ export function fromServerBook(b: BookSummary): BookMeta {
     lastReadAt: b.progress?.updatedAt,
     status: b.status,
     indexPercent: b.chunkCount ? Math.round((b.indexedChunks / b.chunkCount) * 100) : undefined,
-    pageCount: readCachedPageCount(b.id),
     chapterCount: b.chapterCount > 0 ? b.chapterCount : undefined,
     chunkCount: b.chunkCount > 0 ? b.chunkCount : undefined,
   }
@@ -129,7 +146,14 @@ export function toServerAnnotation(a: Annotation) {
     id: a.id,
     kind: a.kind,
     color: a.color,
-    anchor: { chapter: a.locator.chapter, start: a.locator.start, end: a.locator.end, quote: a.quote.slice(0, 600) },
+    anchor: {
+      chapter: a.locator.chapter,
+      start: a.locator.start,
+      end: a.locator.end,
+      quote: a.quote.slice(0, 600),
+      ...(a.locator.mode ? { mode: a.locator.mode } : {}),
+      ...(a.locator.pdfPage ? { pdfPage: a.locator.pdfPage } : {}),
+    },
     text: a.quote,
   }
 }
@@ -153,6 +177,10 @@ export function fromServerAnnotation(a: ServerAnnotation, n?: ServerNote): Annot
   const start = Number(an.start)
   const end = Number(an.end)
   if (![chapter, start, end].every(Number.isFinite) || end <= start) return null
+  const rawMode = an.mode ?? n?.anchor?.mode
+  const mode = rawMode === 'original' || rawMode === 'reflow' ? rawMode : undefined
+  const rawPdfPage = Number(an.pdfPage ?? n?.anchor?.pdfPage)
+  const pdfPage = Number.isInteger(rawPdfPage) && rawPdfPage >= 1 ? rawPdfPage : undefined
   const tags = n ? noteTagsFromAnchor(n.anchor) : undefined
   // Legacy note.color held the source mark's colour, not a chosen text ink.
   const textColor = noteTextColorOf(n?.anchor?.textColor)
@@ -160,7 +188,7 @@ export function fromServerAnnotation(a: ServerAnnotation, n?: ServerNote): Annot
   return {
     id: a.id,
     bookId: a.bookId,
-    locator: { chapter, start, end },
+    locator: { chapter, start, end, ...(mode ? { mode } : {}), ...(pdfPage ? { pdfPage } : {}) },
     quote: a.text ?? String(an.quote ?? ''),
     kind: a.kind,
     color: nearestColor(a.color),
@@ -185,6 +213,69 @@ interface Pending {
  *   re-joins them (note id = "n_" + annotation id, note.annotationId / annotation.noteId link both ways).
  * - Annotation writes are coalesced per id (typing in a note would otherwise PATCH on every key) and serialized.
  */
+export async function uploadPdfCover(bookId: string, coverBlob: Blob): Promise<void> {
+  if (!isBrowserOnline()) return
+  await fetch(`/api/books/${enc(bookId)}/cover`, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'content-type': coverBlob.type || 'image/jpeg' },
+    body: coverBlob,
+  }).catch(() => undefined)
+}
+
+export async function fetchBookCanonicalDoc(
+  bookId: string,
+  opts: { userId?: string | null; forceNetwork?: boolean; signal?: AbortSignal } = {},
+): Promise<CanonicalDocV1 | null> {
+  const uid = opts.userId ?? null
+  if (!opts.forceNetwork && uid && !isBrowserOnline()) {
+    return cloudOfflineCache.getCanonicalDoc(uid, bookId)
+  }
+  if (isBrowserOnline()) {
+    try {
+      const res = await fetch(`/api/books/${enc(bookId)}/doc`, { credentials: 'include', signal: opts.signal })
+      if (res.ok) {
+        const data: unknown = await res.json()
+        if (isCanonicalDocV1(data)) {
+          if (uid) void cloudOfflineCache.putCanonicalDoc(uid, bookId, data).catch(() => undefined)
+          return data
+        }
+      }
+    } catch {
+      /* fall back to offline cache */
+    }
+  }
+  if (uid) return cloudOfflineCache.getCanonicalDoc(uid, bookId)
+  return null
+}
+
+export async function fetchBookDocAsset(
+  bookId: string,
+  assetId: string,
+  opts: { userId?: string | null; signal?: AbortSignal } = {},
+): Promise<Blob | null> {
+  if (isPdfCropAssetId(assetId)) return null
+  const uid = opts.userId ?? null
+  if (uid) {
+    const cached = await cloudOfflineCache.getDocAsset(uid, bookId, assetId)
+    if (cached) return cached
+  }
+  if (!isBrowserOnline()) return null
+  try {
+    const res = await fetch(`/api/books/${enc(bookId)}/doc/assets/${enc(assetId)}`, {
+      credentials: 'include',
+      signal: opts.signal,
+    })
+    if (!res.ok) return null
+    const blob = await res.blob()
+    if (!blob.size) return null
+    if (uid) void cloudOfflineCache.putDocAsset(uid, bookId, assetId, blob).catch(() => undefined)
+    return blob
+  } catch {
+    return null
+  }
+}
+
 export class ApiAdapter implements StorageAdapter {
   onError?: (err: unknown) => void
   readonly saves = new AnnotationSaveStateStore()
@@ -368,6 +459,21 @@ export class ApiAdapter implements StorageAdapter {
     if (opts?.hasCover !== false) {
       await this.cacheBookCover(uid, id, opts?.signal).catch(() => undefined)
     }
+    // For PDF books with a derived canonical document (text-layer or OCR), cache the JSON and OCR figure assets too.
+    if (blob.type === 'application/pdf') {
+      const doc = await fetchBookCanonicalDoc(id, { userId: uid, forceNetwork: true, signal: opts?.signal }).catch(() => null)
+      if (doc) {
+        const assetIds = new Set<string>()
+        for (const ch of doc.chapters) {
+          for (const blk of ch.blocks) {
+            if (blk.img?.assetId && !isPdfCropAssetId(blk.img.assetId)) assetIds.add(blk.img.assetId)
+          }
+        }
+        for (const assetId of assetIds) {
+          await fetchBookDocAsset(id, assetId, { userId: uid, signal: opts?.signal }).catch(() => undefined)
+        }
+      }
+    }
     opts?.onStage?.('annotations')
     const annotations = await this.listAnnotations(id)
     return { blob, annotations, info }
@@ -377,8 +483,9 @@ export class ApiAdapter implements StorageAdapter {
     if (!isBrowserOnline()) {
       throw new ApiError(0, 'offline', t("当前处于离线状态，联网后才能上传新书。"))
     }
+    const ext = meta.format === 'pdf' ? '.pdf' : '.epub'
     const form = new FormData()
-    form.append('file', file, meta.filename || meta.title + '.epub')
+    form.append('file', file, meta.filename || meta.title + ext)
     form.append('title', meta.title)
     const { book } = await api<{ book: BookSummary }>('/books', { method: 'POST', body: form })
     const out = fromServerBook(book)

@@ -72,7 +72,7 @@ export default function Landing() {
         <ol>{[['Bring your own library.', 'Sign in and add an EPUB to your shelf. Or start with a sample and look around.'], ['Find your reading rhythm.', 'Set your typeface, settle into your desk, and turn the first page.'], ['Keep what stays with you.', 'Save a thought, ask a question, and return to the ideas that matter.']].map(([title, text], i) => <li key={title}><span>0{i + 1}</span><div><h3>{t(title)}</h3><p>{t(text)}</p></div></li>)}</ol>
       </section>
       <section className="landing-faq landing-wrap" id="questions" aria-labelledby="landing-faq-title"><div><p className="landing-eyebrow">{t('Before the first page')}</p><h2 id="landing-faq-title">{t('A few good questions.')}</h2></div><div>{[
-        ['What can I read here?', 'Infinite Reader is built for EPUB books. Sign in to upload your own EPUB files; PDFs and other formats are not currently supported.'],
+        ['What can I read here?', 'Infinite Reader supports EPUB and PDF books. Sign in to upload your own files; digital PDFs support original 3D pages, selection, reflow, and AI tools.'],
         ['Can I try it before signing in?', 'Yes. Open a sample book and explore the reading experience without an account. Sign in when you are ready to add your own books.'],
         ['Will my notes be saved?', 'Notes save automatically as you edit. Books, highlights, notes, and AI conversations in your signed-in account are saved to the cloud. Sample reading while signed out stays in this browser.'],
         ['Do I need to use AI?', 'Only when you want to. AI questions and mind maps are optional. Turning pages, highlighting, and editing notes do not call a language model.'],

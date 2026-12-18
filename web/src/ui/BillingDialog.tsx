@@ -82,6 +82,7 @@ const FEATURE_NAMES: Record<string, string> = {
   highlight_mindmap: '划线思维导图',
   chapter_slides: '章节幻灯片',
   booklist: '提取书单',
+  pdf_ocr: 'PDF OCR 识别',
 }
 
 function ledgerLabel(item: BillingLedgerItem) {

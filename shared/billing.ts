@@ -18,7 +18,8 @@ export type BillableFeature =
   | 'mindmap'
   | 'highlight_mindmap'
   | 'chapter_slides'
-  | 'booklist';
+  | 'booklist'
+  | 'pdf_ocr';
 
 export interface SkuSpec {
   sku: BillingSku;
@@ -100,6 +101,7 @@ export const FEATURE_ADMISSION_CREDITS: Readonly<Record<BillableFeature, number>
   highlight_mindmap: 3,
   chapter_slides: 40,
   booklist: 200,
+  pdf_ocr: 1,
 };
 
 export const creditsToMicro = (credits: number): number => Math.round(credits * MICRO_PER_CREDIT);

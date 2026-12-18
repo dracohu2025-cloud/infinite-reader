@@ -274,3 +274,30 @@ test('ApiAdapter serves cached books, EPUB files, annotations, and replays offli
     else delete (globalThis as { navigator?: unknown }).navigator
   }
 })
+
+test('CloudOfflineCache stores, isolates, and prunes PDF CanonicalDocV1 and OCR figure assets', async () => {
+  const cache = new CloudOfflineCache(new MemoryOfflineCacheBackend())
+  await cache.replaceLibrary('u1', [sampleBook('pdf-1', { format: 'pdf' })])
+
+  await cache.putCanonicalDoc('u1', 'pdf-1', {
+    schemaVersion: 1,
+    source: 'pdf_ocr',
+    meta: { title: 'Scanned PDF', author: null, language: 'zh', pageCount: 3 },
+    toc: [],
+    chapters: [{ index: 0, href: 'chapter-0', title: 'Ch 1', blocks: [{ kind: 'p', text: 'OCR body' }] }],
+  })
+  const asset = new Blob(['jpeg-data'], { type: 'image/jpeg' })
+  await cache.putDocAsset('u1', 'pdf-1', 'p1-0-map.jpg', asset)
+
+  const gotDoc = await cache.getCanonicalDoc('u1', 'pdf-1')
+  assert.equal(gotDoc?.source, 'pdf_ocr')
+  assert.equal((await cache.getDocAsset('u1', 'pdf-1', 'p1-0-map.jpg'))?.size, asset.size)
+  // User isolation
+  assert.equal(await cache.getCanonicalDoc('u2', 'pdf-1'), null)
+  assert.equal(await cache.getDocAsset('u2', 'pdf-1', 'p1-0-map.jpg'), null)
+
+  // Deleting book prunes canonical doc and OCR figure assets
+  await cache.deleteBook('u1', 'pdf-1')
+  assert.equal(await cache.getCanonicalDoc('u1', 'pdf-1'), null)
+  assert.equal(await cache.getDocAsset('u1', 'pdf-1', 'p1-0-map.jpg'), null)
+})

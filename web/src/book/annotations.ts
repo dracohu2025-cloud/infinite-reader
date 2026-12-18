@@ -90,6 +90,10 @@ export interface Locator {
   chapter: number
   start: number
   end: number
+  /** Reading mode in which this annotation was anchored (omitted for EPUB). */
+  mode?: 'original' | 'reflow'
+  /** 1-based physical PDF page provenance for bidirectional Original <-> Reflow bridging. */
+  pdfPage?: number
 }
 
 /** Legacy wire shape retained for existing local and cloud notes; positions are no longer rendered. */

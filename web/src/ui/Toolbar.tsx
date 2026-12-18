@@ -4,6 +4,7 @@ import { TILT_MAX, TILT_MIN, TILT_PRESETS } from '../settings'
 import { useReader } from '../store/useReader'
 import { FullscreenControl } from './FullscreenControl'
 import { AppearanceControl } from './AppearanceControl'
+import { PdfControls } from './PdfControls'
 import { Icon } from './icons'
 import './toolbar.css'
 import { PhoneToolbar } from './PhoneToolbar'
@@ -89,10 +90,11 @@ function ReadingToolbar() {
   const [focused, setFocused] = useState(false)
   const [pressing, setPressing] = useState(false)
   const unavailable = !!loading || showLogin
-  const [menu, setMenu] = useState<'tilt' | 'appearance' | null>(null)
+  const [menu, setMenu] = useState<'tilt' | 'appearance' | 'pdf' | null>(null)
   const tiltMenu = menu === 'tilt'
   const setTiltMenu = useCallback((value: boolean) => setMenu(current => value ? 'tilt' : current === 'tilt' ? null : current), [])
   const setAppearanceMenu = useCallback((value: boolean) => setMenu(current => value ? 'appearance' : current === 'appearance' ? null : current), [])
+  const setPdfMenu = useCallback((value: boolean) => setMenu(current => value ? 'pdf' : current === 'pdf' ? null : current), [])
   const root = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
   const indicator = useRef<HTMLButtonElement>(null)
@@ -222,6 +224,7 @@ function ReadingToolbar() {
         <Icon.frameBook />
       </button>
       <TiltControl openMenu={tiltMenu} onOpenChange={setTiltMenu} />
+      <PdfControls openMenu={menu === 'pdf'} onOpenChange={setPdfMenu} />
       <AppearanceControl open={menu === 'appearance'} onOpenChange={setAppearanceMenu} />
     </div>
     </div>

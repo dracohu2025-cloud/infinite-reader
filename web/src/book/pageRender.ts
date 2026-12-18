@@ -7,9 +7,11 @@ import {
     PLACE_HIGHLIGHT_FILL,
     hash,
     judouSymbolOf,
+    noteTextColorOf,
     rng,
     type Annotation,
-    type MarkKind
+    type MarkKind,
+    type NoteTextColor,
 } from './annotations.ts'
 import { measure, type LayoutConfig, type Line, type Page, type Word } from './layout.ts'
 import { placeLineFontSize, type PlaceHighlight } from './placeHighlights.ts'
@@ -57,6 +59,7 @@ function roundedRectPath(c: Ctx, x: number, y: number, w: number, h: number, r: 
 }
 
 export function contentOrigin(page: Page, cfg: LayoutConfig) {
+  if (page.fixedLayout) return { x: 0, y: 0 }
   const right = page.index % 2 === 0
   return { x: right ? cfg.marginInner : cfg.marginOuter, y: cfg.marginTop }
 }
@@ -65,6 +68,7 @@ function wordPrefixWidth(w: Word, n: number) {
   if (n <= 0) return 0
   if (w.inlineImage) return w.w
   if (n >= w.text.length) return w.w
+  if (w.fixedWidth) return (w.w * n) / Math.max(1, w.text.length)
   return measure(w.font, w.text.slice(0, n))
 }
 
@@ -247,6 +251,204 @@ function paintJudou(c: Ctx, page: Page, marks: Annotation[], cfg: LayoutConfig) 
     c.restore()
 }
 
+export interface MarginNoteBadge {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+  color: string
+  textColor: NoteTextColor
+  preview: string
+}
+
+/**
+ * Compute non-overlapping outer-margin note badges for fixed-layout PDF pages.
+ * Keeps notes legible and clickable without displacing the PDF's rasterized typography.
+ */
+export function fixedMarginNoteBoxes(page: Page, marks: readonly Annotation[], cfg: LayoutConfig): MarginNoteBadge[] {
+  if (!page.fixedLayout || page.special) return []
+  const out: MarginNoteBadge[] = []
+  const w = 22
+  const h = 22
+  const rightPage = cfg.singlePage || page.index % 2 === 0
+  const x = rightPage ? cfg.pageW - w - 6 : 6
+
+  const candidates: Array<{ a: Annotation; y: number }> = []
+  for (const m of marks) {
+    if (!m.note) continue
+    if (m.locator.chapter !== page.chapter) continue
+    if (m.locator.end <= page.start || m.locator.start >= page.end) continue
+    const rects = rangeRects(page, m.locator.start, m.locator.end)
+    const first = rects[0]
+    if (!first) continue
+    candidates.push({ a: m, y: Math.max(8, Math.min(cfg.pageH - h - 8, first.line.y)) })
+  }
+  candidates.sort((a, b) => a.y - b.y)
+
+  let lastBottom = 4
+  for (const { a, y } of candidates) {
+    const placedY = Math.min(cfg.pageH - h - 6, Math.max(y, lastBottom + 4))
+    lastBottom = placedY + h
+    out.push({
+      id: a.id,
+      x,
+      y: placedY,
+      w,
+      h,
+      color: MARK_COLORS[a.color].ink,
+      textColor: noteTextColorOf(a.note!.textColor),
+      preview: a.note!.text.slice(0, 120),
+    })
+  }
+  return out
+}
+
+function lineFontSizeFor(line: Line, fallback: number, fixedLayout?: boolean): number {
+  if (!fixedLayout) return fallback
+  const first = line.words[0]
+  return first ? Math.max(8, first.size) : Math.max(8, line.h * 0.85)
+}
+
+/**
+ * Paint reader overlays (highlights, underlines, text-atlas washes, judou, and fixed-layout margin note badges).
+ * Shared between reflowable EPUB/OCR pages and fixed-layout PDF pages.
+ */
+export function paintPageOverlays(c: Ctx, page: Page, o: RenderOptions, opts: { skipInkMarks?: boolean; onlyPostInk?: boolean } = {}) {
+  const { cfg } = o
+  const origin = contentOrigin(page, cfg)
+
+  if (!opts.onlyPostInk) {
+    // marks (multiply over the paper, below ink on reflow pages and cleanly multiplied over PDF ink)
+    c.save()
+    c.translate(origin.x, origin.y)
+    c.globalCompositeOperation = 'multiply'
+    for (const m of o.marks) {
+      if (m.kind === 'judou') continue
+      if (m.locator.chapter !== page.chapter) continue
+      if (m.locator.end <= page.start || m.locator.start >= page.end) continue
+      const rects = rangeRects(page, m.locator.start, m.locator.end)
+      const col = MARK_COLORS[m.color]
+      const rand = rng(hash(m.id))
+      for (const r of rects) {
+        const l = r.line
+        const size = lineFontSizeFor(l, cfg.fontSize, page.fixedLayout)
+        if (m.kind === 'highlight') {
+          const { top, bot } = markBand(l, size)
+          const h = bot - top
+          const x0 = r.x0 - 1.8 + (rand() - 0.5) * 1.6
+          const x1 = r.x1 + 1.8 + (rand() - 0.5) * 1.6
+          const tilt = (rand() - 0.5) * 1.1
+          const wob = () => (rand() - 0.5) * 0.9
+          const body = () => {
+            c.beginPath()
+            c.moveTo(x0 + 2, top + wob())
+            c.bezierCurveTo(x0 + (x1 - x0) * 0.33, top + wob(), x0 + (x1 - x0) * 0.66, top + tilt + wob(), x1 - 2, top + tilt + wob())
+            c.quadraticCurveTo(x1 + 1.4, top + h * 0.5, x1 - 1.5, bot + tilt + wob())
+            c.bezierCurveTo(x0 + (x1 - x0) * 0.66, bot + tilt + wob(), x0 + (x1 - x0) * 0.33, bot + wob(), x0 + 1.5, bot + wob())
+            c.quadraticCurveTo(x0 - 1.6, top + h * 0.5, x0 + 2, top)
+            c.closePath()
+          }
+          c.save()
+          c.filter = 'blur(0.55px)'
+          // One continuous wash: a soft vertical gradient without pooled ink or overlapping passes.
+          const wash = c.createLinearGradient(0, top, 0, bot)
+          wash.addColorStop(0, col.fill + '99')
+          wash.addColorStop(0.48, col.fill + 'b3')
+          wash.addColorStop(1, col.fill + 'a3')
+          c.fillStyle = wash
+          body()
+          c.fill()
+          c.restore()
+        } else {
+          const y = l.y + l.baseline + Math.min(4.4, size * 0.22)
+          c.save()
+          c.strokeStyle = col.ink
+          c.lineCap = 'round'
+          c.lineJoin = 'round'
+          for (let pass = 0; pass < 2; pass++) {
+            c.globalAlpha = pass === 0 ? 0.85 : 0.28
+            c.lineWidth = pass === 0 ? 1.6 : 1.1
+            c.beginPath()
+            const ph = rand() * 6
+            const steps = Math.max(3, Math.round((r.x1 - r.x0) / 9))
+            c.moveTo(r.x0 + 0.5, y + (rand() - 0.5) * 0.6)
+            for (let i = 1; i <= steps; i++) {
+              const x = r.x0 + ((r.x1 - r.x0) * i) / steps
+              c.lineTo(x, y + Math.sin(i * 0.7 + ph) * 0.55 + (rand() - 0.5) * (pass === 0 ? 0.5 : 0.9) + i * 0.002 * (r.x1 - r.x0) * 0.01)
+            }
+            c.stroke()
+          }
+          c.restore()
+        }
+      }
+    }
+    c.restore()
+
+    // recognized text-atlas places (quiet 40% bottom-up turquoise wash below ink)
+    if (o.placeMarks?.length) {
+      c.save()
+      c.translate(origin.x, origin.y)
+      for (const pm of o.placeMarks) {
+        if (pm.locator.chapter !== page.chapter) continue
+        if (pm.locator.end <= page.start || pm.locator.start >= page.end) continue
+        for (const r of rangeRects(page, pm.locator.start, pm.locator.end)) {
+          const size = placeLineFontSize(r.line, pm.locator.start, pm.locator.end, lineFontSizeFor(r.line, cfg.fontSize, page.fixedLayout))
+          const { top, bot } = markBand(r.line, size)
+          const washH = Math.max(3, (bot - top) * 0.4)
+          const washTop = bot - washH
+          const x0 = r.x0 - 1.2
+          const x1 = r.x1 + 1.2
+          const radius = Math.min(3, washH * 0.32)
+          c.save()
+          const wash = c.createLinearGradient(0, washTop, 0, bot)
+          wash.addColorStop(0, PLACE_HIGHLIGHT_FILL + '4a')
+          wash.addColorStop(0.55, PLACE_HIGHLIGHT_FILL + '63')
+          wash.addColorStop(1, PLACE_HIGHLIGHT_FILL + '5c')
+          c.fillStyle = wash
+          roundedRectPath(c, x0, washTop, Math.max(2, x1 - x0), washH, radius)
+          c.fill()
+          c.restore()
+        }
+      }
+      c.restore()
+    }
+  }
+
+  if (!opts.skipInkMarks) {
+    c.save()
+    c.translate(origin.x, origin.y)
+    paintJudou(c, page, o.marks, cfg)
+
+    // Fixed-layout PDF outer-margin note badges
+    if (page.fixedLayout) {
+      for (const badge of fixedMarginNoteBoxes(page, o.marks, cfg)) {
+        c.save()
+        c.fillStyle = '#fbf6ea'
+        c.strokeStyle = badge.color
+        c.lineWidth = 1.2
+        roundedRectPath(c, badge.x, badge.y, badge.w, badge.h, 5)
+        c.fill()
+        c.stroke()
+        // Subtle 3-line ink icon inside the margin badge
+        c.strokeStyle = NOTE_TEXT_COLORS[badge.textColor].ink
+        c.lineWidth = 1.25
+        c.lineCap = 'round'
+        for (let row = 0; row < 3; row++) {
+          const ly = badge.y + 6.5 + row * 4.2
+          const lw = row === 2 ? 7 : 11
+          c.beginPath()
+          c.moveTo(badge.x + 5.5, ly)
+          c.lineTo(badge.x + 5.5 + lw, ly)
+          c.stroke()
+        }
+        c.restore()
+      }
+    }
+    c.restore()
+  }
+}
+
 export function renderPage(page: Page, o: RenderOptions): PageCanvas {
   const { cfg, scale } = o
   const canvas = makeCanvas(Math.round(cfg.pageW * scale), Math.round(cfg.pageH * scale))
@@ -274,137 +476,63 @@ export function renderPage(page: Page, o: RenderOptions): PageCanvas {
       c.fillRect(quote.x, line.y, quote.w, line.h)
       c.fillStyle = 'rgba(91, 103, 79, 0.48)'
       c.fillRect(quote.x, line.y, Math.max(1.5, cfg.fontSize * 0.09), line.h)
-      continue
-    }
-    // Paint a single pale translucent parchment wash pill per contiguous inline quote/commentary span.
-    const padX = Math.max(1.5, cfg.fontSize * 0.08)
-    const padY = Math.max(1.5, cfg.fontSize * 0.08)
-    for (let wi = 0; wi < line.words.length;) {
-      if (!line.words[wi].inlineQuote) { wi++; continue }
-      let end = wi + 1
-      while (end < line.words.length && line.words[end].inlineQuote) end++
-      const first = line.words[wi]
-      const last = line.words[end - 1]
-      let maxAsc = 0
-      let maxDesc = 0
-      for (let k = wi; k < end; k++) {
-        const w = line.words[k]
-        if (w.inlineImage) {
-          maxAsc = Math.max(maxAsc, w.inlineImage.h - w.inlineImage.descent)
-          maxDesc = Math.max(maxDesc, w.inlineImage.descent)
-        } else {
-          maxAsc = Math.max(maxAsc, w.size * 0.86)
-          maxDesc = Math.max(maxDesc, w.size * 0.22)
-        }
-      }
-      const x0 = first.x - padX
-      const x1 = last.x + last.w + padX
-      const top = Math.max(line.y + 0.5, line.y + line.baseline - maxAsc - padY)
-      const bot = Math.min(line.y + line.h - 0.5, line.y + line.baseline + maxDesc + padY)
-      if (x1 > x0 && bot > top) {
-        c.fillStyle = INLINE_QUOTE_WASH
-        roundedRectPath(c, x0, top, x1 - x0, bot - top, Math.min(4, (bot - top) * 0.24))
-        c.fill()
-      }
-      wi = end
-    }
-  }
-  c.restore()
-
-  // marks (multiply over the paper, below ink)
-  c.save()
-  c.translate(origin.x, origin.y)
-  c.globalCompositeOperation = 'multiply'
-  for (const m of o.marks) {
-      if (m.kind === 'judou') continue
-    if (m.locator.chapter !== page.chapter) continue
-    if (m.locator.end <= page.start || m.locator.start >= page.end) continue
-    const rects = rangeRects(page, m.locator.start, m.locator.end)
-    const col = MARK_COLORS[m.color]
-    const rand = rng(hash(m.id))
-    for (const r of rects) {
-      const l = r.line
-      const size = cfg.fontSize
-      if (m.kind === 'highlight') {
-        const { top, bot } = markBand(l, size)
-        const h = bot - top
-        const x0 = r.x0 - 1.8 + (rand() - 0.5) * 1.6
-        const x1 = r.x1 + 1.8 + (rand() - 0.5) * 1.6
-        const tilt = (rand() - 0.5) * 1.1
-        const wob = () => (rand() - 0.5) * 0.9
-        const body = () => {
-          c.beginPath()
-          c.moveTo(x0 + 2, top + wob())
-          c.bezierCurveTo(x0 + (x1 - x0) * 0.33, top + wob(), x0 + (x1 - x0) * 0.66, top + tilt + wob(), x1 - 2, top + tilt + wob())
-          c.quadraticCurveTo(x1 + 1.4, top + h * 0.5, x1 - 1.5, bot + tilt + wob())
-          c.bezierCurveTo(x0 + (x1 - x0) * 0.66, bot + tilt + wob(), x0 + (x1 - x0) * 0.33, bot + wob(), x0 + 1.5, bot + wob())
-          c.quadraticCurveTo(x0 - 1.6, top + h * 0.5, x0 + 2, top)
-          c.closePath()
-        }
-        c.save()
-        c.filter = 'blur(0.55px)'
-        // One continuous wash: a soft vertical gradient without pooled ink or overlapping passes.
-        const wash = c.createLinearGradient(0, top, 0, bot)
-        wash.addColorStop(0, col.fill + '99')
-        wash.addColorStop(0.48, col.fill + 'b3')
-        wash.addColorStop(1, col.fill + 'a3')
-        c.fillStyle = wash
-        body()
-        c.fill()
-        c.restore()
-      } else {
-        const y = l.y + l.baseline + 4.4
-        c.save()
-        c.strokeStyle = col.ink
-        c.lineCap = 'round'
-        c.lineJoin = 'round'
-        for (let pass = 0; pass < 2; pass++) {
-          c.globalAlpha = pass === 0 ? 0.85 : 0.28
-          c.lineWidth = pass === 0 ? 1.6 : 1.1
-          c.beginPath()
-          const ph = rand() * 6
-          const steps = Math.max(3, Math.round((r.x1 - r.x0) / 9))
-          c.moveTo(r.x0 + 0.5, y + (rand() - 0.5) * 0.6)
-          for (let i = 1; i <= steps; i++) {
-            const x = r.x0 + ((r.x1 - r.x0) * i) / steps
-            c.lineTo(x, y + Math.sin(i * 0.7 + ph) * 0.55 + (rand() - 0.5) * (pass === 0 ? 0.5 : 0.9) + i * 0.002 * (r.x1 - r.x0) * 0.01)
+    } else {
+      // Paint a single pale translucent parchment wash pill per contiguous inline quote/commentary span.
+      const padX = Math.max(1.5, cfg.fontSize * 0.08)
+      const padY = Math.max(1.5, cfg.fontSize * 0.08)
+      for (let wi = 0; wi < line.words.length;) {
+        if (!line.words[wi].inlineQuote) { wi++; continue }
+        let end = wi + 1
+        while (end < line.words.length && line.words[end].inlineQuote) end++
+        const first = line.words[wi]
+        const last = line.words[end - 1]
+        let maxAsc = 0
+        let maxDesc = 0
+        for (let k = wi; k < end; k++) {
+          const w = line.words[k]
+          if (w.inlineImage) {
+            maxAsc = Math.max(maxAsc, w.inlineImage.h - w.inlineImage.descent)
+            maxDesc = Math.max(maxDesc, w.inlineImage.descent)
+          } else {
+            maxAsc = Math.max(maxAsc, w.size * 0.86)
+            maxDesc = Math.max(maxDesc, w.size * 0.22)
           }
-          c.stroke()
         }
-        c.restore()
+        const x0 = first.x - padX
+        const x1 = last.x + last.w + padX
+        const top = Math.max(line.y + 0.5, line.y + line.baseline - maxAsc - padY)
+        const bot = Math.min(line.y + line.h - 0.5, line.y + line.baseline + maxDesc + padY)
+        if (x1 > x0 && bot > top) {
+          c.fillStyle = INLINE_QUOTE_WASH
+          roundedRectPath(c, x0, top, x1 - x0, bot - top, Math.min(4, (bot - top) * 0.24))
+          c.fill()
+        }
+        wi = end
+      }
+    }
+    const dec = line.noteDecoration
+    if (dec) {
+      if (dec.background) {
+        c.fillStyle = 'rgba(74, 65, 47, 0.055)'
+        c.fillRect(dec.background.x, line.y, dec.background.w, line.h)
+      }
+      if (dec.cells) {
+        c.strokeStyle = 'rgba(36, 28, 21, 0.24)'
+        c.lineWidth = 0.9
+        c.beginPath()
+        for (const cell of dec.cells) {
+          c.moveTo(cell.x, line.y); c.lineTo(cell.x, line.y + line.h)
+          c.moveTo(cell.x + cell.w, line.y); c.lineTo(cell.x + cell.w, line.y + line.h)
+          if (dec.tableTop) { c.moveTo(cell.x, line.y); c.lineTo(cell.x + cell.w, line.y) }
+          if (dec.tableBottom) { c.moveTo(cell.x, line.y + line.h); c.lineTo(cell.x + cell.w, line.y + line.h) }
+        }
+        c.stroke()
       }
     }
   }
   c.restore()
 
-  // recognized text-atlas places (quiet 40% bottom-up turquoise wash below ink)
-  if (o.placeMarks?.length) {
-    c.save()
-    c.translate(origin.x, origin.y)
-    for (const pm of o.placeMarks) {
-      if (pm.locator.chapter !== page.chapter) continue
-      if (pm.locator.end <= page.start || pm.locator.start >= page.end) continue
-      for (const r of rangeRects(page, pm.locator.start, pm.locator.end)) {
-        const size = placeLineFontSize(r.line, pm.locator.start, pm.locator.end, cfg.fontSize)
-        const { top, bot } = markBand(r.line, size)
-        const washH = Math.max(3, (bot - top) * 0.4)
-        const washTop = bot - washH
-        const x0 = r.x0 - 1.2
-        const x1 = r.x1 + 1.2
-        const radius = Math.min(3, washH * 0.32)
-        c.save()
-        const wash = c.createLinearGradient(0, washTop, 0, bot)
-        wash.addColorStop(0, PLACE_HIGHLIGHT_FILL + '4a')
-        wash.addColorStop(0.55, PLACE_HIGHLIGHT_FILL + '63')
-        wash.addColorStop(1, PLACE_HIGHLIGHT_FILL + '5c')
-        c.fillStyle = wash
-        roundedRectPath(c, x0, washTop, Math.max(2, x1 - x0), washH, radius)
-        c.fill()
-        c.restore()
-      }
-    }
-    c.restore()
-  }
+  paintPageOverlays(c, page, o, { skipInkMarks: true })
 
   // ink
   c.save()

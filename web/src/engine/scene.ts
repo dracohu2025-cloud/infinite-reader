@@ -1,5 +1,15 @@
+import {
+  bookPageHeightForAspect,
+  logicalToPhysicalPage,
+  logicalTurnedToPhysical,
+  physicalToLogicalPage,
+  physicalTurnedToLogical,
+} from '../../../shared/pdfLayout.ts'
 import type { TextAtlasPlace, TextAtlasResult } from '../../../shared/textAtlas'
 import type { Chapter, Footnote } from '../book/types'
+import { projectAnnotationsForOriginal } from '../book/pdf/annotationBridge'
+import type { PdfBookSession } from '../book/pdf/session'
+import type { PdfPageLink } from '../book/pdf/textNormalize'
 import { resolveBookPlaceMarks, touchedPlacePages, type PlaceHighlight } from '../book/placeHighlights'
 import { readerWheelIntent, type WebKitGesture } from './viewGestures'
 import { DEFAULT_ENDPAPER, TILT_DEFAULT, TILT_MAX, TILT_MIN, TILT_PRESETS, type DeskId, type EndpaperId } from '../settings'
@@ -16,7 +26,8 @@ import { createDesk } from './desk'
 import { NOTE_SIZE, NOTE_REST_CURL, NOTE_CURL_HEIGHT, TAB_H, TAB_W, NoteObject, type Pose } from './notes'
 import { alignedNoteRotation } from './noteAlignment'
 import { shadowRig } from './paperMaterial'
-import { PageTextures } from './pageTextures'
+import { PageTextures, type PageTextureProvider } from './pageTextures'
+import { PdfPageTextures } from './pdfTextures'
 import { TextLayer, type SelectionInfo } from './textLayer'
 import type { BookMap } from '../atlas/catalog'
 import { ImageLinkLayer, type ImageLink } from './imageLinkLayer'
@@ -39,6 +50,8 @@ export interface LoadedBook {
   cover: CoverSet
   turned: number
   maps?: Map<string, BookMap>
+  /** Live PDF session when rendering fixed-layout Original PDF pages. */
+  pdfSession?: PdfBookSession
 }
 
 export interface SceneHooks {
@@ -46,6 +59,7 @@ export interface SceneHooks {
   onViewportChange?(): void
   selectionText?(locator: Locator): string
   onFootnoteClick?(note: Footnote, anchor: HTMLButtonElement): void
+  onPdfLinkClick?(link: PdfPageLink, anchor: HTMLButtonElement): void
   onImageClick?(path: string, map: BookMap | null): void
   onTextPlaceClick?(place: TextAtlasPlace, anchor: HTMLButtonElement): void
   onSelection(sel: SelectionInfo | null): void
@@ -121,8 +135,11 @@ export class ReaderScene {
   private canvas: HTMLCanvasElement
   private book: BookModel | null = null
   private loaded: LoadedBook | null = null
-  private tex: PageTextures | null = null
+  private tex: PageTextureProvider | null = null
   private text: TextLayer | null = null
+  private phoneZoom = 1
+  private phonePanX = 0
+  private phonePanY = 0
   private crossSelection: CrossPageSelection | null = null
   private imageLinks: ImageLinkLayer | null = null
   private noteLinks: NoteLinkLayer | null = null
@@ -130,6 +147,7 @@ export class ReaderScene {
   private interactionSuspended = false
   private notes = new Map<string, NoteObject>()
   private editingNoteId: string | null = null
+  private rawAnnotations: Annotation[] = []
   private annotations: Annotation[] = []
   private textAtlasResults: readonly TextAtlasResult[] = []
   private placeMarks: PlaceHighlight[] = []
@@ -164,8 +182,10 @@ export class ReaderScene {
   private disposed = false
   private readonly listeners = new AbortController()
   private lastTextSig = ''
+  private forceTextRebuild = false
   private selTimer = 0
   private pendingReveal: Locator | null = null
+  private pendingRevealAnnotationId: string | null = null
   private revealTimer = 0
   private keyTurns: { dir: 1 | -1; key: string; repeat: boolean }[] = []
   private mouseDown = false
@@ -239,6 +259,39 @@ export class ReaderScene {
       },
       extendSelection: (x, y) => this.crossSelection?.moveTouch(x, y),
       endSelection: cancel => this.crossSelection?.endTouch(cancel || this.interactionSuspended),
+      canZoom: () => Boolean(this.loaded?.pag.fixedLayout),
+      isZoomed: () => this.phoneZoom > 1.04,
+      pinchZoom: (factor) => {
+        if (!this.loaded?.pag.fixedLayout) return
+        const next = clamp(this.phoneZoom * factor, 1, 4)
+        this.phoneZoom = next
+        if (next <= 1.02) { this.phoneZoom = 1; this.phonePanX = 0; this.phonePanY = 0 }
+        this.clampPhonePan()
+        this.tex?.setZoom?.(this.phoneZoom, [this.visiblePages.right])
+        this.needsRender = true
+      },
+      pan: (dx, dy) => {
+        if (!this.book || this.phoneZoom <= 1.02) return
+        const worldPerPx = this.book.W / Math.max(1, this.w * this.phoneZoom)
+        this.phonePanX -= dx * worldPerPx
+        this.phonePanY += dy * worldPerPx
+        this.clampPhonePan()
+        this.needsRender = true
+      },
+      doubleTap: () => {
+        if (!this.loaded?.pag.fixedLayout) return
+        if (this.phoneZoom > 1.1) {
+          this.phoneZoom = 1
+          this.phonePanX = 0
+          this.phonePanY = 0
+        } else {
+          this.phoneZoom = 2.0
+          this.phonePanX = 0
+          this.phonePanY = 0
+        }
+        this.tex?.setZoom?.(this.phoneZoom, [this.visiblePages.right])
+        this.needsRender = true
+      },
     })
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -359,8 +412,9 @@ export class ReaderScene {
   }
 
   get viewportNeedsReflow() {
-    const config = this.loaded?.pag.config
-    if (!this.phone || !config) return false
+    const pag = this.loaded?.pag
+    const config = pag?.config
+    if (!this.phone || !config || pag?.fixedLayout) return false
     const expected = this.readingLayout(config)
     return (['pageW', 'pageH', 'marginTop', 'marginBottom', 'marginInner', 'marginOuter', 'fontSize'] as const)
       .some(key => expected[key] !== config[key])
@@ -390,10 +444,28 @@ export class ReaderScene {
     return { lastLeaf, lastPercent: Math.round(lastLeaf / Math.max(1, count) * 100) }
   }
 
+  private clampPhonePan() {
+    if (!this.book) return
+    const maxX = Math.max(0, (this.book.W * (this.phoneZoom - 1)) / (2 * this.phoneZoom) + 0.5)
+    const maxY = Math.max(0, (this.book.H * (this.phoneZoom - 1)) / (2 * this.phoneZoom) + 0.5)
+    this.phonePanX = clamp(this.phonePanX, -maxX, maxX)
+    this.phonePanY = clamp(this.phonePanY, -maxY, maxY)
+  }
+
+  private get isSingleSheet() {
+    return this.phone || Boolean(this.loaded?.pag.desktopSingleSheet)
+  }
+
+  private get isRtl() {
+    return !this.isSingleSheet && Boolean(this.loaded?.pag.rtl)
+  }
+
   private computeFit() {
     const t = Math.tan((FOV * Math.PI) / 360)
-    const needW = (BOOK.W * 2 + 2.6) * 1.12
-    const needH = (BOOK.H + 2.2) * 1.12
+    const bookH = this.book?.H ?? BOOK.H
+    const spreadW = this.loaded?.pag.desktopSingleSheet ? BOOK.W + 1.8 : BOOK.W * 2 + 2.6
+    const needW = spreadW * 1.12
+    const needH = (bookH + 2.2) * 1.12
     this.fitDist = Math.max(needH / 2 / t, needW / 2 / t / this.camera.aspect)
   }
 
@@ -436,26 +508,61 @@ export class ReaderScene {
   }
 
   loadBook(b: LoadedBook, open: boolean, primeSpread = false, retireBook?: (book: BookModel) => void) {
-    b = { ...b, turned: clamp(b.turned, 0, this.phone ? b.pag.pages.length - 1 : Math.ceil(b.pag.pages.length / 2)) }
-    const textures = new PageTextures(b.pag, b.title, b.author, b.images)
+    const singleSheet = this.phone || Boolean(b.pag.desktopSingleSheet)
+    const rtl = !singleSheet && Boolean(b.pag.rtl)
+    const leafCount = singleSheet ? b.pag.pages.length : Math.ceil(b.pag.pages.length / 2)
+    const logicalTurned = clamp(b.turned, 0, singleSheet ? Math.max(0, leafCount - 1) : leafCount)
+    b = { ...b, turned: logicalTurned }
+    const textures: PageTextureProvider = b.pdfSession && b.pag.fixedLayout
+      ? new PdfPageTextures(b.pdfSession, b.pag, b.title, b.author, this.phone ? 10 : 16)
+      : new PageTextures(b.pag, b.title, b.author, b.images)
     textures.setAnisotropy(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
-    textures.setMarks(this.annotations)
-    const placeMarks = b.chapters ? resolveBookPlaceMarks(this.textAtlasResults, b.chapters, this.annotations) : []
+    const activeAnnotations = b.pag.fixedLayout && b.chapters
+      ? projectAnnotationsForOriginal(this.rawAnnotations, b.pag, b.chapters)
+      : this.rawAnnotations
+    this.annotations = activeAnnotations
+    textures.setMarks(activeAnnotations)
+    const placeMarks = b.chapters ? resolveBookPlaceMarks(this.textAtlasResults, b.chapters, activeAnnotations) : []
     this.placeMarks = placeMarks
     textures.setPlaceMarks(placeMarks)
     try {
-      if (primeSpread || this.phone) textures.primeSpread(this.phone ? b.turned / 2 : b.turned)
+      if (primeSpread || this.phone) textures.primeSpread(singleSheet ? logicalTurned / 2 : logicalTurned)
     } catch (error) {
       textures.dispose()
       throw error
     }
     // Keep the old spread intact until its replacement has real page textures.
     this.clearBook(retireBook)
+    this.phoneZoom = 1
+    this.phonePanX = 0
+    this.phonePanY = 0
     this.loaded = b
     this.tex = textures
     this.tex.onTextureReady = () => {
       this.book?.refreshTextures()
       this.needsRender = true
+    }
+    this.tex.onPageHydrated = (hydratedPage) => {
+      const loaded = this.loaded
+      if (loaded?.pag.fixedLayout && loaded.chapters) {
+        const projected = projectAnnotationsForOriginal(this.rawAnnotations, loaded.pag, loaded.chapters)
+        this.annotations = projected
+        if (this.tex instanceof PdfPageTextures) this.tex.syncMarksWithoutRepaint(projected)
+        this.text?.setMarks(projected)
+        if (this.pendingRevealAnnotationId) {
+          const hit = projected.find((a) => a.id === this.pendingRevealAnnotationId)
+          if (hit) {
+            this.pendingReveal = hit.locator
+            this.pendingRevealAnnotationId = null
+          }
+        }
+      }
+      const vis = this.visiblePages
+      if (hydratedPage === vis.left || hydratedPage === vis.right) {
+        this.forceTextRebuild = true
+        this.lastTextSig = ''
+        this.needsRender = true
+      }
     }
     this.text = new TextLayer(this.el, b.pag.config, (id, rect) => {
       if (this.interactionSuspended || !this.book?.fullyOpen || this.book.busy || this.drag) return
@@ -477,25 +584,46 @@ export class ReaderScene {
       this.clearSelection()
       this.hooks.onSelection(null)
       this.hooks.onTextPlaceClick?.(place, anchor)
+    }, (link, anchor) => {
+      if (this.interactionSuspended || !this.book?.fullyOpen || this.book.busy || this.drag) return
+      this.clearSelection()
+      this.hooks.onSelection(null)
+      this.hooks.onPdfLinkClick?.(link, anchor)
     })
+    this.text.setMarks(this.annotations)
     this.text.setPlaceMarks(this.placeMarks, this.selectedTextPlaceId)
     this.imageLinks = new ImageLinkLayer(this.el, (path) => {
       if (!this.interactionSuspended && this.book?.fullyOpen && !this.book.busy && !this.drag) this.hooks.onImageClick?.(path, this.loaded?.maps?.get(path) ?? null)
     })
-    const leafCount = this.phone ? b.pag.pages.length : Math.ceil(b.pag.pages.length / 2)
+    const aspect = b.pag.config.pageW / Math.max(1, b.pag.config.pageH)
+    const pageHeight = this.phone
+      ? BOOK.W * b.pag.config.pageH / b.pag.config.pageW
+      : b.pag.fixedLayout
+        ? bookPageHeightForAspect(BOOK.W, aspect)
+        : undefined
+    const physicalTurned = logicalTurnedToPhysical(logicalTurned, leafCount, rtl)
     this.book = new BookModel({
-      singlePage: this.phone,
-      pageHeight: this.phone ? BOOK.W * b.pag.config.pageH / b.pag.config.pageW : undefined,
+      singlePage: singleSheet,
+      desktopSingleSheet: Boolean(!this.phone && b.pag.desktopSingleSheet),
+      showThrough: b.pag.showThrough,
+      pageHeight,
       leafCount,
-      turned: b.turned,
-      open,
-      getTexture: (p) => this.tex!.get(this.phone ? Math.floor(p / 2) : p),
+      turned: physicalTurned,
+      open: singleSheet ? true : open,
+      getTexture: (p) => {
+        if (singleSheet) return this.tex!.get(Math.floor(p / 2))
+        return this.tex!.get(physicalToLogicalPage(p, leafCount, rtl))
+      },
       cover: b.cover,
       endpaper: this.endpaper,
     })
-    this.book.onSettle = (turned, isOpen) => {
-      this.hooks.onTurned(turned, isOpen)
-      this.tex?.prefetchAround(this.phone ? turned / 2 : turned)
+    this.book.onSettle = (physTurned, isOpen) => {
+      const logical = physicalTurnedToLogical(physTurned, leafCount, rtl)
+      if (this.phone && this.phoneZoom > 1) {
+        this.phoneZoom = 1; this.phonePanX = 0; this.phonePanY = 0
+      }
+      this.hooks.onTurned(logical, isOpen)
+      this.tex?.prefetchAround(singleSheet ? logical / 2 : logical)
     }
     this.crossSelection = new CrossPageSelection(this.text, {
       phone: this.phone,
@@ -505,15 +633,16 @@ export class ReaderScene {
       select: selection => this.hooks.onSelection(selection),
       turn: () => {
         this.clearPageHint()
-        this.book!.turn(1, 1, 'quick')
+        this.book!.turn(rtl ? -1 : 1, 1, 'quick')
         this.needsRender = true
       },
     })
     this.scene.add(this.book.group)
     this.book.setLightDir(this.viewLightDir())
-    this.tex.prefetchAround(this.phone ? b.turned / 2 : b.turned)
+    this.tex.prefetchAround(singleSheet ? logicalTurned / 2 : logicalTurned)
     this.book.update(0)
     this.syncNotes(true)
+    this.computeFit()
     this.frameBook(false)
     this.needsRender = true
     // A load/font request can finish after the viewport that started it has changed.
@@ -557,18 +686,23 @@ export class ReaderScene {
   }
 
   get turnedLeaves() {
-    return this.book?.turned ?? 0
+    if (!this.book) return 0
+    return physicalTurnedToLogical(this.book.turned, this.book.N, this.isRtl)
   }
 
   get leafCount() {
     return this.book?.N ?? 0
   }
 
-  /** current visible page indices (left, right) */
+  /** current visible logical page indices (left, right) */
   get visiblePages() {
     if (!this.book) return { left: -1, right: -1 }
     const t = this.book.settledTurned
-    return this.phone ? { left: -1, right: t } : { left: 2 * t - 1, right: 2 * t }
+    if (this.isSingleSheet) return { left: -1, right: t }
+    return {
+      left: physicalToLogicalPage(2 * t - 1, this.book.N, this.isRtl),
+      right: physicalToLogicalPage(2 * t, this.book.N, this.isRtl),
+    }
   }
 
   private viewLightDir() {
@@ -614,12 +748,14 @@ export class ReaderScene {
       if (dir === 1) this.setOpen(true)
       return true
     }
-    if (dir === -1 && b.settledTurned === 0 && !b.busy) {
-      if (this.phone) return true
+    const logicalSettled = physicalTurnedToLogical(b.settledTurned, b.N, this.isRtl)
+    if (dir === -1 && logicalSettled === 0 && !b.busy) {
+      if (this.isSingleSheet) return true
       this.setOpen(false)
       return true
     }
-    const started = b.turn(dir, count, quick ? 'quick' : 'natural')
+    const physDir: 1 | -1 = this.isRtl ? (dir === 1 ? -1 : 1) : dir
+    const started = b.turn(physDir, count, quick ? 'quick' : 'natural')
     if (!started) return !b.busy && b.fullyOpen
     this.canvas.style.cursor = ''
     this.clearSelection()
@@ -627,42 +763,49 @@ export class ReaderScene {
     return true
   }
 
-  /** jump to a spread, flipping a handful of leaves for the effect */
+  /** jump to a logical spread, flipping a handful of leaves for the effect */
   goToLeaf(targetTurned: number) {
     this.cancelKeyTurns()
     const b = this.book
     if (!b) return
-    targetTurned = clamp(targetTurned, 0, this.phone ? b.N - 1 : b.N)
-    if (this.phone) {
+    targetTurned = clamp(targetTurned, 0, this.isSingleSheet ? Math.max(0, b.N - 1) : b.N)
+    const physTarget = logicalTurnedToPhysical(targetTurned, b.N, this.isRtl)
+    if (this.isSingleSheet) {
       // Contents/progress seeking selects a page, rather than fanning several sheets at once.
       this.phoneGestures.cancel(true)
       this.clearSelection()
       this.tex?.primeSpread(targetTurned / 2)
-      b.jumpTo(targetTurned)
+      b.jumpTo(physTarget)
       this.tex?.prefetchAround(targetTurned / 2)
       this.hooks.onTurned(targetTurned, true)
       this.needsRender = true
       return
     }
     if (!b.isOpen) {
-      b.jumpTo(targetTurned)
+      b.jumpTo(physTarget)
       this.setOpen(true)
       return
     }
     this.clearSelection()
-    const diff = targetTurned - b.turned
+    const diff = physTarget - b.turned
     if (diff === 0) return
     const dir: 1 | -1 = diff > 0 ? 1 : -1
     const n = Math.abs(diff)
     const fan = Math.min(n, 6)
-    if (n > fan) b.jumpTo(targetTurned - dir * fan)
+    if (n > fan) b.jumpTo(physTarget - dir * fan)
     b.turn(dir, fan)
-    this.tex?.prefetchAround(this.phone ? targetTurned / 2 : targetTurned)
+    this.tex?.prefetchAround(targetTurned)
     this.needsRender = true
   }
 
   pageToLeafTurned(pageIndex: number) {
-    if (this.phone) return pageIndex
+    if (this.isSingleSheet) return pageIndex
+    const b = this.book
+    if (this.isRtl && b) {
+      const physFace = logicalToPhysicalPage(pageIndex, b.N, true)
+      const physTurned = Math.floor(physFace / 2) + (physFace % 2 === 0 ? 0 : 1)
+      return physicalTurnedToLogical(physTurned, b.N, true)
+    }
     // spread whose right page (or left page) contains this page
     return Math.floor(pageIndex / 2) + (pageIndex % 2 === 0 ? 0 : 1)
   }
@@ -678,28 +821,51 @@ export class ReaderScene {
   }
 
   setAnnotations(list: Annotation[]) {
-    const prev = new Map(this.annotations.map((a) => [a.id, a]))
-    this.annotations = list
-    const touched = new Set<number>()
+    this.rawAnnotations = list
     const pag = this.loaded?.pag
+    const chapters = this.loaded?.chapters
+    const projected = pag?.fixedLayout && chapters ? projectAnnotationsForOriginal(list, pag, chapters) : list
+    const prev = new Map(this.annotations.map((a) => [a.id, a]))
+    this.annotations = projected
+    const touched = new Set<number>()
     const mark = (a: Annotation) => {
       if (!pag) return
       for (const p of pag.pages) {
         if (p.chapter === a.locator.chapter && !p.special && a.locator.end > p.start && a.locator.start < p.end) touched.add(p.index)
       }
     }
-    for (const a of list) {
+    for (const a of projected) {
       const o = prev.get(a.id)
-        if (!o || o.kind !== a.kind || o.color !== a.color || o.locator.start !== a.locator.start || o.locator.end !== a.locator.end || judouSymbolOf(o.symbol) !== judouSymbolOf(a.symbol)) {
+      const noteBadgeChanged = Boolean(pag?.fixedLayout) && (
+        Boolean(o?.note) !== Boolean(a.note) ||
+        o?.note?.textColor !== a.note?.textColor
+      )
+      if (!o || noteBadgeChanged || o.kind !== a.kind || o.color !== a.color || o.locator.chapter !== a.locator.chapter || o.locator.start !== a.locator.start || o.locator.end !== a.locator.end || judouSymbolOf(o.symbol) !== judouSymbolOf(a.symbol)) {
         mark(a)
         if (o) mark(o)
       }
       prev.delete(a.id)
     }
     for (const a of prev.values()) mark(a)
-    this.tex?.setMarks(list, touched)
+    this.tex?.setMarks(projected, touched)
+    this.text?.setMarks(projected)
     if (this.textAtlasResults.some((r) => !r.locators?.length)) this.refreshPlaceMarks()
     this.syncNotes(false)
+    this.needsRender = true
+  }
+
+  /** Return the view-projected locator currently rendered for an annotation id, if mapped in this view. */
+  projectedLocatorFor(id: string): Locator | null {
+    return this.annotations.find((a) => a.id === id)?.locator ?? null
+  }
+
+  /** Re-hydrate and repaint fixed-layout PDF overlays (e.g. after cloud OCR sourceBbox data attaches). */
+  refreshPdfOverlays() {
+    if (!(this.tex instanceof PdfPageTextures) || !this.loaded?.pag.fixedLayout) return
+    const vis = this.visiblePages
+    this.forceTextRebuild = true
+    this.lastTextSig = ''
+    this.tex.invalidatePages([vis.left, vis.right])
     this.needsRender = true
   }
 
@@ -895,21 +1061,36 @@ export class ReaderScene {
     this.revealNote(id)
   }
 
-  /** Bring an inline note's first fragment into view without changing the camera. */
+  /** Bring an inline note's first fragment (or fixed-layout PDF margin badge) into view without changing the camera. */
   revealNote(id: string) {
     const book = this.book, pag = this.loaded?.pag
     if (!book || !pag) return
     const visible = [this.visiblePages.left, this.visiblePages.right]
-    const page = pag.pages.find((page) => visible.includes(page.index) && page.notes?.some((note) => note.id === id))
+    let page = pag.pages.find((page) => visible.includes(page.index) && page.notes?.some((note) => note.id === id))
       ?? pag.pages.find((page) => page.notes?.some((note) => note.id === id))
+    if (!page && pag.fixedLayout) {
+      const active = this.annotations.find((a) => a.id === id)
+      if (active) {
+        page = pag.pages.find((p) => !p.special && p.chapter === active.locator.chapter)
+      }
+      if (!page) {
+        const raw = this.rawAnnotations.find((a) => a.id === id)
+        if (raw?.locator.pdfPage) {
+          page = pag.pages.find((p) => !p.special && p.pdfSpec?.pdfPage === raw.locator.pdfPage)
+        } else if (raw && raw.locator.mode !== 'reflow') {
+          page = pag.pages.find((p) => !p.special && p.chapter === raw.locator.chapter)
+        }
+      }
+    }
     if (!page) return
     this.clearSelection()
     // Opening a note is a direct navigation, so the editor can anchor in the same turn.
-    book.jumpTo(this.pageToLeafTurned(page.index))
+    const logicalTurned = this.pageToLeafTurned(page.index)
+    book.jumpTo(logicalTurnedToPhysical(logicalTurned, book.N, this.isRtl))
     if (!book.isOpen) this.setOpen(true)
     book.update(0)
-    this.tex?.prefetchAround(book.turned)
-    this.hooks.onTurned(book.turned, book.isOpen)
+    this.tex?.prefetchAround(this.isSingleSheet ? logicalTurned / 2 : logicalTurned)
+    this.hooks.onTurned(logicalTurned, book.isOpen)
     this.renderNow()
   }
 
@@ -1002,11 +1183,12 @@ export class ReaderScene {
       return
     }
     const t = Math.tan((FOV * Math.PI) / 360)
-    const needH = (BOOK.H + 1.2) * 1.04
+    const bookH = this.book?.H ?? BOOK.H
+    const needH = (bookH + 1.2) * 1.04
     const needW = (BOOK.W + 1.0) * 1.04
     const dist = Math.max(needH / 2 / t, needW / 2 / t / this.camera.aspect)
     this.view.tzoom = this.fitDist / dist
-    this.view.tx = side * (BOOK.W / 2)
+    this.view.tx = this.loaded?.pag.desktopSingleSheet ? 0 : side * (BOOK.W / 2)
     this.view.ty = 0
     this.needsRender = true
   }
@@ -1787,10 +1969,14 @@ export class ReaderScene {
     if (dir) {
       if (!canPageFrom(e.target, e.key) || this.mouseDown || this.drag) return
       e.preventDefault()
+      // In RTL books (右开本), ArrowLeft advances forward and ArrowRight goes back.
+      const effectiveDir: 1 | -1 = this.isRtl && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+        ? (dir === 1 ? -1 : 1)
+        : dir
       // Discrete presses retain order across animations, including direction changes.
       // Only one auto-repeat may wait behind the current turn.
       if (!e.repeat || !this.keyTurns.some(turn => turn.repeat)) {
-        if (this.keyTurns.length < 12) this.keyTurns.push({ dir, key: e.key, repeat: e.repeat })
+        if (this.keyTurns.length < 12) this.keyTurns.push({ dir: effectiveDir, key: e.key, repeat: e.repeat })
       }
       this.drainKeyTurns()
       return
@@ -1897,6 +2083,7 @@ export class ReaderScene {
 
   private cancelReveal() {
     this.pendingReveal = null
+    this.pendingRevealAnnotationId = null
     window.clearTimeout(this.revealTimer)
     this.revealTimer = 0
   }
@@ -1909,6 +2096,20 @@ export class ReaderScene {
     this.clearSelection()
     this.goToLeaf(this.pageToLeafTurned(pageIdx))
     this.pendingReveal = loc
+    this.needsRender = true
+  }
+
+  /** Jump to a physical PDF page and pulse a cross-view annotation once that page's text hydrates. */
+  revealPdfPageAnnotation(pdfPage: number, annotationId: string) {
+    const pag = this.loaded?.pag
+    if (!pag?.fixedLayout) return
+    const target = pag.pages.find((p) => !p.special && p.pdfSpec?.pdfPage === pdfPage)
+    if (!target) return
+    this.clearSelection()
+    this.goToLeaf(this.pageToLeafTurned(target.index))
+    const alreadyMapped = this.annotations.find((a) => a.id === annotationId)
+    if (alreadyMapped) this.pendingReveal = alreadyMapped.locator
+    else this.pendingRevealAnnotationId = annotationId
     this.needsRender = true
   }
 
@@ -1992,6 +2193,8 @@ export class ReaderScene {
         v.y += (v.ty - v.y) * k
       }
       this.hooks.onZoom(v.zoom)
+      const vis = this.visiblePages
+      this.tex?.setZoom?.(v.zoom, [vis.left, vis.right].filter((p) => p >= 0))
       active = true
     } else if (!v.focus && (Math.abs(v.x - v.tx) > 0.001 || Math.abs(v.y - v.ty) > 0.001)) {
       const k = 1 - Math.exp(-dt * 9)
@@ -2065,8 +2268,9 @@ export class ReaderScene {
   private updateCamera() {
     if (this.phone && this.book) {
       const b = this.book
-      const distance = Math.max(b.H / 2, b.W / this.camera.aspect / 2) / Math.tan(FOV * Math.PI / 360) + b.stackTop(1) + .006
-      updateReaderCamera(this.camera, b.W / 2, 0, distance, 0)
+      const baseDist = Math.max(b.H / 2, b.W / this.camera.aspect / 2) / Math.tan(FOV * Math.PI / 360) + b.stackTop(1) + .006
+      const distance = baseDist / Math.max(1, this.phoneZoom)
+      updateReaderCamera(this.camera, b.W / 2 + this.phonePanX, this.phonePanY, distance, 0)
       return
     }
     const D = this.dist
@@ -2152,12 +2356,14 @@ export class ReaderScene {
     const live = b.fullyOpen && !b.busy && !this.drag?.moved && !this.phoneGestures.turning
     // Prepare the destination's word boxes while hidden, so the settling frame
     // can restore hit-testing and selection without first rebuilding the whole DOM.
-    const left = this.phone ? -1 : b.turned * 2 - 1
-    const right = this.phone ? b.turned : b.turned * 2
+    const left = this.isSingleSheet ? -1 : physicalToLogicalPage(b.turned * 2 - 1, b.N, this.isRtl)
+    const right = this.isSingleSheet ? b.turned : physicalToLogicalPage(b.turned * 2, b.N, this.isRtl)
     const sig = `${left}|${right}`
-    if (sig !== this.lastTextSig) {
-      tl.setPage(0, pag.pages[left] ?? null)
-      tl.setPage(1, pag.pages[right] ?? null)
+    if (sig !== this.lastTextSig || this.forceTextRebuild) {
+      const force = this.forceTextRebuild
+      this.forceTextRebuild = false
+      tl.setPage(0, pag.pages[left] ?? null, force)
+      tl.setPage(1, pag.pages[right] ?? null, force)
       this.lastTextSig = sig
     }
     tl.setVisible(live)
@@ -2190,12 +2396,15 @@ export class ReaderScene {
       const loc = this.pendingReveal
       const targetPage = pag.pageForOffset(loc.chapter, loc.start)
       if (targetPage === left || targetPage === right) {
-        this.pendingReveal = null
-        tl.showPseudoSelection(loc)
-        this.revealTimer = window.setTimeout(() => {
-          tl.showPseudoSelection(null)
-          this.revealTimer = 0
-        }, 1800)
+        const pg = pag.pages[targetPage]
+        if (!pag.fixedLayout || !pg || pg.lines.length > 0) {
+          this.pendingReveal = null
+          tl.showPseudoSelection(loc)
+          this.revealTimer = window.setTimeout(() => {
+            tl.showPseudoSelection(null)
+            this.revealTimer = 0
+          }, 1800)
+        }
       }
     }
   }

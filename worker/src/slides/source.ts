@@ -1,3 +1,4 @@
+import { canonicalChapterPlainText, type CanonicalDocV1 } from '../../../shared/canonicalDoc';
 import { chapterIndices, isChapterBoundary, isNumberedChapter } from '../../../shared/chapters';
 import { htmlToText, parseEpub } from '../pipeline/epub';
 import { position } from '../mindmap/source';
@@ -50,6 +51,39 @@ export function slidesSource(bytes: Uint8Array, target: string) {
   if (text.length < 30) throw new HttpError(422, 'slides_empty', 'This chapter has too little text to make slides.');
   if (text.length > 1_200_000) throw new HttpError(422, 'slides_too_long', 'This chapter exceeds the current slides limit.');
   return { title: toc[index].title, parts: splitChapter(text) };
+}
+
+export function slidesSourceFromCanonical(doc: CanonicalDocV1, target: string) {
+  const toc: Array<{ href: string; title: string; chapter: number; level: number; block?: number }> = doc.toc.length
+    ? doc.toc
+    : doc.chapters.map(c => ({ href: c.href, title: c.title, chapter: c.index, level: 0 }));
+  const eligible = chapterIndices(toc);
+  const index = eligible.find(i => toc[i]!.href === target) ?? -1;
+  if (!eligible.includes(index)) throw new HttpError(422, 'slides_not_chapter', 'Slides are available for chapters only.');
+  const item = toc[index]!;
+  const boundaries = new Set(eligible);
+  const next = toc.slice(index + 1).find((entry, offset) => {
+    const absIdx = index + 1 + offset;
+    return boundaries.has(absIdx) || entry.level < item.level || (entry.level <= item.level && isChapterBoundary(entry.title));
+  });
+  const startCh = Math.max(0, item.chapter);
+  const startBlock = item.block ?? 0;
+  const endCh = next ? next.chapter : doc.chapters.length;
+  const endBlock = next?.block ?? 0;
+
+  const parts: string[] = [];
+  for (let i = startCh; i <= endCh && i < doc.chapters.length; i++) {
+    const ch = doc.chapters[i]!;
+    if (i === endCh && endBlock === 0) break;
+    const from = i === startCh ? startBlock : 0;
+    const to = i === endCh ? endBlock : ch.blocks.length;
+    if (to <= from) continue;
+    parts.push(canonicalChapterPlainText({ ...ch, blocks: ch.blocks.slice(from, to) }));
+  }
+  const text = parts.join('\n\n').trim();
+  if (text.length < 30) throw new HttpError(422, 'slides_empty', 'This chapter has too little text to make slides.');
+  if (text.length > 1_200_000) throw new HttpError(422, 'slides_too_long', 'This chapter exceeds the current slides limit.');
+  return { title: item.title, parts: splitChapter(text) };
 }
 export function splitChapter(text: string): string[] {
   const parts: string[] = [];

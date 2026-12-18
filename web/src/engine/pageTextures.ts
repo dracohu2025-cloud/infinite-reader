@@ -39,11 +39,25 @@ interface Job {
   prio: number
 }
 
+export interface PageTextureProvider {
+  readonly pageCount: number
+  onTextureReady?: () => void
+  onPageHydrated?: (page: number) => void
+  setAnisotropy(n: number): void
+  setMarks(marks: Annotation[], touched?: Set<number>): void
+  setPlaceMarks(placeMarks: PlaceHighlight[], touched?: Set<number>): void
+  setZoom?(zoom: number, visiblePages: readonly number[]): void
+  primeSpread(turned: number): void
+  get(index: number): THREE.Texture
+  prefetchAround(turned: number, span?: number, dir?: number): void
+  dispose(): void
+}
+
 /**
  * Page textures, rasterised in a worker (OffscreenCanvas) so that turning many leaves never blocks the main thread.
  * A texture is handed out immediately (blank paper) and swapped for the finished bitmap when the worker is done.
  */
-export class PageTextures {
+export class PageTextures implements PageTextureProvider {
   /** finished textures (LRU, most recent last) */
   private cache = new Map<number, THREE.Texture>()
   private wanted = new Set<number>()

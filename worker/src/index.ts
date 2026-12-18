@@ -2,6 +2,8 @@ import { slides } from './routes/slides';
 import { handleSlidesMessage, type SlidesMessage } from './slides/jobs';
 import { handleBookListMessage, type BookListMessage } from './booklist/jobs';
 import { booklists } from './routes/booklists';
+import { handlePdfOcrMessage, type PdfOcrMessage } from './ocr/jobs';
+import { ocr, ocrSource } from './routes/ocr';
 import { requestLocale, translate } from '../../shared/i18n';
 import { meterAccountRequest } from './lib/costMeter';
 import { readReplication } from './lib/readReplication';
@@ -55,6 +57,15 @@ app.use("/api/billing/webhook", async (c, next) => {
 });
 app.route("/api/billing/webhook", billingWebhook);
 
+// Short-lived HMAC-signed PDF source route for cloud OCR providers (no browser session cookies).
+app.use("/api/ocr-source/*", async (c, next) => {
+  await next();
+  if (!c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
+  c.res.headers.set("x-robots-tag", "noindex, nofollow");
+  c.res.headers.set("x-content-type-options", "nosniff");
+});
+app.route("/api/ocr-source", ocrSource);
+
 app.use("/api/*", originCheck);
 app.use("/api/*", async (c, next) => {
   await next();
@@ -75,6 +86,7 @@ app.route("/api/books", marks);
 app.route("/api/books", atlas);
 app.route("/api/books", mindmaps);
 app.route("/api/books", slides);
+app.route("/api/books", ocr);
 app.route("/api/ask", ask);
 
 app.all("/api/*", (c) => c.json({ error: { code: "not_found", message: translate("No such endpoint", requestLocale(c.req.raw)) } }, 404));
@@ -98,9 +110,12 @@ app.onError((err, c) => {
 
 export default {
   fetch: app.fetch,
-  async queue(batch: MessageBatch<IndexMessage | BookListMessage | SlidesMessage>, env: Env) {
+  async queue(batch: MessageBatch<IndexMessage | BookListMessage | SlidesMessage | PdfOcrMessage>, env: Env) {
     for (const message of batch.messages) {
-      if (message.body.type === 'slides') {
+      if (message.body.type === 'pdf_ocr') {
+        try { await handlePdfOcrMessage(env, message.body); message.ack(); }
+        catch { message.retry({ delaySeconds: 30 }); }
+      } else if (message.body.type === 'slides') {
         try { await handleSlidesMessage(env, message.body); message.ack(); }
         catch { message.retry({ delaySeconds: 30 }); }
       } else if (message.body.type === 'booklist') {
@@ -112,4 +127,4 @@ export default {
       }
     }
   },
-} satisfies ExportedHandler<Env, IndexMessage | BookListMessage | SlidesMessage>;
+} satisfies ExportedHandler<Env, IndexMessage | BookListMessage | SlidesMessage | PdfOcrMessage>;

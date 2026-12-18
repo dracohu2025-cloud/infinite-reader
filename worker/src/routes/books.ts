@@ -1,3 +1,5 @@
+import { detectBookFormat } from "../../../shared/pdfProfile";
+import { deleteBookDerivedObjects } from "../pipeline/source";
 import { deleteSlides } from '../slides/jobs';
 import { deleteBookList } from '../booklist/jobs';
 import { deleteMindmaps } from './mindmaps';
@@ -25,6 +27,13 @@ interface BookRow {
   bibliography_attempted_at: number | null;
   bibliography_error: string | null;
   filename: string | null;
+  format?: string | null;
+  page_count?: number | null;
+  pdf_profile?: string | null;
+  pdf_meta?: string | null;
+  text_doc_key?: string | null;
+  ocr_doc_key?: string | null;
+  default_view?: string | null;
   size_bytes: number;
   file_key: string;
   cover_key: string | null;
@@ -49,6 +58,13 @@ function summary(r: BookRow) {
     language: r.language,
     description: r.description,
     filename: r.filename,
+    format: r.format === "pdf" ? "pdf" : "epub",
+    pageCount: r.page_count ?? null,
+    pdfProfile: r.pdf_profile ?? null,
+    pdfMeta: safeJson(r.pdf_meta),
+    hasTextDoc: !!r.text_doc_key,
+    hasOcrDoc: !!r.ocr_doc_key,
+    defaultView: r.default_view === "original" ? "original" : "reflow",
     sizeBytes: r.size_bytes,
     hasCover: !!r.cover_key,
     status: r.status,
@@ -93,7 +109,20 @@ async function ownedBook(c: { env: Env; get: (k: "user") => { id: string } }, id
 
 export { ownedBook };
 
-const EPUB_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+function detectCoverMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+const MAX_COVER_BYTES = 128 * 1024;
 
 function maxUploadBytes(env: Env): number {
   const mb = Number(env.MAX_UPLOAD_MB);
@@ -110,7 +139,7 @@ books.post("/", async (c) => {
 
   const ctype = c.req.header("content-type") ?? "";
   let data: ArrayBuffer;
-  let filename = "book.epub";
+  let filename = "";
   let title: string | undefined;
   if (ctype.startsWith("multipart/form-data")) {
     const form = await c.req.formData();
@@ -133,34 +162,39 @@ books.post("/", async (c) => {
   }
   if (data.byteLength === 0) throw new HttpError(400, "empty_file", "Empty upload");
   if (data.byteLength > max) throw new HttpError(413, "too_large", `File exceeds ${c.env.MAX_UPLOAD_MB} MB`);
-  const head = new Uint8Array(data, 0, 4);
-  if (!EPUB_MAGIC.every((b, i) => head[i] === b)) throw new HttpError(415, "not_epub", "File is not a valid EPUB (zip) archive");
+  const head = new Uint8Array(data, 0, Math.min(data.byteLength, 1024));
+  const format = detectBookFormat(head, filename, ctype);
+  if (!format) throw new HttpError(415, "unsupported_format", "File must be a valid EPUB or PDF document");
   await assertShelfQuota(c.env, user, data.byteLength);
   const quota = await getShelfQuotaLimits(c.env, user);
 
   const id = newId();
-  const fileKey = `users/${user.id}/books/${id}.epub`;
+  const ext = format === "pdf" ? "pdf" : "epub";
+  const contentType = format === "pdf" ? "application/pdf" : "application/epub+zip";
+  const defaultView = format === "pdf" ? "original" : "reflow";
+  if (!filename) filename = `book.${ext}`;
+  const fileKey = `users/${user.id}/books/${id}.${ext}`;
   filename = filename.slice(-200);
-  await c.env.BOOKS.put(fileKey, data, { httpMetadata: { contentType: "application/epub+zip" } });
+  await c.env.BOOKS.put(fileKey, data, { httpMetadata: { contentType } });
   const t = now();
-  const fallbackTitle = title ?? (filename.replace(/\.epub$/i, "").trim() || "Untitled");
+  const fallbackTitle = title ?? (filename.replace(/\.(?:epub|pdf)$/i, "").trim() || "Untitled");
   const primary = primaryDatabase(c.env.DB);
   const inserted = quota.enforced
     ? await primary
         .prepare(
-          `INSERT INTO books (id, user_id, title, filename, size_bytes, file_key, status, created_at, updated_at)
-           SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'uploaded', ?7, ?7
+          `INSERT INTO books (id, user_id, title, filename, format, default_view, size_bytes, file_key, status, created_at, updated_at)
+           SELECT ?1, ?2, ?3, ?4, ?10, ?11, ?5, ?6, 'uploaded', ?7, ?7
            WHERE (?8 IS NULL OR (SELECT COUNT(*) FROM books WHERE user_id = ?2 AND status != 'deleting') + 1 <= ?8)
              AND (SELECT COALESCE(SUM(size_bytes), 0) FROM books WHERE user_id = ?2 AND status != 'deleting') + ?5 <= ?9`,
         )
-        .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t, quota.maxBooks, quota.maxStorageBytes)
+        .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t, quota.maxBooks, quota.maxStorageBytes, format, defaultView)
         .run()
     : await primary
         .prepare(
-          `INSERT INTO books (id, user_id, title, filename, size_bytes, file_key, status, created_at, updated_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'uploaded', ?7, ?7)`,
+          `INSERT INTO books (id, user_id, title, filename, format, default_view, size_bytes, file_key, status, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?8, ?9, ?5, ?6, 'uploaded', ?7, ?7)`,
         )
-        .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t)
+        .bind(id, user.id, fallbackTitle, filename, data.byteLength, fileKey, t, format, defaultView)
         .run();
 
   if (quota.enforced && inserted.meta.changes !== 1) {
@@ -178,7 +212,8 @@ books.post("/", async (c) => {
 
 books.get("/", async (c) => {
   const userId = c.get("user").id;
-  const rows = await c.env.DB.prepare(`SELECT id, title, author, language, description, filename, size_bytes,
+  const rows = await c.env.DB.prepare(`SELECT id, title, author, language, description, filename, format, page_count,
+    pdf_profile, pdf_meta, text_doc_key, ocr_doc_key, default_view, size_bytes,
     cover_key, status, error, chapter_count, chunk_count, indexed_chunks, shelf_indexed_chunks, progress, created_at, updated_at
     FROM books WHERE user_id = ?1 ORDER BY created_at DESC`)
     .bind(userId)
@@ -225,12 +260,13 @@ books.get("/:id/file", async (c) => {
   const range = c.req.header("range");
   const obj = await c.env.BOOKS.get(r.file_key, range ? { range: c.req.raw.headers } : undefined);
   if (!obj) throw new HttpError(404, "file_missing", "File missing");
+  const isPdf = r.format === "pdf";
   const headers = new Headers({
-    "content-type": "application/epub+zip",
+    "content-type": isPdf ? "application/pdf" : "application/epub+zip",
     "accept-ranges": "bytes",
     "cache-control": "private, max-age=3600",
     etag: obj.httpEtag,
-    "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(r.filename ?? "book.epub")}`,
+    "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(r.filename ?? (isPdf ? "book.pdf" : "book.epub"))}`,
   });
   if ("body" in obj && obj.body) {
     if (range && obj.range && "offset" in obj.range) {
@@ -255,6 +291,47 @@ books.get("/:id/cover", async (c) => {
     headers: {
       "content-type": obj.httpMetadata?.contentType ?? "image/jpeg",
       "cache-control": "private, max-age=86400",
+    },
+  });
+});
+
+/** Client-rendered thumbnail upload for PDF books (Workers have no native 2D canvas). */
+books.put("/:id/cover", async (c) => {
+  const r = await ownedBook(c, c.req.param("id"));
+  if (r.format !== "pdf") throw new HttpError(400, "invalid_request", "Cover upload is only supported for PDF books");
+  const declared = Number(c.req.header("content-length") ?? 0);
+  if (declared > MAX_COVER_BYTES) throw new HttpError(413, "too_large", "Cover exceeds 128 KB");
+  const buf = await c.req.arrayBuffer();
+  if (buf.byteLength === 0) throw new HttpError(400, "empty_file", "Empty cover");
+  if (buf.byteLength > MAX_COVER_BYTES) throw new HttpError(413, "too_large", "Cover exceeds 128 KB");
+  const mime = detectCoverMime(new Uint8Array(buf));
+  if (!mime) throw new HttpError(415, "invalid_cover", "Cover must be a JPEG, PNG, or WebP image");
+  const coverKey = `${r.file_key}.cover`;
+  await c.env.BOOKS.put(coverKey, buf, { httpMetadata: { contentType: mime } });
+  await primaryDatabase(c.env.DB)
+    .prepare("UPDATE books SET cover_key = ?2, updated_at = ?3 WHERE id = ?1 AND status != 'deleting'")
+    .bind(r.id, coverKey, now())
+    .run();
+  return c.json({ ok: true, hasCover: true });
+});
+
+/** Serve the canonical structured document (ir-doc.v1.json) for PDF reflow reading and offline caching. */
+books.get("/:id/doc", async (c) => {
+  const r = await ownedBook(c, c.req.param("id"));
+  const prefer = c.req.query("source");
+  const key =
+    prefer === "ocr"
+      ? r.ocr_doc_key
+      : prefer === "text"
+        ? r.text_doc_key
+        : (r.ocr_doc_key ?? r.text_doc_key);
+  if (!key) throw new HttpError(404, "no_doc", "Structured document not available");
+  const obj = await c.env.BOOKS.get(key);
+  if (!obj) throw new HttpError(404, "no_doc", "Structured document not available");
+  return new Response(obj.body, {
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "private, max-age=3600",
     },
   });
 });
@@ -323,6 +400,7 @@ books.delete("/:id", async (c) => {
   await deleteMindmaps(c.env.BOOKS, r.user_id, r.id);
   await deleteSlides(c.env.BOOKS, r.user_id, r.id);
   await deleteBookList(c.env.BOOKS, r.user_id, r.id);
+  await deleteBookDerivedObjects(c.env.BOOKS, r.user_id, r.id);
   await c.env.DB.prepare("DELETE FROM books WHERE id = ?1 AND user_id = ?2").bind(r.id, r.user_id).run();
   return c.json({ ok: true });
 });

@@ -10,12 +10,17 @@ import './tag-notes.css'
 export function TagNotesDialog({ tag, bookId, anchor, onClose }: {
   tag: string; bookId: string; anchor: HTMLButtonElement; onClose: () => void
 }) {
-  const { current, annotations, scene } = useReader()
+  const { current, annotations, scene, revealAnnotation } = useReader()
   const dialog = useRef<HTMLDialogElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const key = noteTagKey(tag)
   const matches = annotations.filter(a => a.bookId === bookId && a.note?.tags?.some(t => noteTagKey(t) === key))
-    .sort((a, b) => a.locator.chapter - b.locator.chapter || a.locator.start - b.locator.start || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    .sort((a, b) => {
+      if (a.locator.pdfPage && b.locator.pdfPage && a.locator.pdfPage !== b.locator.pdfPage) {
+        return a.locator.pdfPage - b.locator.pdfPage
+      }
+      return a.locator.chapter - b.locator.chapter || a.locator.start - b.locator.start || a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    })
   useLayoutEffect(() => {
     const el = dialog.current!
     scene?.suspendInteraction(true)
@@ -36,10 +41,10 @@ export function TagNotesDialog({ tag, bookId, anchor, onClose }: {
     </header>
     <div className="tag-notes-content" tabIndex={0} aria-label={t("本书中 #{0} 的原文和笔记", tag)}>
       {matches.length ? <div className="tag-notes-list">{matches.map(a => <article className="tag-notes-card" key={a.id} data-annotation-id={a.id}>
-        <div className="tag-notes-source"><span>{current?.parsed.chapters[a.locator.chapter]?.title || t("第 {0} 节", a.locator.chapter + 1)}</span>
+        <div className="tag-notes-source"><span>{(a.locator.mode && current?.readingMode && a.locator.mode !== current.readingMode && a.locator.pdfPage) ? `p. ${a.locator.pdfPage}` : (current?.parsed.chapters[a.locator.chapter]?.title || (a.locator.pdfPage ? `p. ${a.locator.pdfPage}` : t("第 {0} 节", a.locator.chapter + 1)))}</span>
           <button type="button" className="btn" onClick={() => {
             onClose()
-            scene?.revealLocator(a.locator)
+            revealAnnotation(a)
           }}>{t("回到原文")} <Icon.right size={14} /></button></div>
         <span className="tag-notes-label">{t("原文")}</span><blockquote>{a.quote || t("此标注未保存原文摘录。")}</blockquote>
         {a.note!.text.trim() && <><span className="tag-notes-label">{t("笔记")}</span><div className="tag-notes-text"><NoteMarkdown text={a.note!.text} /></div></>}

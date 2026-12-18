@@ -4,8 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build && node scripts/prerender-landing.mjs && node scripts/generate-sw.mjs",
+    "sync:pdfjs": "node scripts/sync-pdfjs-assets.mjs",
+    "dev": "node scripts/sync-pdfjs-assets.mjs && vite",
+    "build": "node scripts/sync-pdfjs-assets.mjs && tsc -b && vite build && node scripts/prerender-landing.mjs && node scripts/generate-sw.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -26,6 +27,7 @@
     "katex": "^0.16.47",
     "maplibre-gl": "6.15.0",
     "mermaid": "^12.2.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",

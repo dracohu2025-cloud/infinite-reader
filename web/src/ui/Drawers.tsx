@@ -57,13 +57,13 @@ export function LibraryDrawer() {
             input.current?.click()
           }}
         >
-          <Icon.upload size={16} /> {t("Add EPUB")}</button>
+          <Icon.upload size={16} /> {t("Add book")}</button>
         <button className="btn" onClick={() => void openSample()}>
           {t("Sample: Alice")}</button>
         <input
           ref={input}
           type="file"
-          accept=".epub,application/epub+zip"
+          accept=".epub,.pdf,application/epub+zip,application/pdf"
           hidden
           disabled={!canAdd}
           onChange={(e) => {
@@ -73,7 +73,7 @@ export function LibraryDrawer() {
           }}
         />
       </div>
-      <p className="hint">{canAdd ? t("Drop an .epub file anywhere on the desk to add it.") : t("Sign in to add a book.")}</p>
+      <p className="hint">{canAdd ? t("Drop an .epub or .pdf file anywhere on the desk to add it.") : t("Sign in to add a book.")}</p>
       <ul className="books">
         {library.map((b) => {
           const cloudBook = isCloud && !isLocalBookId(b.id)
@@ -166,7 +166,7 @@ function TocList({ nodes, activeIndex, activeRef, goToToc, onMindmap, readyTarge
 }
 
 export function TocDrawer() {
-  const { current, annotations, goToToc, scene, setPanel, session, turned, open } = useReader()
+  const { current, annotations, goToToc, revealAnnotation, scene, setPanel, session, turned, open } = useReader()
   const [tab, setTab] = useState<'toc' | 'marks'>('toc')
   const [map, setMap] = useState<{ bookId: string; target: string; title: string } | null>(null)
   const readyTargets = useReadyMindmaps(current?.meta.status ? current.meta.id : undefined, session.status === 'user' ? session.user.id : undefined)
@@ -205,7 +205,12 @@ export function TocDrawer() {
   const slideChapters = new Set(chapterIndices(current.parsed.toc))
   const readySlides = slideIndex?.key === indexKey ? slideIndex.targets : new Set<string>()
   // Clause marks are a reading aid along the text, not a saved highlight; a dense passage must not bury notes.
-  const marks = annotations.filter((a) => a.kind !== 'judou').sort((a, b) => a.locator.chapter - b.locator.chapter || a.locator.start - b.locator.start)
+  const marks = annotations.filter((a) => a.kind !== 'judou').sort((a, b) => {
+    if (a.locator.pdfPage && b.locator.pdfPage && a.locator.pdfPage !== b.locator.pdfPage) {
+      return a.locator.pdfPage - b.locator.pdfPage
+    }
+    return a.locator.chapter - b.locator.chapter || a.locator.start - b.locator.start
+  })
   return (
     <Drawer bodyRef={bodyRef} onClose={() => setPanel('none')} tabs={
       <div className="tabs">
@@ -234,7 +239,7 @@ export function TocDrawer() {
               <button
                 onClick={() => {
                   setPanel('none')
-                  scene?.revealLocator(a.locator)
+                  revealAnnotation(a)
                 }}
               >
                 <span className="dot" style={{ background: MARK_COLORS[a.color].fill }} />

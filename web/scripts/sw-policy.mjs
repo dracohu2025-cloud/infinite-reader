@@ -1,4 +1,4 @@
-const EXCLUDED_PRECACHE = /(?:AtlasMap|AnswerText|Landing|mermaid|cytoscape|katex|KaTeX)/i
+const EXCLUDED_PRECACHE = /(?:AtlasMap|AnswerText|Landing|mermaid|cytoscape|katex|KaTeX|pdfjs|pdf\.worker)/i
 const FONT_EXT = /\.(?:woff2?|ttf|otf)$/i
 const CORE_LATIN_FONT = /(?:eb-garamond|inter|caveat)-latin(?:-ext)?-wght-(?:normal|italic)/i
 
@@ -91,7 +91,8 @@ export function classifySwRequest(url, isNavigate) {
     pathname === '/icons.svg' ||
     pathname.startsWith('/pwa/') ||
     pathname.startsWith('/samples/') ||
-    pathname.startsWith('/fonts/')
+    pathname.startsWith('/fonts/') ||
+    pathname.startsWith('/pdfjs/')
   ) {
     return 'static-asset'
   }

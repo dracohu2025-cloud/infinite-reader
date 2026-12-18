@@ -49,6 +49,8 @@ interface Flyer {
 
 export interface BookOptions {
   singlePage?: boolean
+  desktopSingleSheet?: boolean
+  showThrough?: number
   pageHeight?: number
   leafCount: number
   turned: number
@@ -76,6 +78,8 @@ export class BookModel {
   readonly W = BOOK.W
   readonly H: number
   readonly singlePage: boolean
+  readonly desktopSingleSheet: boolean
+  private readonly customShowThrough?: number
   readonly OH = BOOK.OH
   readonly tb = BOOK.TB
   readonly N: number
@@ -120,6 +124,8 @@ export class BookModel {
   constructor(opts: BookOptions) {
     this.H = opts.pageHeight ?? BOOK.H
     this.singlePage = opts.singlePage ?? false
+    this.desktopSingleSheet = opts.desktopSingleSheet ?? false
+    this.customShowThrough = opts.showThrough
     const { W, H, OH, tb } = this
     this.N = opts.leafCount
     this.getTexture = opts.getTexture
@@ -260,6 +266,7 @@ export class BookModel {
     lm.key = k
     lm.uniforms.uLightDirV.value.copy(this.lightDirV)
     if (this.singlePage) { lm.uniforms.uShowThrough.value = 0; lm.uniforms.uPhone.value = 1 }
+    else if (this.customShowThrough !== undefined) lm.uniforms.uShowThrough.value = this.customShowThrough
     lm.setTextures(this.getTexture(2 * k), this.getTexture(2 * k + 1))
     this.used.set(k, lm)
     return lm
@@ -344,7 +351,9 @@ export class BookModel {
     this.lastPsi = this.psi
     const theta = Math.PI - this.psi
     this.leftPivot.rotation.y = theta
-    this.group.position.x = -(this.W / 2 + this.zh * 0.1) * (1 - this.open01) * 1
+    this.group.position.x = this.desktopSingleSheet
+      ? -this.W / 2
+      : -(this.W / 2 + this.zh * 0.1) * (1 - this.open01) * 1
     this.restDirty = true
   }
 

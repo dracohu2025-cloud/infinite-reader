@@ -79,8 +79,8 @@ export function ShelfControls({ onOpenCosts }: { onOpenCosts?: () => void }) {
       {!guest && <button
         type="button"
         className="shelf-control shelf-upload"
-        aria-label={t("Add EPUB")}
-        title={t("Add EPUB")}
+        aria-label={t("Add book")}
+        title={t("Add EPUB or PDF")}
         onClick={() => {
           setOpen(null)
           if (!canImportBook()) {
@@ -95,14 +95,14 @@ export function ShelfControls({ onOpenCosts }: { onOpenCosts?: () => void }) {
         }}
       >
         <Icon.plus size={17} />
-        <span>{t("Add EPUB")}</span>
+        <span>{t("Add book")}</span>
       </button>}
       {session.status !== 'checking' && <span className="shelf-control-divider" aria-hidden="true" />}
       <AccountChip embedded onOpenCosts={onOpenCosts} open={open === 'account'} onOpenChange={(value) => setOpen(value ? 'account' : null)} />
       <input
         ref={fileInput}
         type="file"
-        accept=".epub,application/epub+zip"
+        accept=".epub,.pdf,application/epub+zip,application/pdf"
         hidden
         disabled={session.status !== 'user' || !canImportBook()}
         onChange={(e) => {

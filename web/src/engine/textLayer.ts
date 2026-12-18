@@ -1,7 +1,8 @@
 import { t } from '../i18n/runtime.ts'
 import type { TextAtlasPlace } from '../../../shared/textAtlas.ts'
 import { measure, type LayoutConfig, type Page } from '../book/layout'
-import { contentOrigin, markBand, markUnderPoint, rangeRects } from '../book/pageRender'
+import { contentOrigin, fixedMarginNoteBoxes, markBand, markUnderPoint, rangeRects } from '../book/pageRender'
+import type { PdfPageLink } from '../book/pdf/textNormalize'
 import { placeLineFontSize, TEXT_PIN_ICON, type PlaceHighlight } from '../book/placeHighlights'
 import { openPassageAnchorHref } from '../book/passageAnchor'
 import type { Footnote } from '../book/types'
@@ -84,6 +85,7 @@ export class TextLayer {
   private interactive = false
   private activeNoteKey: string | null = null
   private placeMarks: readonly PlaceHighlight[] = []
+  private marks: readonly Annotation[] = []
   private selectedPlaceId: string | null = null
   private onNoteClick?: (id: string, rect: DOMRect) => void
 
@@ -93,6 +95,8 @@ export class TextLayer {
 
   private onPlaceClick?: (place: TextAtlasPlace, anchor: HTMLButtonElement) => void
 
+  private onPdfLinkClick?: (link: PdfPageLink, anchor: HTMLButtonElement) => void
+
   constructor(
     parent: HTMLElement,
     cfg: LayoutConfig,
@@ -100,12 +104,14 @@ export class TextLayer {
     onFootnoteClick?: (note: Footnote, anchor: HTMLButtonElement) => void,
     onTagClick?: (tag: string, anchor: HTMLButtonElement) => void,
     onPlaceClick?: (place: TextAtlasPlace, anchor: HTMLButtonElement) => void,
+    onPdfLinkClick?: (link: PdfPageLink, anchor: HTMLButtonElement) => void,
   ) {
     this.cfg = cfg
     this.onNoteClick = onNoteClick
     this.onFootnoteClick = onFootnoteClick
     this.onTagClick = onTagClick
     this.onPlaceClick = onPlaceClick
+    this.onPdfLinkClick = onPdfLinkClick
     this.root = document.createElement('div')
     this.root.className = 'text-layer'
     const mk = (): Slot => {
@@ -135,9 +141,16 @@ export class TextLayer {
     this.updateNoteInteractivity()
   }
 
-  setPage(slot: 0 | 1, page: Page | null) {
+  setMarks(marks: readonly Annotation[]) {
+    this.marks = marks
+    for (const [slotIdx, s] of this.slots.entries()) {
+      if (s.page?.fixedLayout) this.setPage(slotIdx as 0 | 1, s.page, true)
+    }
+  }
+
+  setPage(slot: 0 | 1, page: Page | null, force = false) {
     const s = this.slots[slot]
-    if (s.page === page) return
+    if (!force && s.page === page) return
     s.page = page
     // remove words
     for (const child of Array.from(s.el.children)) if (child !== s.sel && child !== s.pinsRoot) child.remove()
@@ -160,15 +173,27 @@ export class TextLayer {
         const next = line.words[wi + 1]
         sp.className = 'w'
         sp.textContent = w.inlineImage ? (w.inlineImage.alt || '\uFFFC') + (w.space ? ' ' : '') : w.space ? w.text + ' ' : w.text
-        // Include justification gaps in the hit box without painting one selection per glyph.
-        const width = w.inlineImage
-          ? Math.max(w.w, next ? next.x - w.x : w.w)
-          : Math.max(measure(w.font, sp.textContent), next ? next.x - w.x : w.w)
+        // Fixed-layout PDF words use their authoritative PDF box width; reflow words include justification gaps.
+        const measured = w.inlineImage ? w.w : measure(w.font, sp.textContent)
+        const width = w.fixedWidth
+          ? Math.max(2, w.w)
+          : w.inlineImage
+            ? Math.max(w.w, next ? next.x - w.x : w.w)
+            : Math.max(measured, next ? next.x - w.x : w.w)
         sp.style.width = width + 'px'
         if (w.inlineImage) sp.style.overflow = 'hidden'
         sp.style.font = w.font
         sp.style.lineHeight = line.h + 'px'
         sp.style.height = line.h + 'px'
+        if (w.fixedWidth) {
+          sp.dataset.fixed = '1'
+          if (measured > 0.5) {
+            const stretch = width / measured
+            if (Math.abs(stretch - 1) > 0.03) {
+              sp.style.letterSpacing = `${((width - measured) / Math.max(1, sp.textContent.length)).toFixed(2)}px`
+            }
+          }
+        }
         sp.dataset.s = String(w.s)
         sp.dataset.e = String(w.e)
         sp.dataset.c = String(page.chapter)
@@ -289,8 +314,62 @@ export class TextLayer {
         }
       }
     }
+    // Fixed-layout PDF outer-margin note badges: clickable hit buttons that anchor floating LiveNoteEditor.
+    if (page.fixedLayout) {
+      for (const [i, badge] of fixedMarginNoteBoxes(page, this.marks, this.cfg).entries()) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'inline-note-hit margin-note-hit'
+        button.dataset.ui = ''
+        button.dataset.inlineNoteId = badge.id
+        button.setAttribute('aria-label', t('编辑笔记{0}', badge.preview ? `：${badge.preview}` : ''))
+        button.title = badge.preview || t('编辑笔记')
+        Object.assign(button.style, {
+          position: 'absolute', left: '0', top: '0', transformOrigin: '0 0',
+          width: `${badge.w}px`, height: `${badge.h}px`, padding: '0', margin: '0',
+          border: '0', background: 'transparent', cursor: 'pointer', userSelect: 'none',
+        })
+        const key = `${page.index}:m${i}`
+        button.onclick = (event) => {
+          event.stopPropagation()
+          if (!this.visible || !this.interactive) return
+          this.activeNoteKey = key
+          this.onNoteClick?.(badge.id, button.getBoundingClientRect())
+        }
+        button.onpointerdown = (event) => event.stopPropagation()
+        button.onmousedown = (event) => event.stopPropagation()
+        button.ondblclick = (event) => event.stopPropagation()
+        s.notes.push({ id: badge.id, key, el: button, x: o.x + badge.x, y: o.y + badge.y, w: badge.w, h: badge.h })
+        frag.appendChild(button)
+      }
+      // Clickable PDF internal cross-references & safe external URL links.
+      for (const link of page.pdfLinks ?? []) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'pdf-link-hit'
+        button.dataset.ui = ''
+        button.setAttribute('aria-label', link.targetPdfPage ? t('跳转到第 {0} 页', link.targetPdfPage) : (link.url ?? ''))
+        button.title = link.targetPdfPage ? t('跳转到第 {0} 页', link.targetPdfPage) : (link.url ?? '')
+        Object.assign(button.style, {
+          position: 'absolute', left: '0', top: '0', transformOrigin: '0 0',
+          width: `${link.w}px`, height: `${link.h}px`, padding: '0', margin: '0',
+          border: '0', background: 'transparent', cursor: 'pointer', userSelect: 'none',
+        })
+        button.onpointerdown = button.onmousedown = button.ondblclick = (event) => event.stopPropagation()
+        button.onclick = (event) => {
+          event.stopPropagation()
+          if (this.visible && this.interactive) this.onPdfLinkClick?.(link, button)
+        }
+        s.tags.push({ el: button, x: o.x + link.x, y: o.y + link.y, w: link.w, h: link.h })
+        frag.appendChild(button)
+      }
+    }
     s.el.insertBefore(frag, s.pinsRoot)
     this.renderSlotPlacePins(s)
+    if (s.project) {
+      this.projectBoxes([...s.words, ...s.notes, ...s.footnotes, ...s.tags, ...s.places], s.project)
+      this.projectHighlights(s)
+    }
     this.updateNoteInteractivity()
   }
 
@@ -559,7 +638,8 @@ export class TextLayer {
       for (const r of rangeRects(s.page, loc.start, loc.end)) {
         const d = document.createElement('div')
         d.className = 'sel-rect'
-        s.highlights.push({ el: d, x: o.x + r.x0 - 1, y: o.y + r.line.y + r.line.baseline - this.cfg.fontSize * 0.88, w: r.x1 - r.x0 + 2, h: this.cfg.fontSize * 1.16 })
+        const size = s.page.fixedLayout ? Math.max(8, r.line.words[0]?.size ?? r.line.h * 0.85) : this.cfg.fontSize
+        s.highlights.push({ el: d, x: o.x + r.x0 - 1, y: o.y + r.line.y + r.line.baseline - size * 0.88, w: r.x1 - r.x0 + 2, h: size * 1.16 })
         s.sel.appendChild(d)
       }
       this.projectHighlights(s)
@@ -578,13 +658,18 @@ export class TextLayer {
       const start = Number(box.el.dataset.s), end = Number(box.el.dataset.e)
       if (end <= start) continue
       const text = (box.el.textContent ?? '').slice(0, end - start)
-      let prefix = '', offset = 0, before = 0
-      for (const char of text) {
-        prefix += char
-        const after = measure(box.el.style.font, prefix)
-        if (p.x < (before + after) / 2) break
-        offset += char.length
-        before = after
+      let offset = 0
+      if (box.el.dataset.fixed === '1' && box.w > 0) {
+        offset = Math.min(text.length, Math.max(0, Math.round((p.x / box.w) * text.length)))
+      } else {
+        let prefix = '', before = 0
+        for (const char of text) {
+          prefix += char
+          const after = measure(box.el.style.font, prefix)
+          if (p.x < (before + after) / 2) break
+          offset += char.length
+          before = after
+        }
       }
       return { chapter: Number(box.el.dataset.c), offset: start + offset, page: Number(box.el.dataset.p), rect: box.el.getBoundingClientRect() }
     }

@@ -1,6 +1,6 @@
 /** Extracted evidence, not externally verified catalogue data. */
 export interface MetadataSource {
-  kind: 'opf' | 'copyright-page';
+  kind: 'opf' | 'copyright-page' | 'pdf-info';
   path: string;
   field: string;
   index: number;
@@ -32,7 +32,7 @@ export interface BookContributor {
 export interface BookBibliography {
   schemaVersion: 1;
   extractorVersion: 1;
-  format: 'epub';
+  format: 'epub' | 'pdf';
   extractedAt: number;
   titles: MetadataValue[];
   contributors: BookContributor[];
