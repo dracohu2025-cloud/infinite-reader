@@ -268,7 +268,7 @@ export async function assertShelfQuota(
   const usedBooks = usage?.books ?? 0;
   const usedBytes = usage?.bytes ?? 0;
   if (quota.maxBooks !== null && usedBooks + 1 > quota.maxBooks) {
-    throw new HttpError(403, 'book_limit_reached', 'You have reached your bookshelf limit. Subscribe to Pro for more space.', {
+    throw new HttpError(403, 'book_limit_reached', 'You have reached your bookshelf limit. Please delete older books to free up space.', {
       plan: quota.plan,
       usedBooks,
       maxBooks: quota.maxBooks,
