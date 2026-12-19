@@ -1,6 +1,7 @@
 import { t, getLocale } from '../i18n'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BookBibliography, MetadataSource, MetadataValue } from '../../../shared/bibliography'
+import { needsOcrProfile } from '../../../shared/pdfProfile.ts'
 import type { BookMeta } from '../book/types'
 import { api, ApiError } from '../api/http'
 import { useReader } from '../store/useReader'
@@ -37,6 +38,8 @@ export function BookInfoDialog({ book, cloud, anchor, onClose }: {
   const dialog = useRef<HTMLDialogElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   const currentBookId = useReader((s) => s.current?.meta.id)
+  const livePdfProfile = useReader((s) => (s.current?.meta.id === book.id ? s.current.pdfSession?.profile : undefined))
+  const effectivePdfProfile = livePdfProfile ?? book.pdfProfile
   const openPdfOcr = useReader((s) => s.openPdfOcr)
   const [result, setResult] = useState<Result | null>(null)
   const [busy, setBusy] = useState(cloud)
@@ -145,8 +148,8 @@ export function BookInfoDialog({ book, cloud, anchor, onClose }: {
           {rawOpen && <pre>{JSON.stringify(b, null, 2)}</pre>}</details>
       </> : <dl className="book-info-fields"><div className="book-info-row"><dt>{t("书架作者")}</dt><dd>{book.author || t("未提供")}</dd></div></dl>}
       <dl className="book-info-fields book-info-file"><div className="book-info-row"><dt>{t("文件名")}</dt><dd>{book.filename || t("未提供")}</dd></div>
-        {book.format === 'pdf' && book.pdfProfile && <div className="book-info-row"><dt>{t("PDF 文档类型")}</dt><dd>{t(PDF_PROFILE_LABELS[book.pdfProfile] ?? book.pdfProfile)}{book.hasOcrDoc ? ` · ${t("已完成 OCR 文字识别")}` : ''}</dd></div>}
-        {book.format === 'pdf' && typeof book.pageCount === 'number' && <div className="book-info-row"><dt>{t("共 {0} 页", book.pageCount)}</dt><dd>{cloud && currentBookId === book.id && <button type="button" className="btn small" onClick={() => { onClose(); openPdfOcr() }}>{book.hasOcrDoc ? t("管理 / 查看 OCR") : t("云端 OCR 识别文字")}</button>}</dd></div>}
+        {book.format === 'pdf' && effectivePdfProfile && <div className="book-info-row"><dt>{t("PDF 文档类型")}</dt><dd>{t(PDF_PROFILE_LABELS[effectivePdfProfile] ?? effectivePdfProfile)}{book.hasOcrDoc ? ` · ${t("已完成 OCR 文字识别")}` : ''}</dd></div>}
+        {book.format === 'pdf' && typeof book.pageCount === 'number' && <div className="book-info-row"><dt>{t("共 {0} 页", book.pageCount)}</dt><dd>{cloud && currentBookId === book.id && (needsOcrProfile(effectivePdfProfile) || book.hasOcrDoc) && <button type="button" className="btn small" onClick={() => { onClose(); openPdfOcr() }}>{book.hasOcrDoc ? t("管理 / 查看 OCR") : t("云端 OCR 识别文字")}</button>}</dd></div>}
         {typeof book.size === 'number' && <div className="book-info-row"><dt>{t("文件大小")}</dt><dd>{(book.size / 1024 / 1024).toFixed(2)} MB</dd></div>}</dl>
     </div>
   </dialog>

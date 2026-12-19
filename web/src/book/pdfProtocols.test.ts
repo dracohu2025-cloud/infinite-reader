@@ -152,6 +152,28 @@ test('classifyPdfProfile covers all 8 real-world PDF profiles', () => {
   assert.equal(hybrid.profile, 'hybrid')
   assert.deepEqual(hybrid.meta.missingTextPages, [4, 6])
 
+  // 5b. illustrated digital book with chapter dividers, blank pages, and captioned maps must stay digital_good (no OCR needed)
+  const illustratedDigital = classifyPdfProfile({
+    pageCount: 372,
+    probes: [
+      ...Array.from({ length: 15 }, (_, i) => ({
+        pageNumber: i * 20 + 5,
+        width: 595,
+        height: 842,
+        text: prose.repeat(5),
+        fullPageImageRatio: 0,
+      })),
+      { pageNumber: 9, width: 595, height: 842, text: '第一章 古代以前：中国地区考古略说', fullPageImageRatio: 0 },
+      { pageNumber: 17, width: 595, height: 842, text: '现代人类扩散路线图', fullPageImageRatio: 0.35 },
+      { pageNumber: 52, width: 595, height: 842, text: '第二章 中国文化的黎明', fullPageImageRatio: 0 },
+      { pageNumber: 84, width: 595, height: 842, text: '两河与埃及地形图', fullPageImageRatio: 0.42 },
+      { pageNumber: 100, width: 595, height: 842, text: '', fullPageImageRatio: 0 },
+    ],
+  })
+  assert.equal(illustratedDigital.profile, 'digital_good')
+  assert.equal(needsOcrProfile(illustratedDigital.profile), false)
+  assert.deepEqual(illustratedDigital.meta.missingTextPages, [])
+
   // 6. slide_landscape (16:9 presentation)
   const slides = classifyPdfProfile({
     pageCount: 35,

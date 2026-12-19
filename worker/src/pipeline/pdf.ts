@@ -507,7 +507,9 @@ export async function parsePdfFromR2(
             viewport.width,
             viewport.height,
           );
-          if (plainText.replace(/\s+/g, '').length < 40) missingTextPages.add(p);
+          if (classified.profile === 'hybrid' && plainText.replace(/\s+/g, '').length < 15) {
+            missingTextPages.add(p);
+          }
           extracted = {
             pageNumber: p,
             width: viewport.width,

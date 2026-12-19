@@ -34,6 +34,7 @@ export function PhoneToolbar() {
           const pdfSession = current.pdfSession
           const hasOcrDoc = Boolean(current.meta.hasOcrDoc || pdfSession.canonicalDoc?.source === 'pdf_ocr' || pdfSession.canonicalDoc?.source === 'pdf_hybrid')
           const needsOcr = needsOcrProfile(pdfSession.profile)
+          if (!needsOcr && !hasOcrDoc) return null
           return (
             <div className="phone-pdf-section">
               <button

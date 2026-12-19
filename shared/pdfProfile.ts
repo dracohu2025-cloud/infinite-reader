@@ -263,6 +263,7 @@ export function classifyPdfProfile(input: {
   const tallStripPages: number[] = []
 
   let healthyPages = 0
+  let blankSpacerPages = 0
   let sandwichPages = 0
   let landscapePages = 0
   let wideSpreadCandidates = 0
@@ -297,13 +298,19 @@ export function classifyPdfProfile(input: {
 
     const isGarbled = health.validChars + health.garbageChars >= 15 && (health.garbageRatio >= 0.03 || health.fragmentationScore >= 0.65)
     const isSandwich = img >= 0.72 && inv >= 0.55 && health.validChars >= 20
-    const isMissingText = health.validChars < 40 && !isGarbled
+    // Chapter title pages, captioned map/figure pages, and blank spacers in a digital book are not scanned prose.
+    const hasImageMetric = typeof p.fullPageImageRatio === 'number'
+    const isShortDigitalPage = hasImageMetric && !isGarbled && health.validChars >= 4 && health.validChars < 40 && img < 0.65
+    const isBlankSpacer = hasImageMetric && !isGarbled && health.validChars === 0 && img < 0.15
+    const isMissingText = health.validChars < 40 && !isGarbled && !isShortDigitalPage && !isBlankSpacer
 
     if (isSandwich) {
       sandwichPages++
       missingTextPages.push(p.pageNumber)
     } else if (isGarbled) {
       garbledPages.push(p.pageNumber)
+    } else if (isBlankSpacer) {
+      blankSpacerPages++
     } else if (isMissingText) {
       missingTextPages.push(p.pageNumber)
     } else {
@@ -311,7 +318,8 @@ export function classifyPdfProfile(input: {
     }
   }
 
-  const healthyPageRatio = n > 0 ? healthyPages / n : 0
+  const nonBlankCount = n - blankSpacerPages
+  const healthyPageRatio = nonBlankCount > 0 ? healthyPages / nonBlankCount : 0
   const sandwichRatio = n > 0 ? sandwichPages / n : 0
   const garbledRatio = n > 0 ? garbledPages.length / n : 0
   const landscapeRatio = n > 0 ? landscapePages / n : 0
@@ -332,8 +340,11 @@ export function classifyPdfProfile(input: {
     (gutterPages / n >= 0.35 || highImageRatio >= 0.5 || medianCharsPerPage >= 450)
 
   let profile: PdfProfile
-  if (n === 0 || pageCount <= 0) {
+  if (n === 0 || pageCount <= 0 || nonBlankCount === 0) {
     profile = 'scanned_image'
+    if (nonBlankCount === 0) {
+      for (const p of validProbes) missingTextPages.push(p.pageNumber)
+    }
   } else if (sandwichRatio >= 0.45) {
     profile = 'scanned_with_ocr_layer'
   } else if (garbledRatio >= 0.3 || (fragmentedPages / n >= 0.5 && healthyPageRatio < 0.5)) {
@@ -346,7 +357,7 @@ export function classifyPdfProfile(input: {
     profile = 'hybrid'
   } else if (highImageRatio >= 0.7 && medianCharsPerPage < 40 && !spreadScanned && pageCount <= 120 && landscapeRatio >= 0.35) {
     profile = 'image_heavy'
-  } else if (healthyPageRatio < 0.25) {
+  } else if (healthyPageRatio < 0.25 || medianCharsPerPage < 20) {
     // Low-text documents with full-page raster images are treated as scanned books unless clearly visual-heavy.
     profile = highImageRatio >= 0.7 && avgImageRatio >= 0.8 && medianCharsPerPage < 15 && pageCount <= 40 ? 'image_heavy' : 'scanned_image'
   } else {

@@ -40,6 +40,7 @@ export function PdfControls({ openMenu, onOpenChange }: { openMenu: boolean; onO
   const profile = session.profile
   const needsOcr = needsOcrProfile(profile)
   const hasOcrDoc = Boolean(current.meta.hasOcrDoc || session.canonicalDoc?.source === 'pdf_ocr' || session.canonicalDoc?.source === 'pdf_hybrid')
+  const showOcrAction = needsOcr || hasOcrDoc
   const promoteOcrAction = needsOcr && !hasOcrDoc && profile !== 'hybrid'
 
   const profileHint =
@@ -179,22 +180,22 @@ export function PdfControls({ openMenu, onOpenChange }: { openMenu: boolean; onO
 
           {needsOcr && profileHint && !hasOcrDoc && <p className="pdf-hint">{profileHint}</p>}
 
-          <button
-            type="button"
-            className={'pdf-ocr-cta' + (needsOcr && !hasOcrDoc ? ' primary' : '')}
-            onClick={() => {
-              onOpenChange(false)
-              openPdfOcr()
-            }}
-          >
-            {hasOcrDoc
-              ? t('管理 / 查看 OCR')
-              : profile === 'hybrid' && session.pdfMeta.missingTextPages.length > 0
-                ? t('定向补扫缺字页 ({0} 页)', session.pdfMeta.missingTextPages.length)
-                : needsOcr
-                  ? t('云端 OCR 识别文字')
-                  : t('OCR 识别文字')}
-          </button>
+          {showOcrAction && (
+            <button
+              type="button"
+              className={'pdf-ocr-cta' + (needsOcr && !hasOcrDoc ? ' primary' : '')}
+              onClick={() => {
+                onOpenChange(false)
+                openPdfOcr()
+              }}
+            >
+              {hasOcrDoc
+                ? t('管理 / 查看 OCR')
+                : profile === 'hybrid' && session.pdfMeta.missingTextPages.length > 0
+                  ? t('定向补扫缺字页 ({0} 页)', session.pdfMeta.missingTextPages.length)
+                  : t('云端 OCR 识别文字')}
+            </button>
+          )}
         </div>
       )}
     </div>
