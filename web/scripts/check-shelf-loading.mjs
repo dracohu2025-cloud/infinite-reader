@@ -32,7 +32,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const check = (ok, label) => { assert.ok(ok, label); console.log('PASS', label) }
 const home = async () => {
   await page.goto(process.env.READER_URL || 'http://127.0.0.1:5175/shelf', { waitUntil: 'domcontentloaded' })
-  await page.waitForSelector('.shelf-book-open')
+  await page.waitForFunction(() => window.__store?.getState().session.status === 'user')
+  await page.waitForSelector('.shelf-book-open:not([data-sample])')
   held = null
 }
 async function clickAndHold(keyboard = false) {
@@ -41,8 +42,9 @@ async function clickAndHold(keyboard = false) {
   else await page.click('.shelf-book-open')
   check(await page.evaluate(() => window.__store.getState().loading?.label === 'Loading book'), 'loading is set by the click before file response')
   await page.waitForSelector('.loading', { visible: true, timeout: 1000 })
+  for (let i = 0; i < 50 && held === null; i++) await sleep(100)
   await sleep(250)
-  check(held !== null && requests === before + 1, 'file remains pending while feedback is visible')
+  check(held !== null && requests === before + 1, `file remains pending while feedback is visible (held=${held !== null}, requests=${requests}, before=${before})`)
   check(await page.$eval('.loading', e => Number(getComputedStyle(e).opacity) > 0 && e.getBoundingClientRect().width > 0), 'loading overlay is visible during download')
   return held
 }
@@ -53,7 +55,7 @@ try {
     await request.respond({ status, contentType: 'application/json', body: JSON.stringify({ error: { code: 'test_error', message: 'Test download failure' } }) })
     await page.waitForFunction(() => !document.querySelector('.loading'))
     check(await page.evaluate(() => window.__store.getState().loading === null), `${status} failure clears loading`)
-    if (status !== 401) await page.waitForSelector('.shelf-book-open')
+    if (status !== 401) await page.waitForSelector('.shelf-book-open:not([data-sample])')
     else check(await page.evaluate(() => window.__store.getState().session.status === 'anon'), 'expired login still returns to signed-out state')
   }
   await home()

@@ -10,6 +10,7 @@ import '@fontsource-variable/inter'
 import { makeCover } from '../engine/cover'
 import { identifyBookMap, type BookMap } from '../atlas/catalog'
 import type { LoadedBook } from '../engine/scene'
+import { decodeBoundedBitmap } from './bitmapPool'
 import { parseEpub } from './epub'
 import { DEFAULT_LAYOUT, paginate, type LayoutConfig } from './layout'
 import type { PdfBookSession } from './pdf/session'
@@ -54,11 +55,12 @@ async function blobToDataUrl(b: Blob) {
 }
 
 async function thumb(blob: Blob) {
-  const bmp = await createImageBitmap(blob)
+  const bmp = await decodeBoundedBitmap(blob, 440)
+  if (!bmp) return undefined
   const s = 220 / Math.max(bmp.width, bmp.height)
   const c = document.createElement('canvas')
-  c.width = Math.round(bmp.width * s)
-  c.height = Math.round(bmp.height * s)
+  c.width = Math.max(1, Math.round(bmp.width * s))
+  c.height = Math.max(1, Math.round(bmp.height * s))
   c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
   bmp.close()
   return c.toDataURL('image/jpeg', 0.8)
@@ -162,38 +164,38 @@ export async function prepareBook(
   const pag = await paginate(parsed, cfg, (p) => onProgress?.(0.2 + p * 0.65, t("Typesetting")))
   pag.fonts = fonts
   onProgress?.(0.88, t("Binding"))
+  // Decode page images lazily inside PageTextures with a bounded LRU cache so large photo EPUBs stay well within memory limits.
   const images = new Map<string, ImageBitmap>()
   const maps = new Map<string, BookMap>()
   const paths = new Set<string>()
   for (const ch of parsed.chapters) for (const b of ch.blocks) if (b.img) paths.add(b.img.path)
   for (const p of paths) {
     const blob = await parsed.getImage(p)
-    if (blob) {
-      try {
-        images.set(p, await createImageBitmap(blob))
-        const map = await identifyBookMap(blob)
-        if (map) maps.set(p, map)
-      } catch {
-        /* skip */
-      }
+    if (!blob) continue
+    try {
+      const map = await identifyBookMap(blob)
+      if (map) maps.set(p, map)
+    } catch {
+      /* skip */
     }
   }
   let coverBmp: ImageBitmap | null = null
   let coverDataUrl: string | undefined
   if (parsed.cover) {
     try {
-      coverBmp = await createImageBitmap(parsed.cover)
-      coverDataUrl = await thumb(parsed.cover)
+      coverBmp = await decodeBoundedBitmap(parsed.cover, 1600)
+      coverDataUrl = coverBmp ? await thumb(parsed.cover) : await blobToDataUrl(parsed.cover).catch(() => undefined)
     } catch {
       coverDataUrl = await blobToDataUrl(parsed.cover).catch(() => undefined)
     }
   }
   const cover = makeCover(parsed.meta.title, parsed.meta.author, coverBmp, cfg.family)
+  coverBmp?.close()
   onProgress?.(1, t("Ready"))
   return {
     parsed,
     coverDataUrl,
     readingMode: 'reflow',
-    loaded: { title: parsed.meta.title, author: parsed.meta.author, pag, images, cover, maps },
+    loaded: { title: parsed.meta.title, author: parsed.meta.author, pag, images, getImage: parsed.getImage, cover, maps },
   }
 }

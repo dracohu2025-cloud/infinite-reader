@@ -7,6 +7,7 @@ import { Icon } from './icons'
 import { ShelfControls } from './ShelfControls'
 import { BookInfoDialog } from './BookInfoDialog'
 import { getStorageMode, isLocalBookId } from '../storage/mode'
+import { isVirtualSampleId, mergeGuestShelfSamples, sampleKeyFromBookId } from '../shelf/samples'
 
 const Bookshelf3D = lazy(() => import('./Bookshelf3D'))
 
@@ -39,35 +40,6 @@ const PAGE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'P
 const SHELF_BATCH = 60
 const SHELF_LAYOUT_KEY = 'ir.shelf.layout'
 const searchText = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
-
-// Original book titles and author names are kept in their source language.
-const SHELF_SAMPLES = [
-  { id: 'zh', filename: 'zh-sample.epub', title: '智人之后（排版样书）', author: 'Infinite Reader', label: 'Chinese sample', glyph: '文' },
-  { id: 'alice', filename: 'alice.epub', title: "Alice's Adventures in Wonderland", author: 'Lewis Carroll', label: 'English classic', glyph: 'Aa' },
-]
-
-function ShelfSamples({ samples = SHELF_SAMPLES, hasBooks = false }: { samples?: typeof SHELF_SAMPLES; hasBooks?: boolean }) {
-  return (
-    <section className="shelf-samples" aria-labelledby="shelf-samples-title">
-      <p className="shelf-samples-eyebrow">{t("No account needed")}</p>
-      <h2 id="shelf-samples-title">{hasBooks ? t("More sample books") : t("Start with a sample book")}</h2>
-      <p className="shelf-samples-intro">{t("Choose a book below to try reading. Sign in whenever you want to add your own books.")}</p>
-      <div className="shelf-sample-grid">
-        {samples.map(sample => (
-          <a key={sample.id} className="shelf-sample" href={localeUrl(`/shelf?sample=${sample.id}`)}>
-            <span className="shelf-sample-cover" aria-hidden="true">{sample.glyph}</span>
-            <span className="shelf-sample-copy">
-              <span className="shelf-sample-label">{t(sample.label)}</span>
-              <span className="shelf-sample-title">{sample.title}</span>
-              <span className="shelf-sample-author">{sample.author}</span>
-              <span className="shelf-sample-action">{t("Read sample")}<Icon.right size={14} /></span>
-            </span>
-          </a>
-        ))}
-      </div>
-    </section>
-  )
-}
 
 /** Keep the return-to-shelf action available independently of reading controls. */
 export function ShelfUp() {
@@ -118,13 +90,14 @@ function ShelfCover({ title, src }: { title: string; src?: string }) {
 
 type BookOfflineState = 'none' | 'cached' | 'downloading' | 'unavailable'
 
-function ShelfBook({ title, author, cover, percent, spacious, cloudBook, online, offlineState, onOpen, onDelete, onInfo, onDownloadOffline, onRemoveOffline }: {
+function ShelfBook({ title, author, cover, percent, spacious, cloudBook, sampleKey, online, offlineState, onOpen, onDelete, onInfo, onDownloadOffline, onRemoveOffline }: {
   title: string
   author?: string
   cover?: string
   percent?: number
   spacious: boolean
   cloudBook: boolean
+  sampleKey?: string
   online: boolean
   offlineState: BookOfflineState
   onOpen: () => void
@@ -203,10 +176,11 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, online,
   }, [menuPosition])
 
   return (
-    <li data-offline={offlineState !== 'none' ? offlineState : undefined}>
+    <li data-offline={offlineState !== 'none' ? offlineState : undefined} data-sample={sampleKey}>
       <button
         type="button"
         className="shelf-book-open"
+        data-sample={sampleKey}
         onClick={onOpen}
         onFocus={revealTitle}
         onBlur={() => setShowTitle(false)}
@@ -253,7 +227,7 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, online,
         onClick={() => {
           if (menuPosition) { setMenuPosition(null); return }
           const rect = menuButton.current!.getBoundingClientRect()
-          const menuHeight = cloudBook ? 152 : 104
+          const menuHeight = cloudBook ? 152 : sampleKey ? 56 : 104
           setMenuPosition({ left: Math.max(8, Math.min(window.innerWidth - 188, rect.right - 180)),
             top: rect.bottom + menuHeight <= window.innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - menuHeight) })
         }}>
@@ -281,11 +255,13 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, online,
               <Icon.checkCircle size={16} /> <span>{t("移除离线缓存")}</span>
             </button>
           )}
-          <button type="button" role="menuitem" className="shelf-book-menu-delete"
-            disabled={cloudBook && !online}
-            onClick={() => { setMenuPosition(null); onDelete() }}>
-            <Icon.trash size={16} /> <span>{t("Delete book")}</span>
-          </button>
+          {!sampleKey && (
+            <button type="button" role="menuitem" className="shelf-book-menu-delete"
+              disabled={cloudBook && !online}
+              onClick={() => { setMenuPosition(null); onDelete() }}>
+              <Icon.trash size={16} /> <span>{t("Delete book")}</span>
+            </button>
+          )}
         </div>, document.body,
       )}
     </li>
@@ -335,6 +311,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     bulkOfflineDownloading,
     pendingSyncCount,
     openFromLibrary,
+    openSample,
     removeBook,
     downloadBookOffline,
     removeBookOffline,
@@ -348,12 +325,18 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
   const listRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const t = useT()
-  const indexedBooks = useMemo(() => library.map(book => ({ book, text: searchText(`${book.title || t("Untitled")} ${book.author ?? ''}`) })), [library, t])
+  const shelfBooks = useMemo(() => mergeGuestShelfSamples(library, session.status), [library, session.status])
+  const indexedBooks = useMemo(() => shelfBooks.map(book => ({ book, text: searchText(`${book.title || t("Untitled")} ${book.author ?? ''}`) })), [shelfBooks, t])
   const normalizedQuery = searchText(query)
   const matches = useMemo(() => {
     const terms = normalizedQuery.split(' ').filter(Boolean)
     return indexedBooks.filter(({ text }) => terms.every(term => text.includes(term))).map(({ book }) => book)
   }, [indexedBooks, normalizedQuery])
+  const openShelfBook = (id: string) => {
+    const sampleKey = sampleKeyFromBookId(id)
+    if (sampleKey) void openSample(sampleKey)
+    else void openFromLibrary(id)
+  }
   const changeQuery = (value: string) => {
     setQuery(value)
     setLimit(SHELF_BATCH)
@@ -366,7 +349,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null)
   const [infoTarget, setInfoTarget] = useState<{ id: string; owner: string; anchor: HTMLButtonElement } | null>(null)
   const owner = session.status === 'user' ? session.user.id : session.status
-  const infoBook = infoTarget?.owner === owner ? library.find(b => b.id === infoTarget.id) : undefined
+  const infoBook = infoTarget?.owner === owner ? shelfBooks.find(b => b.id === infoTarget.id) : undefined
   if (infoTarget && (infoTarget.owner !== owner || !infoBook)) setInfoTarget(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -387,12 +370,6 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     }
   }
   if (current || loading) return null
-  const showSamples = (session.status === 'local' || session.status === 'checking') && library.length === 0
-  // Opening a sample adds it to the local library; keep the other samples discoverable.
-  const unreadSamples = session.status === 'local' ? SHELF_SAMPLES.filter(sample =>
-    !library.some(book => book.filename === sample.filename) &&
-    normalizedQuery.split(' ').filter(Boolean).every(term => searchText(`${sample.title} ${sample.author} ${t(sample.label)}`).includes(term)),
-  ) : []
   const canAdd = session.status === 'user' && canImportBook()
   const isCloud = session.status === 'user' && getStorageMode() === 'api'
   const cloudBooks = isCloud ? library.filter((b) => !isLocalBookId(b.id)) : []
@@ -416,7 +393,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             <h1>{t("Shelf")}</h1>
           </div>
         </header>
-        {!showSamples && <><div className="shelf-browse">
+        <div className="shelf-browse">
           <form className="shelf-search" role="search" onSubmit={(e) => e.preventDefault()}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
               <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" />
@@ -437,7 +414,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
         </div>
         <div className="shelf-summary">
           <p className="shelf-count" role="status" aria-live="polite" aria-atomic="true">
-            {normalizedQuery ? t('{0} of {1} books', matches.length, library.length) : t(library.length === 1 ? '{0} book' : '{0} books', library.length)}
+            {normalizedQuery ? t('{0} of {1} books', matches.length, shelfBooks.length) : t(shelfBooks.length === 1 ? '{0} book' : '{0} books', shelfBooks.length)}
           </p>
           {!canAdd && <p className="note">{t("Sign in to add a book.")}</p>}
           {isCloud && (
@@ -482,14 +459,13 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             </div>
           )}
         </div>
-        </>}
         {error && (
           <div className="error" role="alert">
             {error && t(error)}
           </div>
         )}
         <div ref={listRef} className="shelf-list" role="region" aria-label={t("Books")} tabIndex={0}>
-          {showSamples ? <ShelfSamples /> : matches.length ? (
+          {matches.length ? (
             layout === 'bookshelf' ? (
               <BookshelfBoundary onFallback={() => changeLayout('compact')}>
                 <Suspense fallback={<div className="bookshelf3d-loading" role="status"><span className="spinner" aria-hidden="true" /><span>{t("Loading 3D bookshelf…")}</span></div>}>
@@ -501,11 +477,11 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
                     online={online}
                     offlineBooks={offlineBooks}
                     offlineDownloads={offlineDownloads}
-                    onOpen={(id) => void openFromLibrary(id)}
+                    onOpen={openShelfBook}
                     onInfo={(id, anchor) => setInfoTarget({ id, owner, anchor })}
                     onDownloadOffline={(id) => void downloadBookOffline(id)}
                     onRemoveOffline={(id) => void removeBookOffline(id)}
-                    onDelete={(id, title) => { setDeleteError(null); setDeleteTarget({ id, title }) }}
+                    onDelete={(id, title) => { if (!isVirtualSampleId(id)) { setDeleteError(null); setDeleteTarget({ id, title }) } }}
                     onFallbackLayout={() => changeLayout('compact')}
                   />
                 </Suspense>
@@ -513,7 +489,8 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             ) : (
             <ul className="shelf-books">
               {matches.slice(0, limit).map((b) => {
-                const cloudBook = isCloud && !isLocalBookId(b.id)
+                const sampleKey = sampleKeyFromBookId(b.id) ?? undefined
+                const cloudBook = isCloud && !isLocalBookId(b.id) && !sampleKey
                 const offlineState: BookOfflineState = !cloudBook
                   ? 'none'
                   : offlineDownloads[b.id]
@@ -532,13 +509,14 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
                     percent={b.lastPercent}
                     spacious={layout === 'spacious'}
                     cloudBook={cloudBook}
+                    sampleKey={sampleKey}
                     online={online}
                     offlineState={offlineState}
-                    onOpen={() => void openFromLibrary(b.id)}
+                    onOpen={() => openShelfBook(b.id)}
                     onInfo={anchor => setInfoTarget({ id: b.id, owner, anchor })}
                     onDownloadOffline={() => void downloadBookOffline(b.id)}
                     onRemoveOffline={() => void removeBookOffline(b.id)}
-                    onDelete={() => { setDeleteError(null); setDeleteTarget({ id: b.id, title: b.title || t("Untitled") }) }}
+                    onDelete={() => { if (!sampleKey) { setDeleteError(null); setDeleteTarget({ id: b.id, title: b.title || t("Untitled") }) } }}
                   />
                 )
               })}
@@ -546,15 +524,14 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
             )
           ) : (
             <div className="shelf-empty">
-              <p className="empty">{library.length ? t("No matching books.") : t("Nothing on the shelf yet.")}</p>
-              {library.length > 0 && <button type="button" onClick={() => { changeQuery(''); searchRef.current?.focus() }}>{t("Clear search")}</button>}
+              <p className="empty">{shelfBooks.length ? t("No matching books.") : t("Nothing on the shelf yet.")}</p>
+              {shelfBooks.length > 0 && <button type="button" onClick={() => { changeQuery(''); searchRef.current?.focus() }}>{t("Clear search")}</button>}
             </div>
           )}
           {layout !== 'bookshelf' && matches.length > limit && <div className="shelf-more">
             <span>{t('Showing {0} of {1}', limit, matches.length)}</span>
             <button type="button" onClick={() => setLimit(value => value + SHELF_BATCH)}>{t("Show more books")}</button>
           </div>}
-          {!showSamples && unreadSamples.length > 0 && <ShelfSamples samples={unreadSamples} hasBooks />}
         </div>
       </div>
       {deleteTarget && <DeleteBookDialog title={deleteTarget.title} busy={deleting} error={deleteError}

@@ -2,6 +2,7 @@ import type { LogicalPageSpec } from '../../../shared/pdfLayout'
 import type { PdfPageLink } from './pdf/textNormalize'
 import type { NoteRun, NoteBlock } from './noteMarkdown.ts'
 import { inlineImageFootnotes } from './imageFootnotes.ts'
+import { readImageDimensions } from './imageDimensions.ts'
 import { getLocale, t } from '../i18n/runtime.ts'
 import { noteFontFamily } from './noteFontCatalog.ts'
 import type { FontAsset } from './fontCatalog'
@@ -679,12 +680,17 @@ export async function paginate(
     const blob = await book.getImage(path)
     sz = { w: 600, h: 400 }
     if (blob) {
-      try {
-        const bmp = await createImageBitmap(blob)
-        sz = { w: bmp.width, h: bmp.height }
-        bmp.close()
-      } catch {
-        /* ignore undecodable images */
+      const headerDims = await readImageDimensions(blob)
+      if (headerDims) {
+        sz = headerDims
+      } else {
+        try {
+          const bmp = await createImageBitmap(blob)
+          sz = { w: bmp.width, h: bmp.height }
+          bmp.close()
+        } catch {
+          /* ignore undecodable images */
+        }
       }
     }
     imageSizes.set(path, sz)

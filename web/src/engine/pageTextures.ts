@@ -1,7 +1,8 @@
 import { getLocale } from '../i18n/runtime.ts'
 import * as THREE from 'three'
 import type { Annotation } from '../book/annotations'
-import type { Paginated } from '../book/layout'
+import { decodeBoundedBitmap } from '../book/bitmapPool'
+import type { Paginated, Page } from '../book/layout'
 import { renderPage } from '../book/pageRender'
 import type { PlaceHighlight } from '../book/placeHighlights'
 import type { FontSpec, FromWorker, ToWorker } from '../book/pageWorker'
@@ -11,6 +12,7 @@ import garamondLatinItalic from '@fontsource-variable/eb-garamond/files/eb-garam
 import garamondLatinExtItalic from '@fontsource-variable/eb-garamond/files/eb-garamond-latin-ext-wght-italic.woff2?url'
 
 export const TEX_SCALE = 2
+const MAX_IMAGE_CACHE = 24
 
 const LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'
 const LATIN_EXT =
@@ -79,13 +81,25 @@ export class PageTextures implements PageTextureProvider {
   private title: string
   private author: string
   private images: Map<string, ImageBitmap>
+  private getImage?: (path: string) => Promise<Blob | null | undefined>
+  private bitmapCache = new Map<string, ImageBitmap>()
+  private inflightImages = new Map<string, Promise<ImageBitmap | null>>()
+  private disposed = false
   private limit: number
 
-  constructor(pag: Paginated, title: string, author: string, images: Map<string, ImageBitmap>, limit = 28) {
+  constructor(
+    pag: Paginated,
+    title: string,
+    author: string,
+    images: Map<string, ImageBitmap>,
+    limit = 28,
+    getImage?: (path: string) => Promise<Blob | null | undefined>,
+  ) {
     this.pag = pag
     this.title = title
     this.author = author
     this.images = images
+    this.getImage = getImage
     this.limit = limit
     if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
       try {
@@ -120,20 +134,107 @@ export class PageTextures implements PageTextureProvider {
     return this.pag.pages.length
   }
 
+  private pageImagePaths(pg: Page): string[] {
+    const paths = new Set<string>()
+    for (const im of pg.images) paths.add(im.path)
+    for (const line of pg.lines) {
+      for (const word of line.words) {
+        if (word.inlineImage) paths.add(word.inlineImage.path)
+      }
+    }
+    return [...paths]
+  }
+
+  private collectImages(pg: Page): { map: Map<string, ImageBitmap>; needed: Set<string>; missing: string[] } {
+    const map = new Map<string, ImageBitmap>()
+    const needed = new Set<string>()
+    const missing: string[] = []
+    for (const path of this.pageImagePaths(pg)) {
+      needed.add(path)
+      const supplied = this.images.get(path)
+      if (supplied) {
+        map.set(path, supplied)
+        continue
+      }
+      const cached = this.bitmapCache.get(path)
+      if (cached) {
+        // Touch LRU order.
+        this.bitmapCache.delete(path)
+        this.bitmapCache.set(path, cached)
+        map.set(path, cached)
+        continue
+      }
+      missing.push(path)
+    }
+    return { map, needed, missing }
+  }
+
+  private evictBitmaps(protect?: ReadonlySet<string>) {
+    if (this.bitmapCache.size <= MAX_IMAGE_CACHE) return
+    for (const [key, bmp] of [...this.bitmapCache.entries()]) {
+      if (this.bitmapCache.size <= MAX_IMAGE_CACHE) break
+      if (protect?.has(key)) continue
+      this.bitmapCache.delete(key)
+      bmp.close()
+    }
+  }
+
+  private loadBitmap(path: string): Promise<ImageBitmap | null> {
+    const supplied = this.images.get(path)
+    if (supplied) return Promise.resolve(supplied)
+    const cached = this.bitmapCache.get(path)
+    if (cached) {
+      this.bitmapCache.delete(path)
+      this.bitmapCache.set(path, cached)
+      return Promise.resolve(cached)
+    }
+    const existing = this.inflightImages.get(path)
+    if (existing) return existing
+    const reader = this.getImage
+    if (!reader) return Promise.resolve(null)
+    const task = (async () => {
+      try {
+        const blob = await reader(path)
+        if (!blob || this.disposed) return null
+        const bmp = await decodeBoundedBitmap(blob)
+        if (!bmp) return null
+        if (this.disposed) {
+          bmp.close()
+          return null
+        }
+        const prev = this.bitmapCache.get(path)
+        if (prev && prev !== bmp) prev.close()
+        this.bitmapCache.delete(path)
+        this.bitmapCache.set(path, bmp)
+        return bmp
+      } catch {
+        return null
+      } finally {
+        this.inflightImages.delete(path)
+      }
+    })()
+    this.inflightImages.set(path, task)
+    return task
+  }
+
   /** Paint both faces of the exposed leaves before replacing an existing book.
-   * Fonts and images are already loaded by pagination. Keep this bounded to the
-   * current spread; the rest of the book still rasterises in the worker.
+   * Fonts are already loaded by pagination. Keep this bounded to the current
+   * spread; uncached images decode asynchronously in the worker.
    */
   primeSpread(turned: number) {
     this.focus = 2 * turned
     for (let page = 2 * turned - 2; page <= 2 * turned + 1; page++) {
       const pg = this.pag.pages[page]
       if (!pg || this.cache.has(page)) continue
+      const { map, missing } = this.collectImages(pg)
       const canvas = renderPage(pg, {
         cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title,
-        author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: this.images,
+        author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: map,
       })
       this.finish(page, canvas as HTMLCanvasElement)
+      if (missing.length > 0 && this.getImage) {
+        this.request(page, 0)
+      }
     }
   }
 
@@ -181,44 +282,47 @@ export class PageTextures implements PageTextureProvider {
 
   /** without a worker support: raster one page per frame, so the main thread is at least never blocked for long */
   private flushSync() {
-    if (this.syncRaf) return
+    if (this.syncRaf || this.disposed) return
     this.syncRaf = requestAnimationFrame(() => {
       this.syncRaf = 0
+      if (this.disposed) return
       const page = this.takeNext()
       if (page === undefined) return
       const pg = this.pag.pages[page]
       if (pg) {
-        const canvas = renderPage(pg, { cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title, author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: this.images })
+        const ver = this.version.get(page) ?? 0
+        const { map, needed, missing } = this.collectImages(pg)
+        if (missing.length > 0 && this.getImage) {
+          void Promise.all(missing.map((p) => this.loadBitmap(p))).then(() => {
+            if (this.disposed || ver !== (this.version.get(page) ?? 0)) return
+            const refreshed = this.collectImages(pg)
+            const canvas = renderPage(pg, { cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title, author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: refreshed.map })
+            this.evictBitmaps(refreshed.needed)
+            this.finish(page, canvas as HTMLCanvasElement)
+          }).finally(() => {
+            if (!this.disposed && this.pending.size) this.flushSync()
+          })
+          return
+        }
+        const canvas = renderPage(pg, { cfg: this.pag.config, scale: TEX_SCALE, bookTitle: this.title, author: this.author, marks: this.marks, placeMarks: this.placeMarks, images: map })
+        this.evictBitmaps(needed)
         this.finish(page, canvas as HTMLCanvasElement)
       }
       if (this.pending.size) this.flushSync()
     })
   }
 
-  private pump() {
-    const w = this.worker
-    if (!w) return
-    while (this.active < 2) {
-      const page = this.takeNext()
-      if (page === undefined) return
-      const pg = this.pag.pages[page]
-      if (!pg) continue
-      const id = this.nextId++
-      const images: Record<string, ImageBitmap> = {}
-      for (const im of pg.images) {
-        const bmp = this.images.get(im.path)
-        if (bmp) images[im.path] = bmp
+  private async dispatchWithImages(w: Worker, id: number, page: number, pg: Page, version: number, missing: string[]) {
+    try {
+      await Promise.all(missing.map((p) => this.loadBitmap(p)))
+      if (this.disposed || this.worker !== w || version !== (this.version.get(page) ?? 0)) {
+        this.inflight.delete(id)
+        this.active = Math.max(0, this.active - 1)
+        if (!this.disposed && this.worker === w) this.pump()
+        return
       }
-      for (const line of pg.lines) {
-        for (const w of line.words) {
-          if (w.inlineImage) {
-            const bmp = this.images.get(w.inlineImage.path)
-            if (bmp) images[w.inlineImage.path] = bmp
-          }
-        }
-      }
-      this.inflight.set(id, { page, version: this.version.get(page) ?? 0 })
-      this.active++
+      const { map, needed } = this.collectImages(pg)
+      const images: Record<string, ImageBitmap> = Object.fromEntries(map)
       w.postMessage({
         t: 'render',
         id,
@@ -231,6 +335,45 @@ export class PageTextures implements PageTextureProvider {
         placeMarks: this.placeMarksFor(page),
         images,
       } satisfies ToWorker)
+      this.evictBitmaps(needed)
+    } catch {
+      this.inflight.delete(id)
+      this.active = Math.max(0, this.active - 1)
+      if (!this.disposed && this.worker === w) this.pump()
+    }
+  }
+
+  private pump() {
+    const w = this.worker
+    if (!w || this.disposed) return
+    while (this.active < 2) {
+      const page = this.takeNext()
+      if (page === undefined) return
+      const pg = this.pag.pages[page]
+      if (!pg) continue
+      const id = this.nextId++
+      const version = this.version.get(page) ?? 0
+      const { map, needed, missing } = this.collectImages(pg)
+      this.inflight.set(id, { page, version })
+      this.active++
+      if (missing.length > 0 && this.getImage) {
+        void this.dispatchWithImages(w, id, page, pg, version, missing)
+        continue
+      }
+      const images: Record<string, ImageBitmap> = Object.fromEntries(map)
+      w.postMessage({
+        t: 'render',
+        id,
+        page: pg,
+        cfg: this.pag.config,
+        scale: TEX_SCALE,
+        title: this.title,
+        author: this.author,
+        marks: this.marksFor(page),
+        placeMarks: this.placeMarksFor(page),
+        images,
+      } satisfies ToWorker)
+      this.evictBitmaps(needed)
     }
   }
 
@@ -322,6 +465,7 @@ export class PageTextures implements PageTextureProvider {
   }
 
   dispose() {
+    this.disposed = true
     cancelAnimationFrame(this.syncRaf)
     this.worker?.terminate()
     this.worker = null
@@ -330,5 +474,8 @@ export class PageTextures implements PageTextureProvider {
       t.dispose()
     }
     this.cache.clear()
+    for (const bmp of this.bitmapCache.values()) bmp.close()
+    this.bitmapCache.clear()
+    this.inflightImages.clear()
   }
 }

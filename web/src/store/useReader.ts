@@ -1269,7 +1269,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       const pag = await paginate(parsed, cfg, (p) => set({ loading: { progress: 0.55 + p * 0.35, label: t('Typesetting') } }), reflowAnnotations)
       pag.fonts = fonts
 
-      // Decode any OCR-extracted images & detect map figures for Atlas support.
+      // Detect map figures for Atlas support; decode figure bitmaps lazily inside PageTextures.
       const { identifyBookMap } = await import('../atlas/catalog')
       const images = new Map<string, ImageBitmap>()
       const maps = new Map<string, Awaited<ReturnType<typeof identifyBookMap>> extends infer M ? NonNullable<M> : never>()
@@ -1279,7 +1279,6 @@ export const useReader = create<ReaderState>((set, get) => ({
         const blob = await parsed.getImage(p)
         if (!blob) continue
         try {
-          images.set(p, await createImageBitmap(blob))
           const foundMap = await identifyBookMap(blob)
           if (foundMap) maps.set(p, foundMap)
         } catch {
@@ -1300,7 +1299,7 @@ export const useReader = create<ReaderState>((set, get) => ({
         }
       }
       scene.setAnnotations(reflowAnnotations)
-      scene.loadBook({ id: current.meta.id, title: parsed.meta.title, author: parsed.meta.author, pag, images, maps, cover, turned: targetTurned, chapters: parsed.chapters }, true)
+      scene.loadBook({ id: current.meta.id, title: parsed.meta.title, author: parsed.meta.author, pag, images, getImage: parsed.getImage, maps, cover, turned: targetTurned, chapters: parsed.chapters }, true)
       set({
         current: { ...current, parsed, readingMode: 'reflow' },
         turned: scene.turnedLeaves,

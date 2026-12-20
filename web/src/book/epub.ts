@@ -1112,6 +1112,11 @@ export async function parseEpub(data: Blob | ArrayBuffer): Promise<ParsedBook> {
     const doc = await readDocument(item.path)
     if (doc) references.set(item.path, await resolveFootnotes(doc, item.path, resolvePath, readDocument, definitions))
   }
+  // Plain-text footnote definitions are now extracted; drop non-spine DOMs before chapter conversion.
+  const spinePaths = new Set(spineItems.map((i) => i.path))
+  for (const path of documents.keys()) {
+    if (!spinePaths.has(path)) documents.delete(path)
+  }
 
   // chapters
   const chapters: Chapter[] = []
@@ -1132,6 +1137,8 @@ export async function parseEpub(data: Blob | ArrayBuffer): Promise<ParsedBook> {
     const original = convertChapter(doc, { basePath: item.path, rules })
     const footnotes = references.get(item.path)
     const annotated = convertChapter(doc, { basePath: item.path, rules, footnotes, definitions })
+    // Release parsed DOM incrementally so large multi-hundred-chapter EPUBs do not retain every tree in RAM.
+    documents.delete(item.path)
     // Adding link metadata must never move saved marks or indexed citation offsets.
     const blocks = original.length === annotated.length && original.every((b, i) => b.text === annotated[i].text && b.start === annotated[i].start) ? annotated : original
     if (!blocks.length) continue

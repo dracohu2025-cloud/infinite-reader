@@ -1118,6 +1118,7 @@ export class BookshelfScene {
     this.sharedBooks.dispose()
     this.invisibleHitMaterial.dispose()
     this.renderer.dispose()
+    this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
   }
 }

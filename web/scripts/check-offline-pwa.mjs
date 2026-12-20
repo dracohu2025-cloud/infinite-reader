@@ -204,7 +204,8 @@ try {
 
   // 1. Open shelf online, verify manifest + SW registration + activation.
   await page.goto(`${origin}/shelf`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.shelf-book-open')
+  await page.waitForFunction(() => window.__store?.getState().session.status === 'user')
+  await page.waitForSelector('.shelf-book-open:not([data-sample])')
   const manifestRes = await page.evaluate(async () => {
     const link = document.querySelector('link[rel="manifest"]')?.getAttribute('href')
     if (!link) return null
@@ -252,7 +253,8 @@ try {
 
   // 4. Hard reload /shelf completely offline!
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.waitForSelector('.shelf-book-open', { timeout: 30_000 })
+  await page.waitForFunction(() => window.__store?.getState().session.status === 'user', { timeout: 30_000 })
+  await page.waitForSelector('.shelf-book-open:not([data-sample])', { timeout: 30_000 })
   await page.waitForSelector('.shelf-offline-pill', { timeout: 10_000 })
   const offlineShelfCount = await page.$$eval('.shelf-book-open', (els) => els.length)
   check(offlineShelfCount === 2, 'offline reload of /shelf restores signed-in cloud shelf via SW + IndexedDB')

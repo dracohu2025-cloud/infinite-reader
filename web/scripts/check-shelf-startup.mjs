@@ -26,7 +26,7 @@ async function pageWithAuth(mode, faults = {}) {
 try {
  const guest=await pageWithAuth('pending');
  const start=Date.now(); await guest.page.goto(base+'/shelf?lang=zh-CN',{waitUntil:'domcontentloaded'});
- await guest.page.waitForSelector('.shelf-sample');
+ await guest.page.waitForFunction(()=>document.body.textContent.includes('智人之后'));
  const firstPaint=Date.now()-start;
  await new Promise(r=>setTimeout(r,500));
  assert.equal(await guest.page.$('.desk-canvas'),null);
@@ -35,7 +35,7 @@ try {
  console.log(JSON.stringify({case:'auth stalled',sampleVisibleMs:firstPaint,jsBytes:await guest.page.evaluate(()=>performance.getEntriesByType('resource').filter(r=>new URL(r.name).pathname.endsWith('.js')).reduce((a,r)=>a+r.encodedBodySize,0)),noScene:true}));
  await guest.releaseAuth();
  await guest.page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='登录'));
- assert(await guest.page.$('.shelf-sample'));
+ assert(await guest.page.evaluate(()=>document.body.textContent.includes('智人之后') && document.body.textContent.includes("Alice's Adventures in Wonderland")));
  assert(!guest.requests.some(r=>r.url.includes('/api/auth/providers')));
  console.log('PASS public shelf does not request login providers');
  await guest.page.click('[aria-label="登录"]');
@@ -47,6 +47,8 @@ try {
  await user.page.goto(base+'/shelf?lang=en',{waitUntil:'domcontentloaded'});
  await user.page.waitForFunction(()=>document.body.textContent.includes('Private test book'));
  assert.equal(await user.page.$('.shelf-samples'),null);
+ assert.equal(await user.page.$('[data-sample]'),null);
+ assert.equal(await user.page.evaluate(()=>document.body.textContent.includes('智人之后')),false);
  assert.equal(await user.page.$('.desk-canvas'),null);
  assert.equal(user.errors.length,0,JSON.stringify(user.errors));
  console.log('PASS authenticated shelf: cloud library appears without initializing reader');

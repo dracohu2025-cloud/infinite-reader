@@ -96,7 +96,10 @@ page.on('request', request => {
   void json({ ok: true })
 })
 const check = (ok, label) => { assert.ok(ok, label); console.log('PASS', label) }
-const shelf = () => page.waitForSelector('.shelf-book-open')
+const shelf = async () => {
+  await page.waitForFunction(() => window.__store?.getState().session.status === 'user')
+  await page.waitForSelector('.shelf-book-open:not([data-sample])')
+}
 const titles = () => page.$$eval('.shelf-books .title', nodes => nodes.map(n => n.textContent))
 const rings = () => page.$$eval('.shelf-books li', nodes => nodes.map(n => n.querySelector('.shelf-progress')?.textContent?.trim() ?? null))
 const openNth = async (index) => {

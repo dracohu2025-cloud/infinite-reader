@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import type { BookMeta } from '../book/types'
 import type { DeskId } from '../settings'
 import { isLocalBookId } from '../storage/mode'
+import { isVirtualSampleId } from '../shelf/samples'
 import type { OfflineBookInfo } from '../storage/offlineCache'
 import { estimateBookPages } from '../shelf/bookMetrics'
 import { BookshelfScene, type BookshelfDebugSnapshot } from '../shelf/bookshelfScene'
@@ -214,7 +215,8 @@ export default function Bookshelf3D({
   const activePercent = activeBook && typeof activeBook.lastPercent === 'number' && Number.isFinite(activeBook.lastPercent)
     ? Math.min(100, Math.max(0, Math.round(activeBook.lastPercent)))
     : 0
-  const activeCloudBook = activeBook ? isCloud && !isLocalBookId(activeBook.id) : false
+  const activeIsSample = activeBook ? isVirtualSampleId(activeBook.id) : false
+  const activeCloudBook = activeBook ? isCloud && !isLocalBookId(activeBook.id) && !activeIsSample : false
   const activeOfflineState: BookOfflineState = !activeBook || !activeCloudBook
     ? 'none'
     : offlineDownloads[activeBook.id]
@@ -342,7 +344,7 @@ export default function Bookshelf3D({
               onClick={() => {
                 if (menuPosition) { setMenuPosition(null); return }
                 const rect = menuButtonRef.current!.getBoundingClientRect()
-                const menuHeight = activeCloudBook ? 152 : 104
+                const menuHeight = activeCloudBook ? 152 : activeIsSample ? 56 : 104
                 setMenuPosition({
                   left: Math.max(8, Math.min(window.innerWidth - 188, rect.right - 180)),
                   top: rect.top - menuHeight - 6 >= 8 ? rect.top - menuHeight - 6 : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 4),
@@ -395,15 +397,17 @@ export default function Bookshelf3D({
               <Icon.checkCircle size={16} /> <span>{t("移除离线缓存")}</span>
             </button>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            className="shelf-book-menu-delete"
-            disabled={activeCloudBook && !online}
-            onClick={() => { setMenuPosition(null); onDelete(activeBook.id, activeTitle) }}
-          >
-            <Icon.trash size={16} /> <span>{t("Delete book")}</span>
-          </button>
+          {!activeIsSample && (
+            <button
+              type="button"
+              role="menuitem"
+              className="shelf-book-menu-delete"
+              disabled={activeCloudBook && !online}
+              onClick={() => { setMenuPosition(null); onDelete(activeBook.id, activeTitle) }}
+            >
+              <Icon.trash size={16} /> <span>{t("Delete book")}</span>
+            </button>
+          )}
         </div>,
         document.body,
       )}

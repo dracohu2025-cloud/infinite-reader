@@ -46,6 +46,8 @@ export interface LoadedBook {
   author: string
   pag: Paginated
   images: Map<string, ImageBitmap>
+  /** Optional lazy image reader so large EPUBs/reflow docs decode images on demand instead of pinning every bitmap in RAM. */
+  getImage?: (path: string) => Promise<Blob | null | undefined>
   chapters?: Chapter[]
   cover: CoverSet
   turned: number
@@ -515,7 +517,7 @@ export class ReaderScene {
     b = { ...b, turned: logicalTurned }
     const textures: PageTextureProvider = b.pdfSession && b.pag.fixedLayout
       ? new PdfPageTextures(b.pdfSession, b.pag, b.title, b.author, this.phone ? 10 : 16)
-      : new PageTextures(b.pag, b.title, b.author, b.images)
+      : new PageTextures(b.pag, b.title, b.author, b.images, 28, b.getImage)
     textures.setAnisotropy(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const activeAnnotations = b.pag.fixedLayout && b.chapters
       ? projectAnnotationsForOriginal(this.rawAnnotations, b.pag, b.chapters)

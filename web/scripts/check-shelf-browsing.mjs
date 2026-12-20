@@ -38,7 +38,7 @@ const fixture = async () => {
 }
 const search = async text => {
   await page.focus('.shelf-search input')
-  await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+  await page.$eval('.shelf-search input', el => el.select())
   await page.keyboard.press('Backspace')
   await page.keyboard.sendCharacter(text)
 }
@@ -115,6 +115,6 @@ try {
   await page.evaluate(() => window.__store.getState().setDesk('ink'))
   if (output) await page.screenshot({ path: `${output}/shelf-dark.png` })
   await page.evaluate(() => window.__store.setState({ library: [] }))
-  check(await page.$$eval('.shelf-sample', cards => cards.length) === 2, 'empty guest libraries retain both sample cards')
+  check(await page.$$eval('.shelf-book-open[data-sample]', cards => cards.length) === 2, 'empty guest libraries retain both sample books on the shelf')
   check(errors.length === 0, `no browser errors: ${errors.join('; ')}`)
 } finally { await browser.close() }
