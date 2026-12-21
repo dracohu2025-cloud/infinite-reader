@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { TextAtlasResult } from '../../../shared/textAtlas'
 import { TagNotesDialog } from './TagNotesDialog'
 import { FootnotePopover, type OpenFootnote } from './FootnotePopover'
@@ -151,6 +152,9 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
       onTilt(tilt, persist, gesture) {
         st().syncTilt(tilt, persist)
         if (gesture) st().dismissTiltHint()
+      },
+      onContextLost() {
+        st().say(t('Graphics context was lost. Trying to recover…'))
       },
     })
     useReader.getState().setScene(scene)

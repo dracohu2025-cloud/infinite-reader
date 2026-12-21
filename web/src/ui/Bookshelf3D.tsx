@@ -84,6 +84,9 @@ export default function Bookshelf3D({
         onScrollChange(state) {
           setScrollState(state)
         },
+        onContextLost() {
+          setWebglFailed(true)
+        },
       })
     } catch {
       // WebGL context unavailable (software blocklist / low-memory device): expose clean fallback UI.

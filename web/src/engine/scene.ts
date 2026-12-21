@@ -78,6 +78,7 @@ export interface SceneHooks {
   onZoom(zoom: number): void
   /** the camera tilt changed from inside the scene (drag, glide, T key); `persist` once it settled; `gesture` for user drags */
   onTilt(tilt: number, persist: boolean, gesture: boolean): void
+  onContextLost?(): void
 }
 
 const isPageImage = (image: { w: number; h: number }) => image.w > 0 && image.h > 0
@@ -182,6 +183,7 @@ export class ReaderScene {
   private nativeGesture: { zoom: number; x: number; y: number } | null = null
   private raycaster = new THREE.Raycaster()
   private disposed = false
+  private contextLost = false
   private readonly listeners = new AbortController()
   private lastTextSig = ''
   private forceTextRebuild = false
@@ -297,7 +299,7 @@ export class ReaderScene {
     })
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      powerPreference: 'high-performance',
+      powerPreference: 'default',
       alpha: false,
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
@@ -345,6 +347,8 @@ export class ReaderScene {
     this.el.addEventListener('pointerdown', this.onPointerDown, { capture: true, signal })
     this.el.addEventListener('touchstart', this.onTextTouchStart, { passive: false, signal })
     cv.addEventListener('pointerleave', this.onPointerLeave, { signal })
+    cv.addEventListener('webglcontextlost', this.onContextLost, { signal })
+    cv.addEventListener('webglcontextrestored', this.onContextRestored, { signal })
     window.addEventListener('contextmenu', this.onContextMenu, { capture: true, signal })
     window.addEventListener('pointerdown', this.onTiltPress, { capture: true, signal })
     cv.addEventListener('lostpointercapture', this.onLostCapture, { signal })
@@ -517,7 +521,7 @@ export class ReaderScene {
     b = { ...b, turned: logicalTurned }
     const textures: PageTextureProvider = b.pdfSession && b.pag.fixedLayout
       ? new PdfPageTextures(b.pdfSession, b.pag, b.title, b.author, this.phone ? 10 : 16)
-      : new PageTextures(b.pag, b.title, b.author, b.images, 28, b.getImage)
+      : new PageTextures(b.pag, b.title, b.author, b.images, 16, b.getImage)
     textures.setAnisotropy(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()))
     const activeAnnotations = b.pag.fixedLayout && b.chapters
       ? projectAnnotationsForOriginal(this.rawAnnotations, b.pag, b.chapters)
@@ -2140,10 +2144,24 @@ export class ReaderScene {
 
   /* -------------------------------- loop -------------------------------- */
 
+  private onContextLost = (e: Event) => {
+    if (this.disposed) return
+    e.preventDefault()
+    this.contextLost = true
+    this.hooks.onContextLost?.()
+  }
+
+  private onContextRestored = () => {
+    if (this.disposed) return
+    this.contextLost = false
+    this.book?.refreshTextures()
+    this.needsRender = true
+  }
+
   private loop = (now: number) => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.loop)
-    if (this.interactionSuspended) { this.last = now; return }
+    if (this.interactionSuspended || this.contextLost) { this.last = now; return }
     const dt = this.paused ? 0 : Math.min(0.05, (now - this.last) / 1000)
     this.last = now
     const active = this.stepOnce(dt) || this.needsRender

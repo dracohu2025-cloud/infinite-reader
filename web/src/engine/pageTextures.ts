@@ -12,7 +12,7 @@ import garamondLatinItalic from '@fontsource-variable/eb-garamond/files/eb-garam
 import garamondLatinExtItalic from '@fontsource-variable/eb-garamond/files/eb-garamond-latin-ext-wght-italic.woff2?url'
 
 export const TEX_SCALE = 2
-const MAX_IMAGE_CACHE = 24
+const MAX_IMAGE_CACHE = 12
 
 const LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'
 const LATIN_EXT =
@@ -92,7 +92,7 @@ export class PageTextures implements PageTextureProvider {
     title: string,
     author: string,
     images: Map<string, ImageBitmap>,
-    limit = 28,
+    limit = 16,
     getImage?: (path: string) => Promise<Blob | null | undefined>,
   ) {
     this.pag = pag
@@ -106,6 +106,7 @@ export class PageTextures implements PageTextureProvider {
         const w = new Worker(new URL('../book/pageWorker.ts', import.meta.url), { type: 'module' })
         w.onmessage = (e: MessageEvent<FromWorker>) => this.onMessage(e.data)
         w.onerror = () => this.dropWorker()
+        w.onmessageerror = () => this.dropWorker()
         w.postMessage({ t: 'init', locale: getLocale(), fonts: [...FONTS, ...(pag.fonts ?? [])] } satisfies ToWorker)
         this.worker = w
       } catch {
@@ -429,6 +430,7 @@ export class PageTextures implements PageTextureProvider {
       }
       if (victim === undefined || far < 6) return
       const t = this.cache.get(victim)!
+      if (t.image instanceof ImageBitmap) t.image.close()
       t.dispose()
       this.cache.delete(victim)
     }
@@ -449,7 +451,7 @@ export class PageTextures implements PageTextureProvider {
   }
 
   /** warm pages around the reader, favouring the direction of travel, during idle frames */
-  prefetchAround(turned: number, span = 8, dir = 0) {
+  prefetchAround(turned: number, span = 3, dir = 0) {
     this.focus = 2 * turned
     for (let d = 0; d <= span; d++) {
       const order = dir >= 0 ? [turned + d, turned - 1 - d] : [turned - 1 - d, turned + d]

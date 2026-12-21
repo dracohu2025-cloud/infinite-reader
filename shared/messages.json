@@ -4377,5 +4377,6 @@
   "Keep screen awake for {0} minutes": ["阅读时防熄屏 {0} 分钟", "Keep screen awake for {0} minutes"],
   "Uses your device’s automatic screen lock timer.": ["跟随设备自身的自动熄屏时间。", "Uses your device’s automatic screen lock timer."],
   "Returns to system sleep after {0} min of inactivity while reading.": ["阅读时无操作 {0} 分钟后自动恢复系统熄屏。", "Returns to system sleep after {0} min of inactivity while reading."],
-  "Screen wake lock is not supported in this browser.": ["当前浏览器不支持防熄屏。", "Screen wake lock is not supported in this browser."]
+  "Screen wake lock is not supported in this browser.": ["当前浏览器不支持防熄屏。", "Screen wake lock is not supported in this browser."],
+  "Graphics context was lost. Trying to recover…": ["图形渲染已中断，正在尝试恢复…", "Graphics context was lost. Trying to recover…"]
 }

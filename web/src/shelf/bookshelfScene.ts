@@ -25,6 +25,7 @@ export interface BookshelfSceneCallbacks {
   onSelectChange?: (bookId: string | null) => void
   onOpenBook?: (bookId: string) => void
   onScrollChange?: (state: { progress: number; canScroll: boolean; currentRow: number; rowCount: number }) => void
+  onContextLost?: () => void
 }
 
 export interface BookshelfDebugSnapshot {
@@ -189,6 +190,7 @@ export class BookshelfScene {
   private rafId = 0
   private lastFrameTime = 0
   private disposed = false
+  private contextLost = false
   private buildVersion = 0
   private resizeObserver: ResizeObserver
   private lastScrollNotify = -1
@@ -203,7 +205,7 @@ export class BookshelfScene {
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
       antialias: true,
-      powerPreference: 'high-performance',
+      powerPreference: 'default',
     })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -267,6 +269,7 @@ export class BookshelfScene {
     canvas.addEventListener('pointerup', this.onPointerUp)
     canvas.addEventListener('pointercancel', this.onPointerCancel)
     canvas.addEventListener('pointerleave', this.onPointerLeave)
+    canvas.addEventListener('webglcontextlost', this.onContextLost)
   }
 
   private detachEvents(canvas: HTMLCanvasElement) {
@@ -276,6 +279,18 @@ export class BookshelfScene {
     canvas.removeEventListener('pointerup', this.onPointerUp)
     canvas.removeEventListener('pointercancel', this.onPointerCancel)
     canvas.removeEventListener('pointerleave', this.onPointerLeave)
+    canvas.removeEventListener('webglcontextlost', this.onContextLost)
+  }
+
+  private onContextLost = (event: Event) => {
+    if (this.disposed) return
+    event.preventDefault()
+    this.contextLost = true
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = 0
+    }
+    this.callbacks.onContextLost?.()
   }
 
   setDesk(desk: DeskId) {
@@ -997,14 +1012,14 @@ export class BookshelfScene {
   }
 
   private requestRender() {
-    if (this.disposed || this.rafId) return
+    if (this.disposed || this.contextLost || this.rafId) return
     this.lastFrameTime = performance.now()
     this.rafId = requestAnimationFrame(this.tick)
   }
 
   private tick = (now: number) => {
     this.rafId = 0
-    if (this.disposed) return
+    if (this.disposed || this.contextLost) return
 
     const dt = clamp((now - this.lastFrameTime) / 1000, 0.004, 0.05)
     this.lastFrameTime = now
