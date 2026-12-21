@@ -392,7 +392,7 @@ export async function settleAiUsageCredits(
   row: UsageRow & { user_id: string | null },
 ): Promise<{ chargedMicro: number }> {
   const globalMode = billingMode(env);
-  if (globalMode === 'off' || !row.user_id || row.feature === 'index_embedding') return { chargedMicro: 0 };
+  if (globalMode === 'off' || !row.user_id || row.feature === 'index_embedding' || row.feature === 'douban_lookup') return { chargedMicro: 0 };
 
   const peakUsd = billablePeakUsd(row);
   if (peakUsd === null || peakUsd <= 0) return { chargedMicro: 0 };

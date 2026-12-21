@@ -1,29 +1,104 @@
 {
-  "图片地图": ["图片地图", "Image maps"],
-  "文字地点": ["文字地点", "Text places"],
-  "暂无已识别的图片地图": ["暂无已识别的图片地图", "No recognized image maps yet"],
-  "暂无已识别的文字地点": ["暂无已识别的文字地点", "No recognized text places yet"],
-  "地点识别结果": ["地点识别结果", "Place recognition results"],
-  "已定位 {0} 个地点": ["已定位 {0} 个地点", "Located {0} places"],
-  "请核对本次匹配结果，再前往地图查看。": ["请核对本次匹配结果，再前往地图查看。", "Review these matches before viewing them on the map."],
-  "匹配名称：{0}": ["匹配名称：{0}", "Matched name: {0}"],
-  "坐标：{0}": ["坐标：{0}", "Coordinates: {0}"],
-  "这些地点不会标注在地图上。": ["这些地点不会标注在地图上。", "These places will not be pinned on the map."],
-  "识别结果已保存。查看地图不会再次调用 AI，也不额外消耗 token。": ["识别结果已保存。查看地图不会再次调用 AI，也不额外消耗 token。", "Results are saved. Viewing the map makes no additional AI call and uses no extra tokens."],
-  "在地图中查看": ["在地图中查看", "View on map"],
-  "地图暂不可用，请返回书页后重试。": ["地图暂不可用，请返回书页后重试。", "The map is unavailable. Return to the book and try again."],
-  "详细水系暂不可用，已保留主要河流。": ["详细水系暂不可用，已保留主要河流。", "Detailed waterways are unavailable; major rivers remain visible."],
-  "本段地点": ["本段地点", "Passage places"],
-  "地图地点范围": ["地图地点范围", "Map scope"],
-  "正在读取已保存的地点…": ["正在读取已保存的地点…", "Loading saved places…"],
-  "切换仅查看已保存地点，不消耗 AI token。": ["切换仅查看已保存地点，不消耗 AI token。", "Switch views using saved places, with no AI tokens."],
-  "汇总加载失败，点击“文字地点汇总”重试。": ["汇总加载失败，点击“文字地点汇总”重试。", "Could not load saved places. Select Places from this book to retry."],
-  "文字地点汇总": ["文字地点汇总", "Places from this book"],
-  "本书文字识别的 {0} 个地点": ["本书文字识别的 {0} 个地点", "{0} places identified from this book"],
-  "Text size": ["字号", "Text size"],
-  "Smaller text": ["缩小字号", "Smaller text"],
-  "Larger text": ["放大字号", "Larger text"],
-  "Reading progress": ["阅读进度", "Reading progress"],
+  "图片地图": [
+    "图片地图",
+    "Image maps"
+  ],
+  "文字地点": [
+    "文字地点",
+    "Text places"
+  ],
+  "暂无已识别的图片地图": [
+    "暂无已识别的图片地图",
+    "No recognized image maps yet"
+  ],
+  "暂无已识别的文字地点": [
+    "暂无已识别的文字地点",
+    "No recognized text places yet"
+  ],
+  "地点识别结果": [
+    "地点识别结果",
+    "Place recognition results"
+  ],
+  "已定位 {0} 个地点": [
+    "已定位 {0} 个地点",
+    "Located {0} places"
+  ],
+  "请核对本次匹配结果，再前往地图查看。": [
+    "请核对本次匹配结果，再前往地图查看。",
+    "Review these matches before viewing them on the map."
+  ],
+  "匹配名称：{0}": [
+    "匹配名称：{0}",
+    "Matched name: {0}"
+  ],
+  "坐标：{0}": [
+    "坐标：{0}",
+    "Coordinates: {0}"
+  ],
+  "这些地点不会标注在地图上。": [
+    "这些地点不会标注在地图上。",
+    "These places will not be pinned on the map."
+  ],
+  "识别结果已保存。查看地图不会再次调用 AI，也不额外消耗 token。": [
+    "识别结果已保存。查看地图不会再次调用 AI，也不额外消耗 token。",
+    "Results are saved. Viewing the map makes no additional AI call and uses no extra tokens."
+  ],
+  "在地图中查看": [
+    "在地图中查看",
+    "View on map"
+  ],
+  "地图暂不可用，请返回书页后重试。": [
+    "地图暂不可用，请返回书页后重试。",
+    "The map is unavailable. Return to the book and try again."
+  ],
+  "详细水系暂不可用，已保留主要河流。": [
+    "详细水系暂不可用，已保留主要河流。",
+    "Detailed waterways are unavailable; major rivers remain visible."
+  ],
+  "本段地点": [
+    "本段地点",
+    "Passage places"
+  ],
+  "地图地点范围": [
+    "地图地点范围",
+    "Map scope"
+  ],
+  "正在读取已保存的地点…": [
+    "正在读取已保存的地点…",
+    "Loading saved places…"
+  ],
+  "切换仅查看已保存地点，不消耗 AI token。": [
+    "切换仅查看已保存地点，不消耗 AI token。",
+    "Switch views using saved places, with no AI tokens."
+  ],
+  "汇总加载失败，点击“文字地点汇总”重试。": [
+    "汇总加载失败，点击“文字地点汇总”重试。",
+    "Could not load saved places. Select Places from this book to retry."
+  ],
+  "文字地点汇总": [
+    "文字地点汇总",
+    "Places from this book"
+  ],
+  "本书文字识别的 {0} 个地点": [
+    "本书文字识别的 {0} 个地点",
+    "{0} places identified from this book"
+  ],
+  "Text size": [
+    "字号",
+    "Text size"
+  ],
+  "Smaller text": [
+    "缩小字号",
+    "Smaller text"
+  ],
+  "Larger text": [
+    "放大字号",
+    "Larger text"
+  ],
+  "Reading progress": [
+    "阅读进度",
+    "Reading progress"
+  ],
   "Copy code": [
     "复制代码",
     "Copy code"
@@ -80,10 +155,22 @@
     "正在检索本书…",
     "Searching this book…"
   ],
-  "Searching external sources…": ["正在搜索外部资料…", "Searching external sources…"],
-  "External source {0}: {1}": ["外部来源 {0}：{1}", "External source {0}: {1}"],
-  "Web": ["外部网页", "Web"],
-  "Web search is off by default. Explicitly ask “search the web” when needed.": ["默认不联网搜索。需要时请明确说“联网搜索……”。", "Web search is off by default. Explicitly ask “search the web” when needed."],
+  "Searching external sources…": [
+    "正在搜索外部资料…",
+    "Searching external sources…"
+  ],
+  "External source {0}: {1}": [
+    "外部来源 {0}：{1}",
+    "External source {0}: {1}"
+  ],
+  "Web": [
+    "外部网页",
+    "Web"
+  ],
+  "Web search is off by default. Explicitly ask “search the web” when needed.": [
+    "默认不联网搜索。需要时请明确说“联网搜索……”。",
+    "Web search is off by default. Explicitly ask “search the web” when needed."
+  ],
   "Checking the contents…": [
     "正在查看目录…",
     "Checking the contents…"
@@ -1300,10 +1387,10 @@
     "下划线",
     "Underline"
   ],
-    "句读": [
-        "句读",
-        "Clause mark"
-    ],
+  "句读": [
+    "句读",
+    "Clause mark"
+  ],
   "Add inline note": [
     "添加行内笔记",
     "Add inline note"
@@ -3488,161 +3575,626 @@
     "Infinite Reader 专为 EPUB 电子书设计。登录后可以上传自己的 EPUB 文件，目前暂不支持 PDF 等其他格式。",
     "Infinite Reader is built for EPUB books. Sign in to upload your own EPUB files; PDFs and other formats are not currently supported."
   ],
-  "Add book": ["添加书籍", "Add book"],
-  "Add EPUB or PDF": ["添加 EPUB 或 PDF", "Add EPUB or PDF"],
-  "Drop an .epub or .pdf file anywhere on the desk to add it.": ["将 .epub 或 .pdf 文件拖到桌面任意位置即可添加。", "Drop an .epub or .pdf file anywhere on the desk to add it."],
-  "Drop your EPUB or PDF on the desk": ["将 EPUB 或 PDF 文件拖到桌面", "Drop your EPUB or PDF on the desk"],
-  "Please drop an EPUB or PDF file": ["请拖入 EPUB 或 PDF 文件", "Please drop an EPUB or PDF file"],
-  "Infinite Reader supports EPUB and PDF books. Sign in to upload your own files; digital PDFs support original 3D pages, selection, reflow, and AI tools.": ["Infinite Reader 支持 EPUB 与 PDF 电子书。登录后即可上传自己的文件，数字原生 PDF 支持 3D 原版书页、划词标注、智能重排与 AI 工具。", "Infinite Reader supports EPUB and PDF books. Sign in to upload your own files; digital PDFs support original 3D pages, selection, reflow, and AI tools."],
-  "Opening PDF": ["正在打开 PDF", "Opening PDF"],
-  "Analyzing PDF layout": ["正在分析 PDF 版式", "Analyzing PDF layout"],
-  "PDF": ["PDF", "PDF"],
-  "原版": ["原版", "Original"],
-  "重排": ["重排", "Reflow"],
-  "PDF 版式与视图设置": ["PDF 版式与视图设置", "PDF layout & view settings"],
-  "PDF 视图与版式": ["PDF 视图与版式", "PDF view & layout"],
-  "共 {0} 页": ["共 {0} 页", "{0} pages"],
-  "阅读模式": ["阅读模式", "Reading mode"],
-  "原版保真": ["原版保真", "Original"],
-  "智能重排": ["智能重排", "Reflow"],
-  "基于文本层免费重排": ["基于文本层免费重排", "Free reflow from embedded text layer"],
-  "扫描版需先完成 OCR 识别": ["扫描版需先完成 OCR 识别", "Scanned PDFs require OCR before reflow"],
-  "翻页方向": ["翻页方向", "Direction"],
-  "左开 (LTR)": ["左开 (LTR)", "LTR"],
-  "右开 (RTL)": ["右开 (RTL)", "RTL"],
-  "拼扫拆页": ["拼扫拆页", "Spread split"],
-  "自动": ["自动", "Auto"],
-  "不拆": ["不拆", "Off"],
-  "左→右": ["左→右", "L→R"],
-  "右→左": ["右→左", "R→L"],
-  "对开排布": ["对开排布", "Spread layout"],
-  "封面在右": ["封面在右", "Cover right"],
-  "首页成对": ["首页成对", "Paired"],
-  "单页展示": ["单页展示", "Single"],
-  "扫描纸面": ["扫描纸面", "Scan tone"],
-  "原片": ["原片", "Original"],
-  "去灰提亮": ["去灰提亮", "Clean paper"],
-  "输入页码或罗马页标，如 42 / xii": ["输入页码或罗马页标，如 42 / xii", "Page number or label (e.g. 42 / xii)"],
-  "跳转": ["跳转", "Go"],
-  "未找到对应页码": ["未找到对应页码", "Page not found"],
-  "返回跳转前页": ["返回跳转前页", "Back to previous page"],
-  "跳转到第 {0} 页": ["跳转到第 {0} 页", "Go to page {0}"],
-  "检测到旧版内置隐藏 OCR 层，可能存在错字或划词漂移。": ["检测到旧版内置隐藏 OCR 层，可能存在错字或划词漂移。", "Legacy hidden OCR text layer detected; selection or characters may be inaccurate."],
-  "检测到 PDF 文本层编码异常，建议通过 OCR 识别重建正文。": ["检测到 PDF 文本层编码异常，建议通过 OCR 识别重建正文。", "Garbled text encoding detected; OCR is recommended to rebuild clean text."],
-  "检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别重排。": ["检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别重排。", "Scanned PDF detected. Browse original 3D pages now, or run cloud OCR to unlock reflow & AI."],
-  "检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别文字以支持划词与 AI 问答。": ["检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别文字以支持划词与 AI 问答。", "Scanned PDF detected. Browse original 3D pages now, or run cloud OCR to enable selection & AI Q&A."],
-  "检测到扫描版 PDF，当前可直接原版翻阅；OCR 识别重排将在后续阶段接入。": ["检测到扫描版 PDF，当前可直接原版翻阅；OCR 识别重排将在后续阶段接入。", "Scanned PDF detected. You can browse original 3D pages now; cloud OCR reflow is coming in Phase 2."],
-  "检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持划词与重排。": ["检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持划词与重排。", "Hybrid PDF detected ({0} scanned/missing-text pages); digital pages already support selection and reflow."],
-  "检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持原版划词与标注。": ["检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持原版划词与标注。", "Hybrid PDF detected ({0} scanned/missing-text pages); digital pages already support selection and highlights."],
-  "此 PDF 受密码保护": ["此 PDF 受密码保护", "This PDF is password protected"],
-  "请输入打开密码以在本地内存中临时解密阅读（不会上传或明文保存密码）。": ["请输入打开密码以在本地内存中临时解密阅读（不会上传或明文保存密码）。", "Enter the password to unlock in local memory (never stored or uploaded)."],
-  "密码不正确，请重新输入。": ["密码不正确，请重新输入。", "Incorrect password. Please try again."],
-  "输入 PDF 打开密码": ["输入 PDF 打开密码", "Enter PDF password"],
-  "解锁并打开": ["解锁并打开", "Unlock & open"],
-  "正在准备重排视图…": ["正在准备重排视图…", "Preparing reflow view…"],
-  "正在切换原版视图…": ["正在切换原版视图…", "Switching to original view…"],
-  "正在整理正文结构…": ["正在整理正文结构…", "Structuring document text…"],
-  "该扫描版 PDF 暂无可用文本层，完成 OCR 识别后即可切换重排视图。": ["该扫描版 PDF 暂无可用文本层，完成 OCR 识别后即可切换重排视图。", "This scanned PDF has no usable text layer yet; run OCR to unlock reflow mode."],
-  "该 PDF 暂无法提取可重排的正文内容。": ["该 PDF 暂无法提取可重排的正文内容。", "Could not extract reflowable text from this PDF."],
-  "切换视图失败，请重试。": ["切换视图失败，请重试。", "Could not switch view. Please try again."],
-  "PDF OCR 识别": ["PDF OCR 识别", "PDF OCR recognition"],
-  "PDF 文字识别": ["PDF 文字识别", "PDF text recognition"],
-  "云端 OCR 识别重排": ["云端 OCR 识别重排", "Cloud OCR & Reflow"],
-  "云端 OCR 识别文字": ["云端 OCR 识别文字", "Cloud OCR text recognition"],
-  "AI 精排 / OCR 识别": ["AI 精排 / OCR 识别", "AI Precision Reflow / OCR"],
-  "OCR 识别已完成": ["OCR 识别已完成", "OCR completed"],
-  "文字识别已完成": ["文字识别已完成", "Text recognition complete"],
-  "文字识别已完成 · 正在重排阅读": ["文字识别已完成 · 正在重排阅读", "Text ready · reading in reflow view"],
-  "定向补扫缺字页 ({0} 页)": ["定向补扫缺字页 ({0} 页)", "OCR missing pages ({0})"],
-  "通过云端文档识别引擎提取扫描/乱码正文、表格、公式与插图，并重建可重排书页与 AI 检索索引。": ["通过云端文档识别引擎提取扫描/乱码正文、表格、公式与插图，并重建可重排书页与 AI 检索索引。", "Extract text, tables, formulas, and figures from scanned or complex PDFs to build reflowable pages and AI search indexes."],
-  "将扫描或乱码 PDF 识别为清晰文字，完成后可自由调字号、划词记笔记和向 AI 提问。": ["将扫描或乱码 PDF 识别为清晰文字，完成后可自由调字号、划词记笔记和向 AI 提问。", "Turn scanned or garbled PDF pages into selectable text for font resizing, highlights, notes, and AI Q&A."],
-  "将扫描或乱码 PDF 识别为清晰文字，完成后可直接在原版书页上划词、记笔记和向 AI 提问。": ["将扫描或乱码 PDF 识别为清晰文字，完成后可直接在原版书页上划词、记笔记和向 AI 提问。", "Turn scanned or garbled PDF pages into selectable text for original-page highlights, notes, and AI Q&A."],
-  "文字识别已完成，支持自由调节字号重排、划词批注与 AI 问答。": ["文字识别已完成，支持自由调节字号重排、划词批注与 AI 问答。", "Text recognition is complete. You can adjust font size in reflow mode, highlight & take notes, and ask AI."],
-  "文字识别已完成，原版书页现已支持划词高亮、记笔记与 AI 问答。": ["文字识别已完成，原版书页现已支持划词高亮、记笔记与 AI 问答。", "Text recognition is complete. Original PDF pages now support highlights, notes, and AI Q&A."],
-  "已提取全书 {0} 页文字，现可自由调节字号、划词高亮与向 AI 提问。": ["已提取全书 {0} 页文字，现可自由调节字号、划词高亮与向 AI 提问。", "Extracted text from {0} pages. Font resizing, highlighting, and AI Q&A are ready."],
-  "已提取全书 {0} 页文字，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。": ["已提取全书 {0} 页文字，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。", "Extracted text from {0} pages. Original pages now support highlights, notes, and AI Q&A."],
-  "全书文字已就绪，现可自由调节字号、划词高亮与向 AI 提问。": ["全书文字已就绪，现可自由调节字号、划词高亮与向 AI 提问。", "Text is ready for font resizing, highlighting, notes, and AI Q&A."],
-  "全书文字已就绪，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。": ["全书文字已就绪，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。", "Text is ready. Original pages now support highlights, notes, and AI Q&A."],
-  "当前仍在原版 PDF 页面，点击下方「用文字重排阅读」即可按电子书样式舒适阅读。": ["当前仍在原版 PDF 页面，点击下方「用文字重排阅读」即可按电子书样式舒适阅读。", "You are viewing the original PDF layout. Click \"Read in Reflow View\" below for comfortable resizable reading."],
-  "已识别页数": ["已识别页数", "Recognized pages"],
-  "实际消耗": ["实际消耗", "Credits used"],
-  "双页拆分": ["双页拆分", "Spread splitting"],
-  "已自动拆为单页": ["已自动拆为单页", "Auto-split spreads"],
-  "需要重新识别或补扫部分页码？": ["需要重新识别或补扫部分页码？", "Need to re-run OCR or rescan specific pages?"],
-  "仅在发现漏字、漏页或跨栏错乱时需要重跑；重新识别会按所选页数重新计费。": ["仅在发现漏字、漏页或跨栏错乱时需要重跑；重新识别会按所选页数重新计费。", "Only needed if pages were missed or misordered. Re-running bills only the newly selected pages."],
-  "用文字重排阅读": ["用文字重排阅读", "Read in Reflow View"],
-  "继续阅读": ["继续阅读", "Continue reading"],
-  "识别范围": ["识别范围", "Recognition scope"],
-  "全书识别": ["全书识别", "Full book"],
-  "识别全书": ["识别全书", "Entire book"],
-  "仅缺字/扫描页": ["仅缺字/扫描页", "Missing-text pages only"],
-  "仅扫描/无字页": ["仅扫描/无字页", "Scanned pages only"],
-  "自定义页码": ["自定义页码", "Custom page range"],
-  "指定页码": ["指定页码", "Specific pages"],
-  "如 1-20, 45": ["如 1-20, 45", "e.g. 1-20, 45"],
-  "输入页码范围，例如 1-20, 45, 60-75": ["输入页码范围，例如 1-20, 45, 60-75", "Enter page ranges, e.g. 1-20, 45, 60-75"],
-  "页码范围格式无效或超出本书总页数。": ["页码范围格式无效或超出本书总页数。", "Invalid page range or out of bounds for this PDF."],
-  "未检测到缺字或扫描页。": ["未检测到缺字或扫描页。", "No scanned or missing-text pages detected."],
-  "全部页已有文字": ["全部页已有文字", "All pages have text"],
-  "送检前拆分双页拼扫": ["送检前拆分双页拼扫", "Split 2-up spread scans before OCR"],
-  "自动拆分双页拼扫": ["自动拆分双页拼扫", "Auto-split 2-up spread scans"],
-  "将双页合并扫描的横向页面沿中缝裁成左右单页再识别，避免两页跨栏混读（按拆后单页计费）。": ["将双页合并扫描的横向页面沿中缝裁成左右单页再识别，避免两页跨栏混读（按拆后单页计费）。", "Split wide 2-up spread scans down the gutter into single pages before OCR to prevent cross-page mixing (billed per split page)."],
-  "如果 PDF 是左右两页合拍在一张宽图里，会先从中缝裁成单页再识别，避免文字跨页混读（按拆开后的页数计费）。": ["如果 PDF 是左右两页合拍在一张宽图里，会先从中缝裁成单页再识别，避免文字跨页混读（按拆开后的页数计费）。", "Cuts wide side-by-side scanned pages down the middle before recognition to prevent columns from mixing (billed per split page)."],
-  "待识别物理页": ["待识别物理页", "Target pages"],
-  "识别页数": ["识别页数", "Pages to process"],
-  "预计计费页数": ["预计计费页数", "Estimated billed pages"],
-  "双页拆分后按 {0} 页计费": ["双页拆分后按 {0} 页计费", "{0} pages after splitting spreads"],
-  "预计消耗": ["预计消耗", "Estimated cost"],
-  "预计费用": ["预计费用", "Estimated cost"],
-  "约 {0} Credits": ["约 {0} Credits", "~{0} Credits"],
-  "每页 {0} Credits": ["每页 {0} Credits", "{0} Credits / page"],
-  "约 {0} Credits / 页": ["约 {0} Credits / 页", "~{0} Credits / page"],
-  "当前余额": ["当前余额", "Available balance"],
-  "余额不足以完成本次全部页数，可先充值或缩小页码范围。": ["余额不足以完成本次全部页数，可先充值或缩小页码范围。", "Your balance may not cover all selected pages. Top up Credits or choose a smaller page range."],
-  "开始识别": ["开始识别", "Start OCR"],
-  "正在启动识别…": ["正在启动识别…", "Starting OCR…"],
-  "继续识别（已完成页不重复扣费）": ["继续识别（已完成页不重复扣费）", "Resume OCR (completed pages not re-billed)"],
-  "继续未完识别（不重复扣费）": ["继续未完识别（不重复扣费）", "Resume (finished pages not re-billed)"],
-  "重新全量识别": ["重新全量识别", "Re-run OCR"],
-  "重新开始识别": ["重新开始识别", "Start over"],
-  "重新识别全书": ["重新识别全书", "Re-run full book"],
-  "识别未提取页": ["识别未提取页", "OCR unrecognized pages"],
-  "重新识别所选页码": ["重新识别所选页码", "Re-run selected pages"],
-  "停止任务": ["停止任务", "Stop task"],
-  "正在停止…": ["正在停止…", "Stopping…"],
-  "正在后台识别 · 第 {0} / {1} 页（批次 {2}/{3}）": ["正在后台识别 · 第 {0} / {1} 页（批次 {2}/{3}）", "Recognizing in background · {0} / {1} pages (batch {2}/{3})"],
-  "正在识别文字 · 第 {0} / {1} 页（第 {2}/{3} 批）": ["正在识别文字 · 第 {0} / {1} 页（第 {2}/{3} 批）", "Recognizing text · {0} / {1} pages (batch {2}/{3})"],
-  "已消耗 {0} Credits": ["已消耗 {0} Credits", "{0} Credits used"],
-  "可关闭此窗口，识别会在云端后台继续并自动保存进度。": ["可关闭此窗口，识别会在云端后台继续并自动保存进度。", "You can close this dialog; OCR continues in the cloud and saves progress automatically."],
-  "可先关闭此窗口，识别会在后台继续。": ["可先关闭此窗口，识别会在后台继续。", "You can close this window; recognition continues in the background."],
-  "识别已完成！共处理 {0} 页，已重建重排正文与 AI 检索索引。": ["识别已完成！共处理 {0} 页，已重建重排正文与 AI 检索索引。", "OCR complete! Processed {0} pages and rebuilt reflowable text and AI search index."],
-  "切换到重排视图": ["切换到重排视图", "Switch to Reflow view"],
-  "识别已暂停，已完成 {0} / {1} 页；后续续跑将复用已完成批次。": ["识别已暂停，已完成 {0} / {1} 页；后续续跑将复用已完成批次。", "OCR paused at {0} / {1} pages. Resuming will reuse completed batches without double billing."],
-  "识别已暂停，已完成 {0} / {1} 页。继续识别将自动跳过已完成页，不重复扣费。": ["识别已暂停，已完成 {0} / {1} 页。继续识别将自动跳过已完成页，不重复扣费。", "Recognition paused at {0} / {1} pages. Resuming skips finished pages without double charging."],
-  "识别未完成（已完成 {0} / {1} 页）。": ["识别未完成（已完成 {0} / {1} 页）。", "OCR did not finish ({0} / {1} pages completed)."],
-  "当前部署尚未配置云端 OCR 服务密钥。": ["当前部署尚未配置云端 OCR 服务密钥。", "Cloud OCR service key is not configured on this deployment."],
-  "云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，以及对数字原生 PDF 进行本地免费重排。": ["云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，以及对数字原生 PDF 进行本地免费重排。", "Cloud OCR requires signing in with a cloud-uploaded PDF. Local mode still supports free 3D original reading and free text-layer reflow."],
-  "云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，数字原生 PDF 可直接划词。": ["云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，数字原生 PDF 可直接划词。", "Cloud OCR requires signing in with a cloud-uploaded PDF. Local mode still supports free 3D original reading and text selection on digital PDFs."],
-  "PDF 识别服务暂不可用，请稍后重试。": ["PDF 识别服务暂不可用，请稍后重试。", "PDF OCR service is temporarily unavailable. Please try again later."],
-  "PDF 识别请求频率受限，请稍后续跑。": ["PDF 识别请求频率受限，请稍后续跑。", "OCR rate limit reached. Please resume shortly."],
-  "PDF 识别上游返回异常，已完成批次已保留，可稍后续跑。": ["PDF 识别上游返回异常，已完成批次已保留，可稍后续跑。", "Upstream OCR error. Completed batches are preserved and can be resumed."],
-  "该 PDF 尚未提取到可用文本。请等待解析完成，或先进行 OCR 识别后再试。": ["该 PDF 尚未提取到可用文本。请等待解析完成，或先进行 OCR 识别后再试。", "No readable text has been extracted from this PDF yet. Wait for parsing to finish or run OCR first."],
-  "PDF 文档类型": ["PDF 文档类型", "PDF profile"],
-  "数字原生": ["数字原生", "Born-digital"],
-  "扫描图像": ["扫描图像", "Scanned image"],
-  "旧版隐藏 OCR 层": ["旧版隐藏 OCR 层", "Legacy hidden OCR layer"],
-  "编码异常/乱码": ["编码异常/乱码", "Garbled text layer"],
-  "混合文档": ["混合文档", "Hybrid digital + scan"],
-  "横版幻灯片": ["横版幻灯片", "Landscape slides"],
-  "画册/漫画": ["画册/漫画", "Image-heavy / Manga"],
-  "加密受保护": ["加密受保护", "Password protected"],
-  "已完成 OCR 重排": ["已完成 OCR 重排", "OCR reflow ready"],
-  "已完成 OCR 文字识别": ["已完成 OCR 文字识别", "OCR text ready"],
-  "管理 / 查看 OCR": ["管理 / 查看 OCR", "Manage / View OCR"],
-  "刷新状态": ["刷新状态", "Refresh status"],
-  "OCR 识别已完成，已切换至重排视图": ["OCR 识别已完成，已切换至重排视图", "OCR ready — switched to reflow view"],
-  "OCR 识别已完成，原版页面现已支持划词、划线与 AI 问答": ["OCR 识别已完成，原版页面现已支持划词、划线与 AI 问答", "OCR ready — original pages now support selection, highlights & AI Q&A"],
-  "关闭 OCR 面板": ["关闭 OCR 面板", "Close OCR dialog"],
+  "Add book": [
+    "添加书籍",
+    "Add book"
+  ],
+  "Add EPUB or PDF": [
+    "添加 EPUB 或 PDF",
+    "Add EPUB or PDF"
+  ],
+  "Drop an .epub or .pdf file anywhere on the desk to add it.": [
+    "将 .epub 或 .pdf 文件拖到桌面任意位置即可添加。",
+    "Drop an .epub or .pdf file anywhere on the desk to add it."
+  ],
+  "Drop your EPUB or PDF on the desk": [
+    "将 EPUB 或 PDF 文件拖到桌面",
+    "Drop your EPUB or PDF on the desk"
+  ],
+  "Please drop an EPUB or PDF file": [
+    "请拖入 EPUB 或 PDF 文件",
+    "Please drop an EPUB or PDF file"
+  ],
+  "Infinite Reader supports EPUB and PDF books. Sign in to upload your own files; digital PDFs support original 3D pages, selection, reflow, and AI tools.": [
+    "Infinite Reader 支持 EPUB 与 PDF 电子书。登录后即可上传自己的文件，数字原生 PDF 支持 3D 原版书页、划词标注、智能重排与 AI 工具。",
+    "Infinite Reader supports EPUB and PDF books. Sign in to upload your own files; digital PDFs support original 3D pages, selection, reflow, and AI tools."
+  ],
+  "Opening PDF": [
+    "正在打开 PDF",
+    "Opening PDF"
+  ],
+  "Analyzing PDF layout": [
+    "正在分析 PDF 版式",
+    "Analyzing PDF layout"
+  ],
+  "PDF": [
+    "PDF",
+    "PDF"
+  ],
+  "原版": [
+    "原版",
+    "Original"
+  ],
+  "重排": [
+    "重排",
+    "Reflow"
+  ],
+  "PDF 版式与视图设置": [
+    "PDF 版式与视图设置",
+    "PDF layout & view settings"
+  ],
+  "PDF 视图与版式": [
+    "PDF 视图与版式",
+    "PDF view & layout"
+  ],
+  "共 {0} 页": [
+    "共 {0} 页",
+    "{0} pages"
+  ],
+  "阅读模式": [
+    "阅读模式",
+    "Reading mode"
+  ],
+  "原版保真": [
+    "原版保真",
+    "Original"
+  ],
+  "智能重排": [
+    "智能重排",
+    "Reflow"
+  ],
+  "基于文本层免费重排": [
+    "基于文本层免费重排",
+    "Free reflow from embedded text layer"
+  ],
+  "扫描版需先完成 OCR 识别": [
+    "扫描版需先完成 OCR 识别",
+    "Scanned PDFs require OCR before reflow"
+  ],
+  "翻页方向": [
+    "翻页方向",
+    "Direction"
+  ],
+  "左开 (LTR)": [
+    "左开 (LTR)",
+    "LTR"
+  ],
+  "右开 (RTL)": [
+    "右开 (RTL)",
+    "RTL"
+  ],
+  "拼扫拆页": [
+    "拼扫拆页",
+    "Spread split"
+  ],
+  "自动": [
+    "自动",
+    "Auto"
+  ],
+  "不拆": [
+    "不拆",
+    "Off"
+  ],
+  "左→右": [
+    "左→右",
+    "L→R"
+  ],
+  "右→左": [
+    "右→左",
+    "R→L"
+  ],
+  "对开排布": [
+    "对开排布",
+    "Spread layout"
+  ],
+  "封面在右": [
+    "封面在右",
+    "Cover right"
+  ],
+  "首页成对": [
+    "首页成对",
+    "Paired"
+  ],
+  "单页展示": [
+    "单页展示",
+    "Single"
+  ],
+  "扫描纸面": [
+    "扫描纸面",
+    "Scan tone"
+  ],
+  "原片": [
+    "原片",
+    "Original"
+  ],
+  "去灰提亮": [
+    "去灰提亮",
+    "Clean paper"
+  ],
+  "输入页码或罗马页标，如 42 / xii": [
+    "输入页码或罗马页标，如 42 / xii",
+    "Page number or label (e.g. 42 / xii)"
+  ],
+  "跳转": [
+    "跳转",
+    "Go"
+  ],
+  "未找到对应页码": [
+    "未找到对应页码",
+    "Page not found"
+  ],
+  "返回跳转前页": [
+    "返回跳转前页",
+    "Back to previous page"
+  ],
+  "跳转到第 {0} 页": [
+    "跳转到第 {0} 页",
+    "Go to page {0}"
+  ],
+  "检测到旧版内置隐藏 OCR 层，可能存在错字或划词漂移。": [
+    "检测到旧版内置隐藏 OCR 层，可能存在错字或划词漂移。",
+    "Legacy hidden OCR text layer detected; selection or characters may be inaccurate."
+  ],
+  "检测到 PDF 文本层编码异常，建议通过 OCR 识别重建正文。": [
+    "检测到 PDF 文本层编码异常，建议通过 OCR 识别重建正文。",
+    "Garbled text encoding detected; OCR is recommended to rebuild clean text."
+  ],
+  "检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别重排。": [
+    "检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别重排。",
+    "Scanned PDF detected. Browse original 3D pages now, or run cloud OCR to unlock reflow & AI."
+  ],
+  "检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别文字以支持划词与 AI 问答。": [
+    "检测到扫描版 PDF，当前可直接原版翻阅；也可启动云端 OCR 识别文字以支持划词与 AI 问答。",
+    "Scanned PDF detected. Browse original 3D pages now, or run cloud OCR to enable selection & AI Q&A."
+  ],
+  "检测到扫描版 PDF，当前可直接原版翻阅；OCR 识别重排将在后续阶段接入。": [
+    "检测到扫描版 PDF，当前可直接原版翻阅；OCR 识别重排将在后续阶段接入。",
+    "Scanned PDF detected. You can browse original 3D pages now; cloud OCR reflow is coming in Phase 2."
+  ],
+  "检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持划词与重排。": [
+    "检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持划词与重排。",
+    "Hybrid PDF detected ({0} scanned/missing-text pages); digital pages already support selection and reflow."
+  ],
+  "检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持原版划词与标注。": [
+    "检测到混合型 PDF（含 {0} 页缺字/扫描页），其余数字页已支持原版划词与标注。",
+    "Hybrid PDF detected ({0} scanned/missing-text pages); digital pages already support selection and highlights."
+  ],
+  "此 PDF 受密码保护": [
+    "此 PDF 受密码保护",
+    "This PDF is password protected"
+  ],
+  "请输入打开密码以在本地内存中临时解密阅读（不会上传或明文保存密码）。": [
+    "请输入打开密码以在本地内存中临时解密阅读（不会上传或明文保存密码）。",
+    "Enter the password to unlock in local memory (never stored or uploaded)."
+  ],
+  "密码不正确，请重新输入。": [
+    "密码不正确，请重新输入。",
+    "Incorrect password. Please try again."
+  ],
+  "输入 PDF 打开密码": [
+    "输入 PDF 打开密码",
+    "Enter PDF password"
+  ],
+  "解锁并打开": [
+    "解锁并打开",
+    "Unlock & open"
+  ],
+  "正在准备重排视图…": [
+    "正在准备重排视图…",
+    "Preparing reflow view…"
+  ],
+  "正在切换原版视图…": [
+    "正在切换原版视图…",
+    "Switching to original view…"
+  ],
+  "正在整理正文结构…": [
+    "正在整理正文结构…",
+    "Structuring document text…"
+  ],
+  "该扫描版 PDF 暂无可用文本层，完成 OCR 识别后即可切换重排视图。": [
+    "该扫描版 PDF 暂无可用文本层，完成 OCR 识别后即可切换重排视图。",
+    "This scanned PDF has no usable text layer yet; run OCR to unlock reflow mode."
+  ],
+  "该 PDF 暂无法提取可重排的正文内容。": [
+    "该 PDF 暂无法提取可重排的正文内容。",
+    "Could not extract reflowable text from this PDF."
+  ],
+  "切换视图失败，请重试。": [
+    "切换视图失败，请重试。",
+    "Could not switch view. Please try again."
+  ],
+  "PDF OCR 识别": [
+    "PDF OCR 识别",
+    "PDF OCR recognition"
+  ],
+  "PDF 文字识别": [
+    "PDF 文字识别",
+    "PDF text recognition"
+  ],
+  "云端 OCR 识别重排": [
+    "云端 OCR 识别重排",
+    "Cloud OCR & Reflow"
+  ],
+  "云端 OCR 识别文字": [
+    "云端 OCR 识别文字",
+    "Cloud OCR text recognition"
+  ],
+  "AI 精排 / OCR 识别": [
+    "AI 精排 / OCR 识别",
+    "AI Precision Reflow / OCR"
+  ],
+  "OCR 识别已完成": [
+    "OCR 识别已完成",
+    "OCR completed"
+  ],
+  "文字识别已完成": [
+    "文字识别已完成",
+    "Text recognition complete"
+  ],
+  "文字识别已完成 · 正在重排阅读": [
+    "文字识别已完成 · 正在重排阅读",
+    "Text ready · reading in reflow view"
+  ],
+  "定向补扫缺字页 ({0} 页)": [
+    "定向补扫缺字页 ({0} 页)",
+    "OCR missing pages ({0})"
+  ],
+  "通过云端文档识别引擎提取扫描/乱码正文、表格、公式与插图，并重建可重排书页与 AI 检索索引。": [
+    "通过云端文档识别引擎提取扫描/乱码正文、表格、公式与插图，并重建可重排书页与 AI 检索索引。",
+    "Extract text, tables, formulas, and figures from scanned or complex PDFs to build reflowable pages and AI search indexes."
+  ],
+  "将扫描或乱码 PDF 识别为清晰文字，完成后可自由调字号、划词记笔记和向 AI 提问。": [
+    "将扫描或乱码 PDF 识别为清晰文字，完成后可自由调字号、划词记笔记和向 AI 提问。",
+    "Turn scanned or garbled PDF pages into selectable text for font resizing, highlights, notes, and AI Q&A."
+  ],
+  "将扫描或乱码 PDF 识别为清晰文字，完成后可直接在原版书页上划词、记笔记和向 AI 提问。": [
+    "将扫描或乱码 PDF 识别为清晰文字，完成后可直接在原版书页上划词、记笔记和向 AI 提问。",
+    "Turn scanned or garbled PDF pages into selectable text for original-page highlights, notes, and AI Q&A."
+  ],
+  "文字识别已完成，支持自由调节字号重排、划词批注与 AI 问答。": [
+    "文字识别已完成，支持自由调节字号重排、划词批注与 AI 问答。",
+    "Text recognition is complete. You can adjust font size in reflow mode, highlight & take notes, and ask AI."
+  ],
+  "文字识别已完成，原版书页现已支持划词高亮、记笔记与 AI 问答。": [
+    "文字识别已完成，原版书页现已支持划词高亮、记笔记与 AI 问答。",
+    "Text recognition is complete. Original PDF pages now support highlights, notes, and AI Q&A."
+  ],
+  "已提取全书 {0} 页文字，现可自由调节字号、划词高亮与向 AI 提问。": [
+    "已提取全书 {0} 页文字，现可自由调节字号、划词高亮与向 AI 提问。",
+    "Extracted text from {0} pages. Font resizing, highlighting, and AI Q&A are ready."
+  ],
+  "已提取全书 {0} 页文字，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。": [
+    "已提取全书 {0} 页文字，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。",
+    "Extracted text from {0} pages. Original pages now support highlights, notes, and AI Q&A."
+  ],
+  "全书文字已就绪，现可自由调节字号、划词高亮与向 AI 提问。": [
+    "全书文字已就绪，现可自由调节字号、划词高亮与向 AI 提问。",
+    "Text is ready for font resizing, highlighting, notes, and AI Q&A."
+  ],
+  "全书文字已就绪，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。": [
+    "全书文字已就绪，现可直接在原版书页上划词高亮、记笔记与向 AI 提问。",
+    "Text is ready. Original pages now support highlights, notes, and AI Q&A."
+  ],
+  "当前仍在原版 PDF 页面，点击下方「用文字重排阅读」即可按电子书样式舒适阅读。": [
+    "当前仍在原版 PDF 页面，点击下方「用文字重排阅读」即可按电子书样式舒适阅读。",
+    "You are viewing the original PDF layout. Click \"Read in Reflow View\" below for comfortable resizable reading."
+  ],
+  "已识别页数": [
+    "已识别页数",
+    "Recognized pages"
+  ],
+  "实际消耗": [
+    "实际消耗",
+    "Credits used"
+  ],
+  "双页拆分": [
+    "双页拆分",
+    "Spread splitting"
+  ],
+  "已自动拆为单页": [
+    "已自动拆为单页",
+    "Auto-split spreads"
+  ],
+  "需要重新识别或补扫部分页码？": [
+    "需要重新识别或补扫部分页码？",
+    "Need to re-run OCR or rescan specific pages?"
+  ],
+  "仅在发现漏字、漏页或跨栏错乱时需要重跑；重新识别会按所选页数重新计费。": [
+    "仅在发现漏字、漏页或跨栏错乱时需要重跑；重新识别会按所选页数重新计费。",
+    "Only needed if pages were missed or misordered. Re-running bills only the newly selected pages."
+  ],
+  "用文字重排阅读": [
+    "用文字重排阅读",
+    "Read in Reflow View"
+  ],
+  "继续阅读": [
+    "继续阅读",
+    "Continue reading"
+  ],
+  "识别范围": [
+    "识别范围",
+    "Recognition scope"
+  ],
+  "全书识别": [
+    "全书识别",
+    "Full book"
+  ],
+  "识别全书": [
+    "识别全书",
+    "Entire book"
+  ],
+  "仅缺字/扫描页": [
+    "仅缺字/扫描页",
+    "Missing-text pages only"
+  ],
+  "仅扫描/无字页": [
+    "仅扫描/无字页",
+    "Scanned pages only"
+  ],
+  "自定义页码": [
+    "自定义页码",
+    "Custom page range"
+  ],
+  "指定页码": [
+    "指定页码",
+    "Specific pages"
+  ],
+  "如 1-20, 45": [
+    "如 1-20, 45",
+    "e.g. 1-20, 45"
+  ],
+  "输入页码范围，例如 1-20, 45, 60-75": [
+    "输入页码范围，例如 1-20, 45, 60-75",
+    "Enter page ranges, e.g. 1-20, 45, 60-75"
+  ],
+  "页码范围格式无效或超出本书总页数。": [
+    "页码范围格式无效或超出本书总页数。",
+    "Invalid page range or out of bounds for this PDF."
+  ],
+  "未检测到缺字或扫描页。": [
+    "未检测到缺字或扫描页。",
+    "No scanned or missing-text pages detected."
+  ],
+  "全部页已有文字": [
+    "全部页已有文字",
+    "All pages have text"
+  ],
+  "送检前拆分双页拼扫": [
+    "送检前拆分双页拼扫",
+    "Split 2-up spread scans before OCR"
+  ],
+  "自动拆分双页拼扫": [
+    "自动拆分双页拼扫",
+    "Auto-split 2-up spread scans"
+  ],
+  "将双页合并扫描的横向页面沿中缝裁成左右单页再识别，避免两页跨栏混读（按拆后单页计费）。": [
+    "将双页合并扫描的横向页面沿中缝裁成左右单页再识别，避免两页跨栏混读（按拆后单页计费）。",
+    "Split wide 2-up spread scans down the gutter into single pages before OCR to prevent cross-page mixing (billed per split page)."
+  ],
+  "如果 PDF 是左右两页合拍在一张宽图里，会先从中缝裁成单页再识别，避免文字跨页混读（按拆开后的页数计费）。": [
+    "如果 PDF 是左右两页合拍在一张宽图里，会先从中缝裁成单页再识别，避免文字跨页混读（按拆开后的页数计费）。",
+    "Cuts wide side-by-side scanned pages down the middle before recognition to prevent columns from mixing (billed per split page)."
+  ],
+  "待识别物理页": [
+    "待识别物理页",
+    "Target pages"
+  ],
+  "识别页数": [
+    "识别页数",
+    "Pages to process"
+  ],
+  "预计计费页数": [
+    "预计计费页数",
+    "Estimated billed pages"
+  ],
+  "双页拆分后按 {0} 页计费": [
+    "双页拆分后按 {0} 页计费",
+    "{0} pages after splitting spreads"
+  ],
+  "预计消耗": [
+    "预计消耗",
+    "Estimated cost"
+  ],
+  "预计费用": [
+    "预计费用",
+    "Estimated cost"
+  ],
+  "约 {0} Credits": [
+    "约 {0} Credits",
+    "~{0} Credits"
+  ],
+  "每页 {0} Credits": [
+    "每页 {0} Credits",
+    "{0} Credits / page"
+  ],
+  "约 {0} Credits / 页": [
+    "约 {0} Credits / 页",
+    "~{0} Credits / page"
+  ],
+  "当前余额": [
+    "当前余额",
+    "Available balance"
+  ],
+  "余额不足以完成本次全部页数，可先充值或缩小页码范围。": [
+    "余额不足以完成本次全部页数，可先充值或缩小页码范围。",
+    "Your balance may not cover all selected pages. Top up Credits or choose a smaller page range."
+  ],
+  "开始识别": [
+    "开始识别",
+    "Start OCR"
+  ],
+  "正在启动识别…": [
+    "正在启动识别…",
+    "Starting OCR…"
+  ],
+  "继续识别（已完成页不重复扣费）": [
+    "继续识别（已完成页不重复扣费）",
+    "Resume OCR (completed pages not re-billed)"
+  ],
+  "继续未完识别（不重复扣费）": [
+    "继续未完识别（不重复扣费）",
+    "Resume (finished pages not re-billed)"
+  ],
+  "重新全量识别": [
+    "重新全量识别",
+    "Re-run OCR"
+  ],
+  "重新开始识别": [
+    "重新开始识别",
+    "Start over"
+  ],
+  "重新识别全书": [
+    "重新识别全书",
+    "Re-run full book"
+  ],
+  "识别未提取页": [
+    "识别未提取页",
+    "OCR unrecognized pages"
+  ],
+  "重新识别所选页码": [
+    "重新识别所选页码",
+    "Re-run selected pages"
+  ],
+  "停止任务": [
+    "停止任务",
+    "Stop task"
+  ],
+  "正在停止…": [
+    "正在停止…",
+    "Stopping…"
+  ],
+  "正在后台识别 · 第 {0} / {1} 页（批次 {2}/{3}）": [
+    "正在后台识别 · 第 {0} / {1} 页（批次 {2}/{3}）",
+    "Recognizing in background · {0} / {1} pages (batch {2}/{3})"
+  ],
+  "正在识别文字 · 第 {0} / {1} 页（第 {2}/{3} 批）": [
+    "正在识别文字 · 第 {0} / {1} 页（第 {2}/{3} 批）",
+    "Recognizing text · {0} / {1} pages (batch {2}/{3})"
+  ],
+  "已消耗 {0} Credits": [
+    "已消耗 {0} Credits",
+    "{0} Credits used"
+  ],
+  "可关闭此窗口，识别会在云端后台继续并自动保存进度。": [
+    "可关闭此窗口，识别会在云端后台继续并自动保存进度。",
+    "You can close this dialog; OCR continues in the cloud and saves progress automatically."
+  ],
+  "可先关闭此窗口，识别会在后台继续。": [
+    "可先关闭此窗口，识别会在后台继续。",
+    "You can close this window; recognition continues in the background."
+  ],
+  "识别已完成！共处理 {0} 页，已重建重排正文与 AI 检索索引。": [
+    "识别已完成！共处理 {0} 页，已重建重排正文与 AI 检索索引。",
+    "OCR complete! Processed {0} pages and rebuilt reflowable text and AI search index."
+  ],
+  "切换到重排视图": [
+    "切换到重排视图",
+    "Switch to Reflow view"
+  ],
+  "识别已暂停，已完成 {0} / {1} 页；后续续跑将复用已完成批次。": [
+    "识别已暂停，已完成 {0} / {1} 页；后续续跑将复用已完成批次。",
+    "OCR paused at {0} / {1} pages. Resuming will reuse completed batches without double billing."
+  ],
+  "识别已暂停，已完成 {0} / {1} 页。继续识别将自动跳过已完成页，不重复扣费。": [
+    "识别已暂停，已完成 {0} / {1} 页。继续识别将自动跳过已完成页，不重复扣费。",
+    "Recognition paused at {0} / {1} pages. Resuming skips finished pages without double charging."
+  ],
+  "识别未完成（已完成 {0} / {1} 页）。": [
+    "识别未完成（已完成 {0} / {1} 页）。",
+    "OCR did not finish ({0} / {1} pages completed)."
+  ],
+  "当前部署尚未配置云端 OCR 服务密钥。": [
+    "当前部署尚未配置云端 OCR 服务密钥。",
+    "Cloud OCR service key is not configured on this deployment."
+  ],
+  "云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，以及对数字原生 PDF 进行本地免费重排。": [
+    "云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，以及对数字原生 PDF 进行本地免费重排。",
+    "Cloud OCR requires signing in with a cloud-uploaded PDF. Local mode still supports free 3D original reading and free text-layer reflow."
+  ],
+  "云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，数字原生 PDF 可直接划词。": [
+    "云端 OCR 需要登录并将该 PDF 上传至云书架。本地模式仍可免费原版翻阅，数字原生 PDF 可直接划词。",
+    "Cloud OCR requires signing in with a cloud-uploaded PDF. Local mode still supports free 3D original reading and text selection on digital PDFs."
+  ],
+  "PDF 识别服务暂不可用，请稍后重试。": [
+    "PDF 识别服务暂不可用，请稍后重试。",
+    "PDF OCR service is temporarily unavailable. Please try again later."
+  ],
+  "PDF 识别请求频率受限，请稍后续跑。": [
+    "PDF 识别请求频率受限，请稍后续跑。",
+    "OCR rate limit reached. Please resume shortly."
+  ],
+  "PDF 识别上游返回异常，已完成批次已保留，可稍后续跑。": [
+    "PDF 识别上游返回异常，已完成批次已保留，可稍后续跑。",
+    "Upstream OCR error. Completed batches are preserved and can be resumed."
+  ],
+  "该 PDF 尚未提取到可用文本。请等待解析完成，或先进行 OCR 识别后再试。": [
+    "该 PDF 尚未提取到可用文本。请等待解析完成，或先进行 OCR 识别后再试。",
+    "No readable text has been extracted from this PDF yet. Wait for parsing to finish or run OCR first."
+  ],
+  "PDF 文档类型": [
+    "PDF 文档类型",
+    "PDF profile"
+  ],
+  "数字原生": [
+    "数字原生",
+    "Born-digital"
+  ],
+  "扫描图像": [
+    "扫描图像",
+    "Scanned image"
+  ],
+  "旧版隐藏 OCR 层": [
+    "旧版隐藏 OCR 层",
+    "Legacy hidden OCR layer"
+  ],
+  "编码异常/乱码": [
+    "编码异常/乱码",
+    "Garbled text layer"
+  ],
+  "混合文档": [
+    "混合文档",
+    "Hybrid digital + scan"
+  ],
+  "横版幻灯片": [
+    "横版幻灯片",
+    "Landscape slides"
+  ],
+  "画册/漫画": [
+    "画册/漫画",
+    "Image-heavy / Manga"
+  ],
+  "加密受保护": [
+    "加密受保护",
+    "Password protected"
+  ],
+  "已完成 OCR 重排": [
+    "已完成 OCR 重排",
+    "OCR reflow ready"
+  ],
+  "已完成 OCR 文字识别": [
+    "已完成 OCR 文字识别",
+    "OCR text ready"
+  ],
+  "管理 / 查看 OCR": [
+    "管理 / 查看 OCR",
+    "Manage / View OCR"
+  ],
+  "刷新状态": [
+    "刷新状态",
+    "Refresh status"
+  ],
+  "OCR 识别已完成，已切换至重排视图": [
+    "OCR 识别已完成，已切换至重排视图",
+    "OCR ready — switched to reflow view"
+  ],
+  "OCR 识别已完成，原版页面现已支持划词、划线与 AI 问答": [
+    "OCR 识别已完成，原版页面现已支持划词、划线与 AI 问答",
+    "OCR ready — original pages now support selection, highlights & AI Q&A"
+  ],
+  "关闭 OCR 面板": [
+    "关闭 OCR 面板",
+    "Close OCR dialog"
+  ],
   "Can I try it before signing in?": [
     "可以先体验，再登录吗？",
     "Can I try it before signing in?"
@@ -4378,5 +4930,67 @@
   "Uses your device’s automatic screen lock timer.": ["跟随设备自身的自动熄屏时间。", "Uses your device’s automatic screen lock timer."],
   "Returns to system sleep after {0} min of inactivity while reading.": ["阅读时无操作 {0} 分钟后自动恢复系统熄屏。", "Returns to system sleep after {0} min of inactivity while reading."],
   "Screen wake lock is not supported in this browser.": ["当前浏览器不支持防熄屏。", "Screen wake lock is not supported in this browser."],
-  "Graphics context was lost. Trying to recover…": ["图形渲染已中断，正在尝试恢复…", "Graphics context was lost. Trying to recover…"]
+  "豆": ["豆", "D"],
+  "豆瓣评分": ["豆瓣评分", "Douban rating"],
+  "豆瓣评分 · {0}": ["豆瓣评分 · {0}", "Douban rating · {0}"],
+  "豆瓣 {0}": ["豆瓣 {0}", "Douban {0}"],
+  "{0} 人评价": ["{0} 人评价", "{0} ratings"],
+  "ISBN 精确匹配": ["ISBN 精确匹配", "Exact ISBN match"],
+  "对应纸质版": ["对应纸质版", "Print edition match"],
+  "多卷合集 · 书脊显示第一卷评分": ["多卷合集 · 书脊显示第一卷评分", "Multi-volume set · Spine shows Vol. 1"],
+  "作品与作者已核验": ["作品与作者已核验", "Work & author verified"],
+  "已手动确认版本": ["已手动确认版本", "Manually confirmed edition"],
+  "译者：{0}": ["译者：{0}", "Translator: {0}"],
+  "暂无评分": ["暂无评分", "Not yet rated"],
+  "确认此版本": ["确认此版本", "Use this edition"],
+  "查询于 {0}": ["查询于 {0}", "Checked {0}"],
+  "正在读取豆瓣评分…": ["正在读取豆瓣评分…", "Loading Douban rating…"],
+  "暂时无法读取豆瓣评分信息。": ["暂时无法读取豆瓣评分信息。", "Could not load Douban rating right now."],
+  "暂无法发起豆瓣评分查询，请稍后再试。": ["暂无法发起豆瓣评分查询，请稍后再试。", "Could not start Douban lookup. Please try again shortly."],
+  "请输入有效的豆瓣图书链接（book.douban.com/subject/数字/）。": ["请输入有效的豆瓣图书链接（book.douban.com/subject/数字/）。", "Please enter a valid Douban book link (book.douban.com/subject/<id>/)."],
+  "无法读取该豆瓣条目，请稍后重试。": ["无法读取该豆瓣条目，请稍后重试。", "Could not load that Douban entry. Please try again later."],
+  "暂时无法清除关联，请稍后重试。": ["暂时无法清除关联，请稍后重试。", "Could not unlink this entry. Please try again later."],
+  "已关联条目 · 暂无评分": ["已关联条目 · 暂无评分", "Linked entry · No rating yet"],
+  "前往豆瓣": ["前往豆瓣", "Open on Douban"],
+  "刷新评分": ["刷新评分", "Refresh rating"],
+  "版本有误？": ["版本有误？", "Wrong edition?"],
+  "正在后台确认豆瓣评分…": ["正在后台确认豆瓣评分…", "Checking Douban rating in background…"],
+  "找到多个可能版本或出版信息存在差异，请手动确认：": ["找到多个可能版本或出版信息存在差异，请手动确认：", "Multiple candidate editions or publisher differences found. Please confirm:"],
+  "查看豆瓣全部版本": ["查看豆瓣全部版本", "View all editions on Douban"],
+  "粘贴豆瓣链接": ["粘贴豆瓣链接", "Paste Douban link"],
+  "重新查询": ["重新查询", "Search again"],
+  "未找到匹配的豆瓣条目。": ["未找到匹配的豆瓣条目。", "No matching Douban entry found."],
+  "上次豆瓣评分查询未完成，可重试。": ["上次豆瓣评分查询未完成，可重试。", "The last Douban lookup did not finish. You can retry."],
+  "尚未查询豆瓣评分。": ["尚未查询豆瓣评分。", "Douban rating has not been checked yet."],
+  "书籍解析完成后会自动查询豆瓣评分。": ["书籍解析完成后会自动查询豆瓣评分。", "Douban rating will be checked automatically after parsing finishes."],
+  "查询豆瓣评分": ["查询豆瓣评分", "Check Douban rating"],
+  "检测到多卷合集（书脊显示第一卷评分）：": ["检测到多卷合集（书脊显示第一卷评分）：", "Multi-volume set detected (spine shows Vol. 1 rating):"],
+  "豆瓣图书链接": ["豆瓣图书链接", "Douban book URL"],
+  "绑定": ["绑定", "Link"],
+  "清除关联": ["清除关联", "Unlink"],
+  "书脊显示豆瓣评分贴纸": ["书脊显示豆瓣评分贴纸", "Show Douban sticker on spines"],
+  "关闭后仅隐藏仿真书脊上的圆笺，底部信息条与书籍信息仍会保留。": ["关闭后仅隐藏仿真书脊上的圆笺，底部信息条与书籍信息仍会保留。", "Hides only the 3D spine sticker; ratings stay visible in the bar and Book Info."],
+  "Graphics context was lost. Trying to recover…": ["图形渲染已中断，正在尝试恢复…", "Graphics context was lost. Trying to recover…"],
+  "章节播客": ["章节播客", "Chapter podcast"],
+  "章节幻灯片与播客": ["章节幻灯片与播客", "Chapter slides & podcast"],
+  "生成／查看章节幻灯片与播客": ["生成／查看章节幻灯片与播客", "Generate / view chapter slides & podcast"],
+  "咪仔 · 大一": ["咪仔 · 大一", "Mizai · Dayi"],
+  "3 分钟播客": ["3 分钟播客", "3-min podcast"],
+  "播放播客": ["播放播客", "Play podcast"],
+  "暂停播客": ["暂停播客", "Pause podcast"],
+  "播客进度": ["播客进度", "Podcast progress"],
+  "切换倍速": ["切换倍速", "Playback speed"],
+  "自动翻页": ["自动翻页", "Auto-flip"],
+  "字幕": ["字幕", "Transcript"],
+  "播客字幕": ["播客字幕", "Podcast transcript"],
+  "暂无法读取播客状态。": ["暂无法读取播客状态。", "Unable to load podcast status."],
+  "余额不足，暂未生成 3 分钟播客（幻灯片可正常查看）。": ["余额不足，暂未生成 3 分钟播客（幻灯片可正常查看）。", "Insufficient Credits — 3-min podcast skipped (slides remain available)."],
+  "正在生成 3 分钟播客（已完成 {0}/{1} 句）…": ["正在生成 3 分钟播客（已完成 {0}/{1} 句）…", "Generating 3-min podcast ({0}/{1} turns)…"],
+  "正在撰写 3 分钟轻松双人播客脚本…": ["正在撰写 3 分钟轻松双人播客脚本…", "Writing a relaxed 3-min two-host script…"],
+  "播客生成状态待确认。": ["播客生成状态待确认。", "Podcast generation status needs confirmation."],
+  "播客暂未就绪，幻灯片仍可正常浏览。": ["播客暂未就绪，幻灯片仍可正常浏览。", "Podcast is not ready yet; slides remain viewable."],
+  "重试播客": ["重试播客", "Retry podcast"],
+  "Generate chapter slides before creating the podcast.": ["请先生成章节幻灯片，再创建播客。", "Generate chapter slides before creating the podcast."],
+  "Podcast service unavailable": ["播客服务暂不可用。", "Podcast service unavailable"],
+  "Podcast audio not found": ["未找到播客音频。", "Podcast audio not found"]
 }

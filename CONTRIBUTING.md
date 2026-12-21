@@ -38,3 +38,9 @@ npm test
 
 - 在创建 PR 时，建议保持勾选 **Allow edits by maintainers**，以便维护者在合并前协助补齐小幅样式、文案或边界测试。
 - PR 描述中简述改动动机、影响范围及验证结果。
+
+## 部署与分支同步约定
+
+- 生产发布统一通过 `origin/main` → [CI 检查](./.github/workflows/ci.yml) → [Release 工作流](./.github/workflows/release.yml) 完成，避免线上代码与仓库主分支漂移。
+- 若因紧急排查或验证从本地工作区直接部署了前端或 Worker（包括已执行的 D1 迁移），**部署后必须立即提交并合并到 `origin/main`**，禁止让生产环境长期包含未提交或未合并的改动，以免后续触发 `release.yml` 时覆盖回退已上线功能。
+- 多 worktree 或并行开发时，在触发 `release.yml` 前先核对主工作区及各活跃分支是否仍有未合并的线上改动。

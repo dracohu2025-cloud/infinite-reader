@@ -1,8 +1,10 @@
 import { slides } from './routes/slides';
 import { handleSlidesMessage, type SlidesMessage } from './slides/jobs';
+import { handlePodcastMessage, type PodcastEnv, type PodcastMessage } from './podcast/jobs';
 import { handleBookListMessage, type BookListMessage } from './booklist/jobs';
 import { booklists } from './routes/booklists';
 import { handlePdfOcrMessage, type PdfOcrMessage } from './ocr/jobs';
+import { handleDoubanMessage, type DoubanMessage } from './douban/jobs';
 import { ocr, ocrSource } from './routes/ocr';
 import { requestLocale, translate } from '../../shared/i18n';
 import { meterAccountRequest } from './lib/costMeter';
@@ -110,9 +112,23 @@ app.onError((err, c) => {
 
 export default {
   fetch: app.fetch,
-  async queue(batch: MessageBatch<IndexMessage | BookListMessage | SlidesMessage | PdfOcrMessage>, env: Env) {
+  async queue(batch: MessageBatch<IndexMessage | BookListMessage | SlidesMessage | PodcastMessage | PdfOcrMessage | DoubanMessage>, env: Env) {
     for (const message of batch.messages) {
-      if (message.body.type === 'pdf_ocr') {
+      if (message.body.type === 'podcast') {
+        try { await handlePodcastMessage(env as PodcastEnv, message.body); message.ack(); }
+        catch (err) {
+          console.error(JSON.stringify({ message: 'podcast queue error', attempt: message.attempts, bookId: message.body.bookId, error: err instanceof Error ? err.message : String(err) }));
+          if (message.attempts >= 3) message.ack();
+          else message.retry({ delaySeconds: Math.min(60, 2 ** message.attempts * 10) });
+        }
+      } else if (message.body.type === 'douban') {
+        try { await handleDoubanMessage(env, message.body); message.ack(); }
+        catch (err) {
+          console.error(JSON.stringify({ message: 'douban queue error', attempt: message.attempts, bookId: message.body.bookId, error: err instanceof Error ? err.message : String(err) }));
+          if (message.attempts >= 3) message.ack();
+          else message.retry({ delaySeconds: Math.min(60, 2 ** message.attempts * 5) });
+        }
+      } else if (message.body.type === 'pdf_ocr') {
         try { await handlePdfOcrMessage(env, message.body); message.ack(); }
         catch { message.retry({ delaySeconds: 30 }); }
       } else if (message.body.type === 'slides') {
@@ -127,4 +143,4 @@ export default {
       }
     }
   },
-} satisfies ExportedHandler<Env, IndexMessage | BookListMessage | SlidesMessage | PdfOcrMessage>;
+} satisfies ExportedHandler<Env, IndexMessage | BookListMessage | SlidesMessage | PodcastMessage | PdfOcrMessage | DoubanMessage>;

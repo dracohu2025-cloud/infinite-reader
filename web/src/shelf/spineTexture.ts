@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { BookDimensions } from './bookMetrics'
+import { formatDoubanRating, shouldShowDoubanSpineSeal, type DoubanSummary } from '../../../shared/douban'
 import type { SpinePalette } from './spinePalette'
 
 export interface SpineTextureBundle {
@@ -558,6 +559,138 @@ function drawLatinAuthor(
 }
 
 /**
+ * Render an archival circular Douban rating seal on the lower spine:
+ * upper muted botanical green semicircle with a crisp geometric「豆」,
+ * lower warm cream paper semicircle with the bold tabular rating numeral.
+ * Drawn across color, bump, and roughness maps so it reads as matte adhered paper.
+ */
+function drawDoubanSpineSeal(
+  c: CanvasRenderingContext2D,
+  b: CanvasRenderingContext2D,
+  r: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  rating: number,
+  seed: number,
+) {
+  const splitY = cy - radius * 0.08
+  const rand = seededRng(seed ^ 0x4d4f5531)
+
+  // Soft adhered paper drop shadow on the spine cloth/leather.
+  c.save()
+  c.fillStyle = 'rgba(0, 0, 0, 0.30)'
+  c.beginPath()
+  c.arc(cx + 1.5, cy + 2.2, radius + 0.6, 0, Math.PI * 2)
+  c.fill()
+  c.restore()
+
+  // Clipped circular face: muted vintage Douban green top (46%) + warm archival paper bottom (54%).
+  c.save()
+  c.beginPath()
+  c.arc(cx, cy, radius, 0, Math.PI * 2)
+  c.clip()
+
+  const greenGrad = c.createLinearGradient(0, cy - radius, 0, splitY)
+  greenGrad.addColorStop(0, '#4c8949')
+  greenGrad.addColorStop(1, '#396d38')
+  c.fillStyle = greenGrad
+  c.fillRect(cx - radius, cy - radius, radius * 2, splitY - (cy - radius) + 1)
+
+  const paperGrad = c.createLinearGradient(0, splitY, 0, cy + radius)
+  paperGrad.addColorStop(0, '#f4ede0')
+  paperGrad.addColorStop(1, '#e6dcc8')
+  c.fillStyle = paperGrad
+  c.fillRect(cx - radius, splitY, radius * 2, cy + radius - splitY + 1)
+
+  // Delicate matte paper grain so the seal harmonizes with cloth/leather textures.
+  const speckCount = Math.round(radius * 2.2)
+  for (let i = 0; i < speckCount; i++) {
+    const px = cx + (rand() - 0.5) * radius * 2
+    const py = cy + (rand() - 0.5) * radius * 2
+    const alpha = 0.025 + rand() * 0.035
+    c.fillStyle = rand() > 0.5 ? `rgba(255,250,240,${alpha})` : `rgba(24,28,22,${alpha})`
+    c.fillRect(px, py, 1.2, 1.2)
+  }
+
+  // Crisp printed split line between green top and warm paper bottom.
+  c.fillStyle = 'rgba(30, 48, 29, 0.28)'
+  c.fillRect(cx - radius, splitY - 0.6, radius * 2, 1.2)
+
+  // Geometric crisp「豆」glyph (font-independent across platforms).
+  const gw = radius * 0.72
+  const gh = radius * 0.58
+  const gy = cy - radius * 0.78
+  const stroke = Math.max(2.2, radius * 0.105)
+  c.fillStyle = '#f8f5ec'
+  c.strokeStyle = '#f8f5ec'
+  c.lineWidth = stroke
+  c.lineJoin = 'round'
+  c.lineCap = 'round'
+  // Top bar
+  c.fillRect(cx - gw * 0.44, gy, gw * 0.88, stroke)
+  // Hollow box (口)
+  const boxY = gy + gh * 0.24
+  const boxH = gh * 0.31
+  const boxW = gw * 0.68
+  c.strokeRect(cx - boxW / 2, boxY, boxW, boxH)
+  // Two angled legs connecting 口 to bottom bar
+  const legTopY = boxY + boxH + stroke * 0.35
+  const legBotY = gy + gh * 0.86
+  c.beginPath()
+  c.moveTo(cx - boxW * 0.26, legTopY)
+  c.lineTo(cx - boxW * 0.36, legBotY)
+  c.moveTo(cx + boxW * 0.26, legTopY)
+  c.lineTo(cx + boxW * 0.36, legBotY)
+  c.stroke()
+  // Bottom bar
+  c.fillRect(cx - gw * 0.54, legBotY, gw * 1.08, stroke)
+
+  // Rating numeral centered in the lower warm paper semicircle.
+  const scoreText = formatDoubanRating(rating)
+  const fontSize = Math.round(clamp(radius * 0.64, 18, 36))
+  c.fillStyle = '#1e251e'
+  c.font = `700 ${fontSize}px "Inter Variable", "Inter", system-ui, -apple-system, sans-serif`
+  c.textAlign = 'center'
+  c.textBaseline = 'middle'
+  c.fillText(scoreText, cx, cy + radius * 0.40)
+
+  c.restore()
+
+  // Crisp subtle paper rim so the seal separates cleanly even on dark forest/charcoal spines.
+  c.save()
+  c.strokeStyle = 'rgba(242, 235, 220, 0.78)'
+  c.lineWidth = Math.max(1.2, radius * 0.036)
+  c.beginPath()
+  c.arc(cx, cy, radius - 0.6, 0, Math.PI * 2)
+  c.stroke()
+  c.strokeStyle = 'rgba(26, 36, 24, 0.32)'
+  c.lineWidth = 0.8
+  c.beginPath()
+  c.arc(cx, cy, radius + 0.3, 0, Math.PI * 2)
+  c.stroke()
+  c.restore()
+
+  // Raised matte paper disk in bump & roughness maps.
+  b.save()
+  b.fillStyle = '#b8b8b8'
+  b.beginPath()
+  b.arc(cx, cy, radius, 0, Math.PI * 2)
+  b.fill()
+  b.strokeStyle = '#6c6c6c'
+  b.lineWidth = 2
+  b.stroke()
+  b.restore()
+
+  r.save()
+  r.fillStyle = 'rgb(230,230,230)'
+  r.beginPath()
+  r.arc(cx, cy, radius, 0, Math.PI * 2)
+  r.fill()
+  r.restore()
+}
+
+/**
  * Generate aspect-true editorial spine textures (albedo, bump, roughness) for one physical volume.
  * Canvas width scales proportionally to the book's physical spine thickness so typography never stretches.
  */
@@ -568,11 +701,15 @@ export function createSpineTextures(
   palette: SpinePalette,
   maxAnisotropy: number,
   highRes = true,
+  douban?: DoubanSummary | null,
 ): SpineTextureBundle {
   const H = highRes ? 896 : 640
   // Curved spine arc is slightly wider (~1.08x) than chord width.
   const arcRatio = (dims.width * 1.08) / dims.height
   const W = Math.round(clamp(H * arcRatio, highRes ? 96 : 72, highRes ? 336 : 240))
+  const showSeal = shouldShowDoubanSpineSeal(douban)
+  const sealRadius = W < 118 ? clamp(W * 0.42, 30, 44) : clamp(W * 0.34, 32, highRes ? 52 : 38)
+  const sealCenterY = H * 0.884
 
   const colorCanvas = document.createElement('canvas')
   colorCanvas.width = W
@@ -604,9 +741,9 @@ export function createSpineTextures(
   const ruleX2 = W - marginX * 0.65
 
   let titleTop = H * 0.12
-  let titleHeight = H * 0.56
-  let authorTop = H * 0.74
-  let authorHeight = H * 0.155
+  let titleHeight = H * (showSeal ? 0.50 : 0.56)
+  let authorTop = H * (showSeal ? 0.672 : 0.74)
+  let authorHeight = H * (showSeal ? 0.132 : 0.155)
   let titleColor = palette.ink
   let titleFoil = palette.foil
 
@@ -614,14 +751,14 @@ export function createSpineTextures(
     // Classic Gilded Cloth: refined double rules top & bottom
     stampRule(c, b, r, ruleX1, ruleX2, H * 0.052, 2.2, palette.accent, palette.foil)
     stampRule(c, b, r, ruleX1, ruleX2, H * 0.064, 1.2, palette.accent, palette.foil)
-    stampRule(c, b, r, ruleX1, ruleX2, H * 0.928, 1.2, palette.accent, palette.foil)
-    stampRule(c, b, r, ruleX1, ruleX2, H * 0.94, 2.2, palette.accent, palette.foil)
-    drawFleuron(c, b, r, W / 2, H * 0.71, clamp(W * 0.042, 3.2, 6.5), palette.accent, palette.foil)
+    stampRule(c, b, r, ruleX1, ruleX2, H * (showSeal ? 0.96 : 0.928), 1.2, palette.accent, palette.foil)
+    stampRule(c, b, r, ruleX1, ruleX2, H * (showSeal ? 0.972 : 0.94), 2.2, palette.accent, palette.foil)
+    drawFleuron(c, b, r, W / 2, H * (showSeal ? 0.646 : 0.71), clamp(W * 0.042, 3.2, 6.5), palette.accent, palette.foil)
   } else if (style === 1) {
     // Archival Cartouche: contrasting inset spine bookplate label
     const padX = Math.max(8, Math.round(W * 0.1))
     const boxY = Math.round(H * 0.105)
-    const boxH = Math.round(H * 0.575)
+    const boxH = Math.round(H * (showSeal ? 0.515 : 0.575))
     c.save()
     c.fillStyle = 'rgba(0,0,0,0.22)'
     c.fillRect(padX + 1.5, boxY + 2, W - padX * 2, boxH)
@@ -643,11 +780,11 @@ export function createSpineTextures(
     r.fillRect(padX, boxY, W - padX * 2, boxH)
 
     stampRule(c, b, r, ruleX1, ruleX2, H * 0.056, 1.6, palette.accent, palette.foil)
-    stampRule(c, b, r, ruleX1, ruleX2, H * 0.935, 1.6, palette.accent, palette.foil)
+    stampRule(c, b, r, ruleX1, ruleX2, H * (showSeal ? 0.962 : 0.935), 1.6, palette.accent, palette.foil)
     titleTop = boxY + 24
     titleHeight = boxH - 48
-    authorTop = H * 0.735
-    authorHeight = H * 0.16
+    authorTop = H * (showSeal ? 0.668 : 0.735)
+    authorHeight = H * (showSeal ? 0.132 : 0.16)
     titleColor = palette.labelInk
     titleFoil = false
   } else if (style === 2) {
@@ -656,28 +793,30 @@ export function createSpineTextures(
     c.globalAlpha = 0.24
     c.fillStyle = palette.accent
     c.fillRect(0, 0, W, H * 0.088)
-    c.fillRect(0, H * 0.918, W, H * 0.082)
+    c.fillRect(0, H * (showSeal ? 0.95 : 0.918), W, H * (showSeal ? 0.05 : 0.082))
     c.restore()
     stampRule(c, b, r, 0, W, H * 0.088, 2.0, palette.accent, palette.foil)
-    stampRule(c, b, r, 0, W, H * 0.916, 2.0, palette.accent, palette.foil)
-    stampRule(c, b, r, W * 0.34, W * 0.66, H * 0.715, 1.4, palette.accent, palette.foil)
+    stampRule(c, b, r, 0, W, H * (showSeal ? 0.95 : 0.916), 2.0, palette.accent, palette.foil)
+    stampRule(c, b, r, W * 0.34, W * 0.66, H * (showSeal ? 0.65 : 0.715), 1.4, palette.accent, palette.foil)
     titleTop = H * 0.135
-    titleHeight = H * 0.545
+    titleHeight = H * (showSeal ? 0.485 : 0.545)
   } else {
     // Collector's Raised Bands (thick hardcovers): authentic leather hub ribs
     const hubH = Math.max(6, Math.round(H * 0.0085))
-    const hubs = [0.095, 0.22, 0.715, 0.875]
+    const hubs = showSeal ? [0.095, 0.22, 0.655, 0.802] : [0.095, 0.22, 0.715, 0.875]
     for (const frac of hubs) {
       drawRaisedHub(c, b, r, W, H * frac, hubH, palette.accent, palette.foil)
     }
     titleTop = H * 0.245
-    titleHeight = H * 0.445
-    authorTop = H * 0.74
-    authorHeight = H * 0.115
+    titleHeight = H * (showSeal ? 0.39 : 0.445)
+    authorTop = H * (showSeal ? 0.676 : 0.74)
+    authorHeight = H * (showSeal ? 0.105 : 0.115)
   }
 
-  // Subtle publisher colophon geometric dot near tail
-  drawFleuron(c, b, r, W / 2, H * 0.964, clamp(W * 0.028, 2.2, 4.5), palette.accent, palette.foil)
+  // Subtle publisher colophon geometric dot near tail (yields to the Douban seal when present)
+  if (!showSeal) {
+    drawFleuron(c, b, r, W / 2, H * 0.964, clamp(W * 0.028, 2.2, 4.5), palette.accent, palette.foil)
+  }
 
   const displayTitle = (title || 'Untitled').trim()
   const displayAuthor = (author || '').trim()
@@ -718,6 +857,10 @@ export function createSpineTextures(
     } else {
       drawLatinAuthor(c, b, r, displayAuthor, W / 2, authorTop, authorHeight, usableW, palette.subInk, palette.foil)
     }
+  }
+
+  if (showSeal) {
+    drawDoubanSpineSeal(c, b, r, W / 2, sealCenterY, sealRadius, douban.rating, dims.seed)
   }
 
   const aniso = Math.min(8, maxAnisotropy)

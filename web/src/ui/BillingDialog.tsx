@@ -81,6 +81,7 @@ const FEATURE_NAMES: Record<string, string> = {
   mindmap: '章节思维导图',
   highlight_mindmap: '划线思维导图',
   chapter_slides: '章节幻灯片',
+  chapter_podcast: '章节播客',
   booklist: '提取书单',
   pdf_ocr: 'PDF OCR 识别',
 }

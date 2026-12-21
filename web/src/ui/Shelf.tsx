@@ -4,8 +4,10 @@ import { createPortal } from 'react-dom'
 import { DESK_SURFACES } from '../settings'
 import { canImportBook, useReader } from '../store/useReader'
 import { Icon } from './icons'
+import { shouldShowDoubanSpineSeal, type DoubanSummary } from '../../../shared/douban'
 import { ShelfControls } from './ShelfControls'
 import { BookInfoDialog } from './BookInfoDialog'
+import { DoubanCompactPill, DoubanCoverSeal } from './DoubanBadge'
 import { getStorageMode, isLocalBookId } from '../storage/mode'
 import { isVirtualSampleId, mergeGuestShelfSamples, sampleKeyFromBookId } from '../shelf/samples'
 
@@ -90,11 +92,12 @@ function ShelfCover({ title, src }: { title: string; src?: string }) {
 
 type BookOfflineState = 'none' | 'cached' | 'downloading' | 'unavailable'
 
-function ShelfBook({ title, author, cover, percent, spacious, cloudBook, sampleKey, online, offlineState, onOpen, onDelete, onInfo, onDownloadOffline, onRemoveOffline }: {
+function ShelfBook({ title, author, cover, percent, douban, spacious, cloudBook, sampleKey, online, offlineState, onOpen, onDelete, onInfo, onDownloadOffline, onRemoveOffline }: {
   title: string
   author?: string
   cover?: string
   percent?: number
+  douban?: DoubanSummary | null
   spacious: boolean
   cloudBook: boolean
   sampleKey?: string
@@ -106,6 +109,7 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, sampleK
   onDownloadOffline: () => void
   onRemoveOffline: () => void
 }) {
+  const showDouban = shouldShowDoubanSpineSeal(douban)
   const progress = spacious && percent !== undefined && Number.isFinite(percent)
     ? Math.min(100, Math.max(0, Math.round(percent))) : 0
   const titleRef = useRef<HTMLSpanElement>(null)
@@ -186,7 +190,12 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, sampleK
         onBlur={() => setShowTitle(false)}
         onMouseLeave={() => setShowTitle(false)}
       >
-        {spacious && <ShelfCover title={title} src={cover} />}
+        {spacious && (
+          <span className="shelf-book-cover-wrap">
+            <ShelfCover title={title} src={cover} />
+            {showDouban && <DoubanCoverSeal douban={douban} />}
+          </span>
+        )}
         <span className="shelf-book-copy">
           <span className="shelf-title-wrap" onMouseEnter={revealTitle}>
             <span className="title" ref={titleRef}>{title}</span>
@@ -198,20 +207,27 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, sampleK
           </span>
           <span className="shelf-book-meta">
             <span className="author">{author}</span>
-            {offlineState === 'cached' && (
-              <span className="shelf-offline-badge is-cached" title={t("已离线缓存，断网也可阅读")} aria-label={t("已离线缓存")}>
-                <Icon.checkCircle size={12} />
-                {spacious && <span>{t("可离线")}</span>}
-              </span>
+            {spacious && showDouban && douban.volumeLabel && (
+              <span className="shelf-douban-vol">{douban.volumeLabel}</span>
             )}
-            {offlineState === 'downloading' && (
-              <span className="shelf-offline-badge is-downloading" aria-live="polite">
-                {t("缓存中…")}
-              </span>
-            )}
-            {offlineState === 'unavailable' && (
-              <span className="shelf-offline-badge is-unavailable" title={t("当前处于离线状态，这本书尚未缓存到本地。")}>
-                {t("需联网")}
+            {(offlineState !== 'none') && (
+              <span className="shelf-book-meta-badges">
+                {offlineState === 'cached' && (
+                  <span className="shelf-offline-badge is-cached" title={t("已离线缓存，断网也可阅读")} aria-label={t("已离线缓存")}>
+                    <Icon.checkCircle size={12} />
+                    {spacious && <span>{t("可离线")}</span>}
+                  </span>
+                )}
+                {offlineState === 'downloading' && (
+                  <span className="shelf-offline-badge is-downloading" aria-live="polite">
+                    {t("缓存中…")}
+                  </span>
+                )}
+                {offlineState === 'unavailable' && (
+                  <span className="shelf-offline-badge is-unavailable" title={t("当前处于离线状态，这本书尚未缓存到本地。")}>
+                    {t("需联网")}
+                  </span>
+                )}
               </span>
             )}
           </span>
@@ -222,6 +238,7 @@ function ShelfBook({ title, author, cover, percent, spacious, cloudBook, sampleK
           </span>}
         </span>
       </button>
+      {!spacious && showDouban && <DoubanCompactPill douban={douban} />}
       <button ref={menuButton} type="button" className="shelf-book-more" aria-label={t("More actions for {0}", title)}
         aria-haspopup="menu" aria-expanded={!!menuPosition} title={t("Book actions")}
         onClick={() => {
@@ -507,6 +524,7 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
                     author={b.author?.trim()}
                     cover={b.coverDataUrl}
                     percent={b.lastPercent}
+                    douban={b.douban}
                     spacious={layout === 'spacious'}
                     cloudBook={cloudBook}
                     sampleKey={sampleKey}

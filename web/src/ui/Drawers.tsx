@@ -155,7 +155,7 @@ function TocList({ nodes, activeIndex, activeRef, goToToc, onMindmap, readyTarge
             </span>
           </button>
           {slideChapters.has(index) && <button type="button" className={'toc-mindmap toc-slides' + (item.href && readySlides.has(item.href) ? ' is-ready' : '')}
-            title={t('生成／查看章节幻灯片') + '：' + item.title} aria-label={t('生成／查看章节幻灯片') + '：' + item.title} onClick={() => onSlides(item)}>
+            title={t('生成／查看章节幻灯片与播客') + '：' + item.title} aria-label={t('生成／查看章节幻灯片与播客') + '：' + item.title} onClick={() => onSlides(item)}>
             <span className="toc-mindmap-visual"><Icon.slides size={18} /></span>
           </button>}</div>
           {children.length > 0 && <TocList nodes={children} activeIndex={activeIndex} activeRef={activeRef} goToToc={goToToc} onMindmap={onMindmap} readyTargets={readyTargets} onSlides={onSlides} slideChapters={slideChapters} readySlides={readySlides} nested />}

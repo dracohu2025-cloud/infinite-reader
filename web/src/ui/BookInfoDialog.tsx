@@ -6,6 +6,7 @@ import type { BookMeta } from '../book/types'
 import { api, ApiError } from '../api/http'
 import { useReader } from '../store/useReader'
 import { Icon } from './icons'
+import { DoubanInfoSection } from './DoubanInfoSection'
 import './book-info.css'
 
 const PDF_PROFILE_LABELS: Record<string, string> = {
@@ -116,6 +117,7 @@ export function BookInfoDialog({ book, cloud, anchor, onClose }: {
     <div className="book-info-content">
       <div className="book-info-status" role="status" aria-live="polite">{status}</div>
       {error && <p className="book-info-error" role="alert">{t(error)}</p>}
+      {cloud && <DoubanInfoSection bookId={book.id} ready={ready} />}
       {cloud && !b && <div className="book-info-actions">
         {ready && (result?.status === 'not_extracted' || result?.status === 'failed') && <button type="button" disabled={busy} onClick={() => load('POST')}>
           {result.status === 'failed' ? t("重试提取") : t("提取出版信息")}</button>}

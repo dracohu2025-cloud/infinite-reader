@@ -133,6 +133,8 @@ export interface Prefs {
   endpaper: EndpaperId
   /** inactivity timeout in minutes before releasing screen wake lock while reading (0 = off) */
   screenAwakeMinutes: ScreenAwakeMinutes
+  /** show the retro Douban rating seal on 3D bookshelf spines */
+  showSpineDouban: boolean
 }
 
 const KEY = 'infinite-reader:prefs:v1'
@@ -154,6 +156,7 @@ const defaults: Prefs = {
   desk: 'walnut',
   endpaper: DEFAULT_ENDPAPER,
   screenAwakeMinutes: DEFAULT_SCREEN_AWAKE_MINUTES,
+  showSpineDouban: true,
 }
 
 export function loadPrefs(): Prefs {
@@ -171,6 +174,7 @@ export function loadPrefs(): Prefs {
       desk: deskIdOf(p.desk),
       endpaper: endpaperIdOf(p.endpaper),
       screenAwakeMinutes: screenAwakeMinutesOf(p.screenAwakeMinutes),
+      showSpineDouban: p.showSpineDouban !== false,
     }
   } catch {
     return { ...defaults }

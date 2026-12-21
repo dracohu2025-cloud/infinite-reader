@@ -1,4 +1,5 @@
 import type { BookFormat, PdfMeta, PdfProfile, ReadingMode } from '../../../shared/pdfProfile'
+import type { DoubanSummary } from '../../../shared/douban'
 
 export interface Footnote {
   id: string
@@ -128,6 +129,8 @@ export interface BookMeta {
   chapterCount?: number
   /** Indexed text chunk count (server ~780–900 net chars per chunk). */
   chunkCount?: number
+  /** Lightweight Douban rating snapshot (cloud books only). */
+  douban?: DoubanSummary | null
 }
 
 export interface ParsedBook {

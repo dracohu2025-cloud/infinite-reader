@@ -158,7 +158,7 @@ export class Client {
 }
 
 export async function resetDb() {
-  const tables = ["pdf_ocr_jobs", "invoice_payments", "stripe_events", "credit_ledger", "credit_grants", "subscriptions", "billing_customers", "cost_events", "terms_acceptances", "ai_usage", "chat_messages", "notes", "annotations", "chunks", "books", "login_codes", "sessions", "rate_limits", "users"];
+  const tables = ["chapter_podcasts", "douban_isbn_cache", "pdf_ocr_jobs", "invoice_payments", "stripe_events", "credit_ledger", "credit_grants", "subscriptions", "billing_customers", "cost_events", "terms_acceptances", "ai_usage", "chat_messages", "notes", "annotations", "chunks", "books", "login_codes", "sessions", "rate_limits", "users"];
   for (const t of tables) await baseEnv.DB.prepare(`DELETE FROM ${t}`).run();
   const list = await baseEnv.BOOKS.list();
   for (const o of list.objects) await baseEnv.BOOKS.delete(o.key);

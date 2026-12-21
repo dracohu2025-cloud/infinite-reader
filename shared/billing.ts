@@ -18,6 +18,7 @@ export type BillableFeature =
   | 'mindmap'
   | 'highlight_mindmap'
   | 'chapter_slides'
+  | 'chapter_podcast'
   | 'booklist'
   | 'pdf_ocr';
 
@@ -100,6 +101,7 @@ export const FEATURE_ADMISSION_CREDITS: Readonly<Record<BillableFeature, number>
   mindmap: 15,
   highlight_mindmap: 3,
   chapter_slides: 40,
+  chapter_podcast: 50,
   booklist: 200,
   pdf_ocr: 1,
 };

@@ -7,12 +7,15 @@ import { parsePdfFromR2 } from "./pdf";
 import { deleteBookDerivedObjects } from "./source";
 import { newId, now } from "../lib/util";
 import { startAiCall, type AiUsageContext } from "../lib/aiUsage";
+import { doubanEnabled, handleDoubanMessage, type DoubanMessage } from "../douban/jobs";
 
 export type IndexMessage =
   | { type: "parse"; bookId: string; fileKey?: string }
   | { type: "metadata"; bookId: string }
   | { type: "embed"; bookId: string; from: number; to: number }
   | { type: "sync_shelf"; bookId: string; from: number; to: number };
+
+type QueueableMessage = IndexMessage | DoubanMessage;
 
 export const EMBED_BATCH = 32;
 export const SHELF_SYNC_BATCH = 80;
@@ -148,12 +151,14 @@ async function parseBook(env: Env, bookId: string, fileKey?: string): Promise<In
       )
       .run();
 
-    if (!shouldEmbed) return [];
-    const msgs: IndexMessage[] = [];
-    for (let from = 0; from < rows.length; from += EMBED_BATCH) {
-      msgs.push({ type: "embed", bookId, from, to: Math.min(rows.length, from + EMBED_BATCH) });
+    const msgs: QueueableMessage[] = [];
+    if (doubanEnabled(env as Env & { DOUBAN_ENABLED?: string })) msgs.push({ type: "douban", bookId });
+    if (shouldEmbed) {
+      for (let from = 0; from < rows.length; from += EMBED_BATCH) {
+        msgs.push({ type: "embed", bookId, from, to: Math.min(rows.length, from + EMBED_BATCH) });
+      }
     }
-    return await activeBook(env, bookId) ? msgs : [];
+    return await activeBook(env, bookId) ? msgs as IndexMessage[] : [];
   } finally {
     // A deletion can race parsing after its initial ownership check.
     if (!await activeBook(env, bookId)) {
@@ -239,12 +244,14 @@ async function parsePdfBook(
       )
       .run();
 
-    if (!shouldEmbed || rows.length === 0) return [];
-    const msgs: IndexMessage[] = [];
-    for (let from = 0; from < rows.length; from += EMBED_BATCH) {
-      msgs.push({ type: "embed", bookId, from, to: Math.min(rows.length, from + EMBED_BATCH) });
+    const msgs: QueueableMessage[] = [];
+    if (doubanEnabled(env as Env & { DOUBAN_ENABLED?: string })) msgs.push({ type: "douban", bookId });
+    if (shouldEmbed && rows.length > 0) {
+      for (let from = 0; from < rows.length; from += EMBED_BATCH) {
+        msgs.push({ type: "embed", bookId, from, to: Math.min(rows.length, from + EMBED_BATCH) });
+      }
     }
-    return (await activeBook(env, bookId)) ? msgs : [];
+    return (await activeBook(env, bookId)) ? msgs as IndexMessage[] : [];
   } catch (error) {
     // Never leave a valid PDF unreadable in 3D original mode when Worker-side text extraction hits an exotic PDF.
     const msg = error instanceof Error ? error.message : String(error);
@@ -535,7 +542,7 @@ export async function enqueueUnindexedBooks(
 }
 
 /** Send messages to the queue, or (no queue bound) process them inline under `ctx.waitUntil`. */
-export function enqueue(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, msgs: IndexMessage[]) {
+export function enqueue(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, msgs: QueueableMessage[]) {
   if (msgs.length === 0) return;
   if (env.INDEX_QUEUE) {
     ctx.waitUntil(
@@ -550,14 +557,18 @@ export function enqueue(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, msgs
   ctx.waitUntil(runInline(env, msgs));
 }
 
-export async function runInline(env: Env, msgs: IndexMessage[]) {
+export async function runInline(env: Env, msgs: QueueableMessage[]) {
   const pending = [...msgs];
   while (pending.length) {
     const m = pending.shift()!;
     try {
-      pending.push(...(await handleIndexMessage(env, m)));
+      if (m.type === 'douban') {
+        await handleDoubanMessage(env, m);
+      } else {
+        pending.push(...(await handleIndexMessage(env, m)));
+      }
     } catch (e) {
-      if (m.type !== 'metadata' && m.type !== 'sync_shelf') await markFailed(env, m.bookId, e instanceof Error ? e.message : String(e));
+      if (m.type !== 'metadata' && m.type !== 'sync_shelf' && m.type !== 'douban') await markFailed(env, m.bookId, e instanceof Error ? e.message : String(e));
       return;
     }
   }

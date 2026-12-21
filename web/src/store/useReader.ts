@@ -118,6 +118,7 @@ interface ReaderState {
   quoteFont: QuoteFontId
   endpaper: EndpaperId
   screenAwakeMinutes: ScreenAwakeMinutes
+  showSpineDouban: boolean
   turnHintSeen: boolean
   tiltHintSeen: boolean
   lastColor: MarkColor
@@ -170,11 +171,13 @@ interface ReaderState {
   setDesk(id: DeskId): void
   setEndpaper(id: EndpaperId): void
   setScreenAwakeMinutes(minutes: ScreenAwakeMinutes): void
+  setShowSpineDouban(show: boolean): void
   /** the scene moved the tilt itself (drag, glide, T): mirror it into the store, persist once settled */
   syncTilt(rad: number, persist: boolean): void
   dismissTurnHint(): void
   dismissTiltHint(): void
   refreshLibrary(): Promise<'ok' | 'anon' | 'error'>
+  patchBookDouban(bookId: string, douban: BookMeta['douban']): void
   openBlob(blob: Blob, name?: string, knownId?: string, opts?: { sample?: boolean; password?: string }): Promise<void>
   submitPdfPassword(password: string): Promise<void>
   cancelPdfPassword(): void
@@ -216,6 +219,7 @@ interface ReaderState {
 
 let toastTimer = 0
 let libraryTimer = 0
+let doubanPollCount = 0
 let billingTimers: number[] = []
 let localJudouWrite = Promise.resolve()
 const offlineDownloadControllers = new Map<string, AbortController>()
@@ -388,6 +392,7 @@ export const useReader = create<ReaderState>((set, get) => ({
   quoteFont: loadPrefs().quoteFont,
   endpaper: loadPrefs().endpaper,
   screenAwakeMinutes: loadPrefs().screenAwakeMinutes,
+  showSpineDouban: loadPrefs().showSpineDouban,
   turnHintSeen: loadPrefs().turnHintSeen,
   tiltHintSeen: loadPrefs().tiltHintSeen,
   lastColor: 'yellow',
@@ -954,6 +959,12 @@ export const useReader = create<ReaderState>((set, get) => ({
     set({ screenAwakeMinutes })
     savePrefs({ screenAwakeMinutes })
   },
+
+  setShowSpineDouban: (show) => {
+    const showSpineDouban = !!show
+    set({ showSpineDouban })
+    savePrefs({ showSpineDouban })
+  },
   setTilt: (rad, animate = true) => {
     const tilt = Math.min(TILT_MAX, Math.max(TILT_MIN, rad))
     set({ tilt })
@@ -986,7 +997,17 @@ export const useReader = create<ReaderState>((set, get) => ({
       )
       set({ library })
       window.clearTimeout(libraryTimer)
-      if (library.some((b) => b.status && b.status !== 'ready' && b.status !== 'failed') && isBrowserOnline()) libraryTimer = window.setTimeout(() => void get().refreshLibrary(), 4000)
+      const busyBook = library.some((b) => b.status && b.status !== 'ready' && b.status !== 'failed')
+      const pendingDouban = library.some((b) => b.douban?.status === 'pending')
+      if (busyBook && isBrowserOnline()) {
+        doubanPollCount = 0
+        libraryTimer = window.setTimeout(() => void get().refreshLibrary(), 4000)
+      } else if (pendingDouban && isBrowserOnline() && doubanPollCount < 20) {
+        doubanPollCount++
+        libraryTimer = window.setTimeout(() => void get().refreshLibrary(), 5000)
+      } else {
+        doubanPollCount = 0
+      }
       return 'ok' as const
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -997,6 +1018,10 @@ export const useReader = create<ReaderState>((set, get) => ({
       }
       return 'error' as const
     }
+  },
+
+  patchBookDouban(bookId, douban) {
+    set({ library: get().library.map((book) => (book.id === bookId ? { ...book, douban } : book)) })
   },
 
   async openBlob(blob, name, knownId, opts) {

@@ -60,6 +60,10 @@
     "STRIPE_PORTAL_CONFIGURATION": "",
     // Disabled to prevent full-book extraction costs; saved results remain intact.
     "BOOKLIST_ENABLED": "false",
+    // Optional automatic post-parse Douban rating lookup (defaults off for self-hosting).
+    "DOUBAN_ENABLED": "false",
+    // Optional 3-minute chapter podcast generation via FAL Seed TTS 3.0 (defaults off for self-hosting).
+    "PODCAST_ENABLED": "false",
     "CONTACT_EMAIL": "support@example.test",
     "DEEPSEEK_BASE_URL": "https://api.deepseek.com",
     "DEEPSEEK_MODEL": "deepseek-flash",

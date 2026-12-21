@@ -2,6 +2,7 @@ import type { CanonicalDocV1 } from '../../../shared/canonicalDoc.ts'
 import { isCanonicalDocV1 } from '../../../shared/canonicalDoc.ts'
 import { isPdfCropAssetId } from '../../../shared/pdfCrop.ts'
 import type { BookFormat, PdfMeta, PdfProfile, ReadingMode } from '../../../shared/pdfProfile.ts'
+import type { DoubanSummary } from '../../../shared/douban.ts'
 import { t } from '../i18n/runtime.ts'
 import { getStorageMode } from './mode.ts'
 import { AnnotationSaveStateStore } from './annotationSaveState.ts'
@@ -45,6 +46,7 @@ interface BookSummary {
   chapterCount: number
   chunkCount: number
   indexedChunks: number
+  douban?: DoubanSummary | null
   progress: { percent?: number; location?: { leaf?: number } | null; updatedAt: number } | null
   createdAt: number
 }
@@ -138,6 +140,7 @@ export function fromServerBook(b: BookSummary): BookMeta {
     indexPercent: b.chunkCount ? Math.round((b.indexedChunks / b.chunkCount) * 100) : undefined,
     chapterCount: b.chapterCount > 0 ? b.chapterCount : undefined,
     chunkCount: b.chunkCount > 0 ? b.chunkCount : undefined,
+    douban: b.douban ?? null,
   }
 }
 

@@ -10,7 +10,7 @@ import { Icon } from './icons'
 
 /** One compact home for shelf actions; only one dropdown opens at a time. */
 export function ShelfControls({ onOpenCosts }: { onOpenCosts?: () => void }) {
-  const { desk, setDesk, session, online, openBlob, setShowLogin, say } = useReader()
+  const { desk, setDesk, showSpineDouban, setShowSpineDouban, session, online, openBlob, setShowLogin, say } = useReader()
   const guest = session.status === 'local' || session.status === 'checking'
   const [open, setOpen] = useState<'account' | 'theme' | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -74,6 +74,22 @@ export function ShelfControls({ onOpenCosts }: { onOpenCosts?: () => void }) {
         <div className="shelf-theme-pop" id={themeId} ref={themePanel} role="dialog" aria-label={t("Appearance")}>
           <SurfaceOptions label={t("Desk theme")} value={desk} items={DESK_SURFACES} onChange={setDesk} />
           <FontOptions />
+          <section className="appearance-section shelf-douban-pref">
+            <h2>{t("Bookshelf")}</h2>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showSpineDouban}
+              className={`shelf-switch-row${showSpineDouban ? ' is-on' : ''}`}
+              onClick={() => setShowSpineDouban(!showSpineDouban)}
+            >
+              <span className="shelf-switch-label">{t("书脊显示豆瓣评分贴纸")}</span>
+              <span className="shelf-switch-track" aria-hidden="true">
+                <span className="shelf-switch-thumb" />
+              </span>
+            </button>
+            <p className="shelf-switch-note">{t("关闭后仅隐藏仿真书脊上的圆笺，底部信息条与书籍信息仍会保留。")}</p>
+          </section>
         </div>
       )}
       {!guest && <button

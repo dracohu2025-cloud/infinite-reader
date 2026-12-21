@@ -2,12 +2,15 @@ import { useT } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BookMeta } from '../book/types'
+import { formatDoubanRating, shouldShowDoubanSpineSeal } from '../../../shared/douban'
+import { doubanTooltip, safeDoubanHref } from './doubanFormat'
 import type { DeskId } from '../settings'
 import { isLocalBookId } from '../storage/mode'
 import { isVirtualSampleId } from '../shelf/samples'
 import type { OfflineBookInfo } from '../storage/offlineCache'
 import { estimateBookPages } from '../shelf/bookMetrics'
 import { BookshelfScene, type BookshelfDebugSnapshot } from '../shelf/bookshelfScene'
+import { useReader } from '../store/useReader'
 import { Icon } from './icons'
 import './bookshelf3d.css'
 
@@ -50,7 +53,9 @@ export default function Bookshelf3D({
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const onOpenRef = useRef(onOpen)
+  const showSpineDouban = useReader((s) => s.showSpineDouban)
   const initialDeskRef = useRef(desk)
+  const initialShowSpineDoubanRef = useRef(showSpineDouban)
 
   useEffect(() => {
     onOpenRef.current = onOpen
@@ -95,6 +100,7 @@ export default function Bookshelf3D({
       return
     }
 
+    scene.setShowSpineDouban(initialShowSpineDoubanRef.current)
     sceneRef.current = scene
     ;(window as unknown as { __bookshelf3d?: () => BookshelfDebugSnapshot }).__bookshelf3d = () => scene.getDebugSnapshot()
 
@@ -108,6 +114,10 @@ export default function Bookshelf3D({
   useEffect(() => {
     sceneRef.current?.setDesk(desk)
   }, [desk])
+
+  useEffect(() => {
+    sceneRef.current?.setShowSpineDouban(showSpineDouban)
+  }, [showSpineDouban])
 
   useEffect(() => {
     sceneRef.current?.setBooks(books)
@@ -278,6 +288,12 @@ export default function Bookshelf3D({
               {hoveredPages.exact ? t("{0} pages", hoveredPages.pages) : t("~{0} pages", hoveredPages.pages)}
             </span>
           )}
+          {shouldShowDoubanSpineSeal(hoveredBook.douban) && (
+            <span className="bookshelf3d-douban-pill">
+              <span className="bookshelf3d-douban-dot">{t("豆")}</span>
+              <span>{formatDoubanRating(hoveredBook.douban.rating)}</span>
+            </span>
+          )}
         </div>
       )}
 
@@ -311,6 +327,34 @@ export default function Bookshelf3D({
                 </span>
               )}
               {activePercent > 0 && <span className="bookshelf3d-inspector-pct">{activePercent}%</span>}
+              {shouldShowDoubanSpineSeal(activeBook.douban) && (() => {
+                const href = safeDoubanHref(activeBook.douban)
+                const label = doubanTooltip(activeBook.douban)
+                const inner = (
+                  <>
+                    <span className="bookshelf3d-douban-dot">{t("豆")}</span>
+                    <span>{formatDoubanRating(activeBook.douban.rating)}</span>
+                    {activeBook.douban.volumeLabel && <small>{activeBook.douban.volumeLabel}</small>}
+                  </>
+                )
+                return href ? (
+                  <a
+                    className="bookshelf3d-douban-pill is-link"
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={label}
+                    aria-label={label}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {inner}
+                  </a>
+                ) : (
+                  <span className="bookshelf3d-douban-pill" title={label} aria-label={label}>
+                    {inner}
+                  </span>
+                )
+              })()}
               {activeOfflineState === 'cached' && (
                 <span className="shelf-offline-badge is-cached" title={t("已离线缓存，断网也可阅读")} aria-label={t("已离线缓存")}>
                   <Icon.checkCircle size={12} />

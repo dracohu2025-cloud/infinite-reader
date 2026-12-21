@@ -293,6 +293,52 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.bookshelf3d-douban-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px 1px 2px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #1f2a1e;
+  background: #f1ebdd;
+  border: 1px solid rgba(57, 109, 56, 0.38);
+  white-space: nowrap;
+  text-decoration: none;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+.bookshelf3d-douban-pill.is-link {
+  cursor: pointer;
+}
+.bookshelf3d-douban-pill.is-link:hover {
+  border-color: rgba(57, 109, 56, 0.72);
+  background: #f6f1e5;
+  box-shadow: 0 2px 6px rgba(34, 58, 33, 0.18);
+  transform: translateY(-0.5px);
+}
+.bookshelf3d-douban-pill.is-link:focus-visible {
+  outline: 2px solid #3d753b;
+  outline-offset: 2px;
+}
+.bookshelf3d-douban-pill small {
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.78;
+}
+.bookshelf3d-douban-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  font-size: 9px;
+  line-height: 1;
+  color: #f8f5ec;
+  background: #3d753b;
+}
 
 .bookshelf3d-inspector-actions {
   flex: none;

@@ -4,7 +4,7 @@ import { requireCredits } from '../lib/billing';
 import { createCostMeter } from '../lib/costMeter';
 import { slidesSource, slidesSourceFromCanonical } from './source';
 import { requireCanonicalDoc } from '../pipeline/source';
-import { generateSlideContent, parseSlides, parseSummary } from './generate';
+import { generateSlideContent, parseSlidesPayload, parseSummary } from './generate';
 export const STALE_AFTER = 10 * 60_000;
 export interface SlidesMessage { type: 'slides'; bookId: string; userId: string; target: string; operationId: string; attemptId: string; part: number }
 export interface SlidesJob {
@@ -90,7 +90,8 @@ async function process(env: Env, job: SlidesJob, message: SlidesMessage) {
       .bind(Date.now(), job.operation_id, job.attempt_id, part).run();
     await advance(env, job);
   } else {
-    const result: SlidesResult = { title: source.title, slides: parseSlides(content), operationId: job.operation_id, generatedAt: Date.now() };
+    const payload = parseSlidesPayload(content);
+    const result: SlidesResult = { title: source.title, theme: payload.theme, slides: payload.slides, operationId: job.operation_id, generatedAt: Date.now() };
     await save(env, job, 'result', result);
     await env.DB.prepare("UPDATE chapter_slides SET status = 'ready', completed_parts = total_parts, updated_at = ?, part_started_at = NULL WHERE operation_id = ? AND attempt_id = ? AND status = 'running'")
       .bind(Date.now(), job.operation_id, job.attempt_id).run();

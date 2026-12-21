@@ -17,6 +17,7 @@ import {
   type SharedBookMaterials,
   type WoodMaterialSet,
 } from './shelfMaterials'
+import { shouldShowDoubanSpineSeal } from '../../../shared/douban'
 import { curatedSpinePalette, loadCoverAsset, type SpinePalette } from './spinePalette'
 import { createCoverBoardTexture, createSpineTextures, type SpineTextureBundle } from './spineTexture'
 
@@ -156,6 +157,7 @@ export class BookshelfScene {
 
   private desk: DeskId
   private books: BookMeta[] = []
+  private showSpineDouban = true
   private layout: ShelfLayoutResult<BookMeta> | null = null
   private visuals: BookVisual[] = []
   private visualsById = new Map<string, BookVisual>()
@@ -318,6 +320,21 @@ export class BookshelfScene {
     if (this.disposed) return
     this.books = books
     this.rebuildAll()
+  }
+
+  setShowSpineDouban(show: boolean) {
+    const next = !!show
+    if (this.disposed || this.showSpineDouban === next) return
+    this.showSpineDouban = next
+    let changed = false
+    for (const visual of this.visuals) {
+      if (shouldShowDoubanSpineSeal(visual.placed.book.douban)) {
+        visual.spineBuilt = false
+        if (!this.pendingSpineQueue.includes(visual)) this.pendingSpineQueue.push(visual)
+        changed = true
+      }
+    }
+    if (changed) this.requestRender()
   }
 
   setPinnedId(id: string | null) {
@@ -786,7 +803,7 @@ export class BookshelfScene {
   private buildBookSpineTexture(visual: BookVisual, highRes: boolean) {
     const { book, dims } = visual.placed
     const prev = visual.spineBundle
-    const bundle = createSpineTextures(book.title, book.author, dims, visual.palette, this.maxAnisotropy, highRes)
+    const bundle = createSpineTextures(book.title, book.author, dims, visual.palette, this.maxAnisotropy, highRes, this.showSpineDouban ? book.douban : null)
     visual.spineBundle = bundle
     visual.spineMaterial.map = bundle.map
     visual.spineMaterial.bumpMap = bundle.bumpMap

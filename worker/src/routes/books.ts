@@ -1,6 +1,7 @@
 import { detectBookFormat } from "../../../shared/pdfProfile";
 import { deleteBookDerivedObjects } from "../pipeline/source";
 import { deleteSlides } from '../slides/jobs';
+import { deletePodcasts } from '../podcast/jobs';
 import { deleteBookList } from '../booklist/jobs';
 import { deleteMindmaps } from './mindmaps';
 import { Hono } from "hono";
@@ -10,13 +11,15 @@ import { assertShelfQuota, getShelfQuotaLimits } from "../lib/billing";
 import { primaryDatabase } from "../lib/readReplication";
 import { deleteBookIndex, enqueue, enqueueUnsyncedShelfBooks, requestBibliography } from "../pipeline";
 import { deleteAtlasCache } from "../atlas/cache";
+import { parseDoubanSubjectId } from "../../../shared/douban";
+import { clearDoubanRecord, confirmDoubanSubject, doubanEnabled, doubanRecordFromRow, doubanSummaryFromRow, requestDoubanLookup, type DoubanRowFields } from "../douban/jobs";
 import { clearBookAgents } from "../agent/client";
 import { HttpError, enforceRateLimit, newId, now, parseBody, safeJson } from "../lib/util";
 
 export const books = new Hono<AppEnv>();
 books.use("*", requireAuth);
 
-interface BookRow {
+interface BookRow extends DoubanRowFields {
   id: string;
   user_id: string;
   title: string;
@@ -72,6 +75,7 @@ function summary(r: BookRow) {
     chapterCount: r.chapter_count,
     chunkCount: r.chunk_count,
     indexedChunks: r.indexed_chunks,
+    douban: doubanSummaryFromRow(r),
     progress: safeJson(r.progress),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -214,7 +218,9 @@ books.get("/", async (c) => {
   const userId = c.get("user").id;
   const rows = await c.env.DB.prepare(`SELECT id, title, author, language, description, filename, format, page_count,
     pdf_profile, pdf_meta, text_doc_key, ocr_doc_key, default_view, size_bytes,
-    cover_key, status, error, chapter_count, chunk_count, indexed_chunks, shelf_indexed_chunks, progress, created_at, updated_at
+    cover_key, status, error, chapter_count, chunk_count, indexed_chunks, shelf_indexed_chunks,
+    douban_status, douban_subject_id, douban_rating, douban_rating_count, douban_match_kind, douban_volume_label, douban_fetched_at,
+    progress, created_at, updated_at
     FROM books WHERE user_id = ?1 ORDER BY created_at DESC`)
     .bind(userId)
     .all<BookRow>();
@@ -227,8 +233,66 @@ books.get("/", async (c) => {
 books.get("/:id", async (c) => {
   const r = await ownedBook(c, c.req.param("id"));
   return c.json({
-    book: { ...summary(r), toc: safeJson(r.toc) ?? [], state: safeJson(r.state), bibliography: safeJson(r.bibliography) },
+    book: { ...summary(r), toc: safeJson(r.toc) ?? [], state: safeJson(r.state), bibliography: safeJson(r.bibliography), douban: doubanRecordFromRow(r) },
   });
+});
+
+books.get('/:id/douban', async (c) => {
+  const r = await ownedBook(c, c.req.param('id'));
+  return c.json({ douban: doubanRecordFromRow(r) });
+});
+
+const doubanLookupSchema = z.object({ force: z.boolean().optional() }).optional();
+
+books.post('/:id/douban', async (c) => {
+  const r = await ownedBook(c, c.req.param('id'));
+  if (r.status !== 'ready' && r.status !== 'indexing') {
+    throw new HttpError(409, 'book_not_ready', 'Wait until the book is parsed before looking up Douban rating');
+  }
+  await enforceRateLimit(c.env.DB, `douban:${c.get('user').id}`, 30, 3600);
+  let force = false;
+  try {
+    const raw = await c.req.text();
+    if (raw.trim()) {
+      const parsed = doubanLookupSchema.parse(JSON.parse(raw));
+      force = Boolean(parsed?.force);
+    }
+  } catch {
+    throw new HttpError(400, 'invalid_json', 'Body must be JSON');
+  }
+  const outcome = await requestDoubanLookup(c.env, c.executionCtx, r.id, { force });
+  const latest = await ownedBook(c, r.id);
+  return c.json({ status: outcome, douban: doubanRecordFromRow(latest) }, outcome === 'queued' ? 202 : 200);
+});
+
+const doubanConfirmSchema = z.object({
+  subjectId: z.string().trim().min(1).max(32).optional(),
+  url: z.string().trim().min(1).max(500).optional(),
+});
+
+books.post('/:id/douban/confirm', async (c) => {
+  const r = await ownedBook(c, c.req.param('id'));
+  const body = await parseBody(c, doubanConfirmSchema);
+  const subjectId = parseDoubanSubjectId(body.subjectId ?? body.url ?? '');
+  if (!subjectId) {
+    throw new HttpError(400, 'invalid_douban_url', 'Please enter a valid book.douban.com/subject/<id>/ link or subject ID');
+  }
+  if (!doubanEnabled(c.env as Env & { DOUBAN_ENABLED?: string })) {
+    throw new HttpError(503, 'douban_unavailable', 'Douban lookup service is temporarily unavailable');
+  }
+  await enforceRateLimit(c.env.DB, `douban_confirm:${c.get('user').id}`, 20, 3600);
+  try {
+    const douban = await confirmDoubanSubject(c.env, c.get('user').id, r.id, subjectId);
+    return c.json({ douban });
+  } catch {
+    throw new HttpError(502, 'douban_fetch_failed', 'Could not load that Douban book entry right now');
+  }
+});
+
+books.delete('/:id/douban', async (c) => {
+  const r = await ownedBook(c, c.req.param('id'));
+  await clearDoubanRecord(c.env, r.id);
+  return c.json({ ok: true });
 });
 
 books.get('/:id/metadata', async (c) => {
@@ -399,6 +463,7 @@ books.delete("/:id", async (c) => {
   await deleteAtlasCache(c.env.BOOKS, r.user_id, r.id);
   await deleteMindmaps(c.env.BOOKS, r.user_id, r.id);
   await deleteSlides(c.env.BOOKS, r.user_id, r.id);
+  await deletePodcasts(c.env.BOOKS, r.user_id, r.id);
   await deleteBookList(c.env.BOOKS, r.user_id, r.id);
   await deleteBookDerivedObjects(c.env.BOOKS, r.user_id, r.id);
   await c.env.DB.prepare("DELETE FROM books WHERE id = ?1 AND user_id = ?2").bind(r.id, r.user_id).run();

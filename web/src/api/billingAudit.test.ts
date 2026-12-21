@@ -260,7 +260,7 @@ describe('shared billing helpers', () => {
 
   it('every AI feature priced by the Worker has a positive admission threshold (no feature admitted for free in enforce mode)', () => {
     const labels = read('worker/src/lib/costPricing.ts').match(/FEATURE_LABELS[^=]*=\s*\{([^}]*)\}/)?.[1] ?? ''
-    const features = [...labels.matchAll(/(\w+):\s*'/g)].map((m) => m[1]).filter((f) => f !== 'index_embedding')
+    const features = [...labels.matchAll(/(\w+):\s*'/g)].map((m) => m[1]).filter((f) => f !== 'index_embedding' && f !== 'douban_lookup')
     assert.ok(features.length >= 10, `parsed features: ${features.join(',')}`)
     for (const f of features) {
       const credits = (FEATURE_ADMISSION_CREDITS as Record<string, number>)[f]
@@ -343,7 +343,7 @@ describe('i18n parity for billing UI', () => {
   })
 
   it('every billing message has non-empty zh and en strings with matching {n} placeholders', () => {
-    const billingKeys = Object.keys(messages).slice(-120).filter((k) => /Credits|Subscribe|billing|plan|Pro\b|checkout/i.test(k))
+    const billingKeys = Object.keys(messages).filter((k) => /Credits|Subscribe|billing|plan|Pro\b|checkout/i.test(k))
     assert.ok(billingKeys.length > 20)
     for (const key of billingKeys) {
       const [zh, en] = messages[key]
