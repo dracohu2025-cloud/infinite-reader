@@ -1,4 +1,4 @@
-/** Pure-JS MPEG Layer III frame parser and lossless concatenator (zero external deps, Workers-safe). */
+/** Pure-JS MPEG Layer III frame parser, silence frame generator, and lossless concatenator (zero external deps, Workers-safe). */
 
 // Bitrates in kbps indexed by [versionGroup][bitrateIndex] for Layer III.
 // versionGroup: 0 = MPEG-1, 1 = MPEG-2 / MPEG-2.5
@@ -52,11 +52,22 @@ function isVbrHeaderFrame(bytes: Uint8Array, frameStart: number, frameLength: nu
   return false;
 }
 
+export interface Mp3Format {
+  versionId: number;
+  bitrateIdx: number;
+  srIdx: number;
+  channelMode: number;
+  sampleRate: number;
+  samplesPerFrame: number;
+  frameLength: number;
+}
+
 export interface ParsedMp3 {
   frames: Uint8Array;
   durationMs: number;
   frameCount: number;
   sampleRate: number;
+  format?: Mp3Format;
 }
 
 /**
@@ -69,6 +80,7 @@ export function parseMp3AudioFrames(input: Uint8Array): ParsedMp3 {
   const chunks: { start: number; length: number }[] = [];
   let totalSamples = 0;
   let sampleRate = 0;
+  let format: Mp3Format | undefined;
   let firstFrameChecked = false;
 
   while (offset + 4 <= end) {
@@ -111,6 +123,17 @@ export function parseMp3AudioFrames(input: Uint8Array): ParsedMp3 {
       }
     }
     const samplesPerFrame = isMpeg1 ? 1152 : 576;
+    if (!format) {
+      format = {
+        versionId,
+        bitrateIdx,
+        srIdx,
+        channelMode,
+        sampleRate: sr,
+        samplesPerFrame,
+        frameLength: Math.floor((coeff * bitrateKbps * 1000) / sr),
+      };
+    }
     chunks.push({ start: offset, length: frameLength });
     totalSamples += samplesPerFrame;
     sampleRate = sr;
@@ -118,11 +141,9 @@ export function parseMp3AudioFrames(input: Uint8Array): ParsedMp3 {
   }
 
   if (chunks.length === 0 || sampleRate === 0) {
-    // Fallback if upstream returns an unexpected MP3 layout: keep bytes intact rather than failing hard.
     return { frames: input, durationMs: 0, frameCount: 0, sampleRate: 0 };
   }
 
-  // Fast path: contiguous audio region.
   const firstStart = chunks[0]!.start;
   const lastEnd = chunks[chunks.length - 1]!.start + chunks[chunks.length - 1]!.length;
   let totalBytes = 0;
@@ -144,7 +165,42 @@ export function parseMp3AudioFrames(input: Uint8Array): ParsedMp3 {
     durationMs: Math.round((totalSamples / sampleRate) * 1000),
     frameCount: chunks.length,
     sampleRate,
+    format,
   };
+}
+
+const DEFAULT_SILENCE_FORMAT: Mp3Format = {
+  versionId: 2, // MPEG-2
+  bitrateIdx: 8, // 64 kbps
+  srIdx: 1, // 24000 Hz
+  channelMode: 3, // mono
+  sampleRate: 24000,
+  samplesPerFrame: 576,
+  frameLength: 192,
+};
+
+/**
+ * Build valid, zero-error digital silence MP3 frames matching the provided stream format.
+ * Verified with ffmpeg/ffprobe: header + zeroed side-info/main-data decodes cleanly to silence.
+ */
+export function buildSilenceFrames(durationMs: number, fmt: Mp3Format = DEFAULT_SILENCE_FORMAT): { bytes: Uint8Array; actualMs: number } {
+  if (durationMs <= 0) return { bytes: new Uint8Array(0), actualMs: 0 };
+  const frameMs = (fmt.samplesPerFrame / fmt.sampleRate) * 1000;
+  const count = Math.max(1, Math.round(durationMs / frameMs));
+  const out = new Uint8Array(count * fmt.frameLength);
+  // Layer III (01), no CRC (1 = protection_bit set)
+  const b0 = 0xff;
+  const b1 = 0xe0 | (fmt.versionId << 3) | (1 << 1) | 1;
+  const b2 = (fmt.bitrateIdx << 4) | (fmt.srIdx << 2);
+  const b3 = fmt.channelMode << 6;
+  for (let i = 0; i < count; i++) {
+    const off = i * fmt.frameLength;
+    out[off] = b0;
+    out[off + 1] = b1;
+    out[off + 2] = b2;
+    out[off + 3] = b3;
+  }
+  return { bytes: out, actualMs: Math.round(count * frameMs) };
 }
 
 /** Losslessly concatenate MP3 segments and return exact per-segment durations in milliseconds. */
@@ -165,4 +221,54 @@ export function concatMp3Segments(segments: Uint8Array[]): { audio: Uint8Array; 
     pos += p.frames.byteLength;
   }
   return { audio, durationsMs, totalMs };
+}
+
+/**
+ * Losslessly concatenate MP3 segments with real silent breath frames inserted before turn 0
+ * and after each segment, returning exact speech start/end timestamps per turn.
+ */
+export function concatMp3SegmentsWithPauses(
+  segments: Uint8Array[],
+  pausesAfterMs: number[],
+  opts: { leadInMs?: number } = {},
+): { audio: Uint8Array; spans: { startMs: number; endMs: number }[]; totalMs: number } {
+  const parsed = segments.map(parseMp3AudioFrames);
+  const fmt = parsed.find((p) => p.format)?.format ?? DEFAULT_SILENCE_FORMAT;
+  const chunks: Uint8Array[] = [];
+  const spans: { startMs: number; endMs: number }[] = [];
+  let cursorMs = 0;
+
+  if ((opts.leadInMs ?? 0) > 0) {
+    const lead = buildSilenceFrames(opts.leadInMs!, fmt);
+    if (lead.bytes.byteLength) {
+      chunks.push(lead.bytes);
+      cursorMs += lead.actualMs;
+    }
+  }
+
+  for (let i = 0; i < parsed.length; i++) {
+    const seg = parsed[i]!;
+    const startMs = cursorMs;
+    chunks.push(seg.frames);
+    cursorMs += seg.durationMs;
+    spans.push({ startMs, endMs: cursorMs });
+    const pauseMs = pausesAfterMs[i] ?? 0;
+    if (pauseMs > 0) {
+      const gap = buildSilenceFrames(pauseMs, fmt);
+      if (gap.bytes.byteLength) {
+        chunks.push(gap.bytes);
+        cursorMs += gap.actualMs;
+      }
+    }
+  }
+
+  let totalBytes = 0;
+  for (const ch of chunks) totalBytes += ch.byteLength;
+  const audio = new Uint8Array(totalBytes);
+  let pos = 0;
+  for (const ch of chunks) {
+    audio.set(ch, pos);
+    pos += ch.byteLength;
+  }
+  return { audio, spans, totalMs: cursorMs };
 }

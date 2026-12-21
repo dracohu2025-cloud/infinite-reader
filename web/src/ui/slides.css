@@ -60,7 +60,10 @@
 .slides-header > div:first-child { min-width: 0; }
 .slides-brand { font-size: 10px; letter-spacing: .18em; color: var(--muted); }
 .slides-header h2 { font-size: 16px; font-weight: 500; margin: 6px 0 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.slides-tools { display: flex; gap: 8px; }
+.slides-tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.slides-mode-switch { display: inline-flex; padding: 2px; border-radius: 999px; border: 1px solid var(--hair); background: var(--paper-bg); }
+.slides-mode-switch button { padding: 4px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.slides-mode-switch button.is-on { background: var(--hero-bg); color: var(--hero-text); }
 .slides-dialog .ib, .slides-dialog .btn { color: var(--text); background: transparent; box-shadow: none; flex-shrink: 0; }
 .slides-dialog .btn { border: 1px solid var(--hair); background: var(--chrome-bg); }
 .slides-dialog button:disabled { opacity: .3; }
@@ -72,12 +75,16 @@
 .slides-outline button b { font-size: 12px; line-height: 1.6; font-weight: 400; overflow-wrap: anywhere; }
 .slides-outline button.active { color: var(--text); background: var(--paper-bg); border-color: var(--hair); }
 .slides-stage { flex: 1; min-width: 0; min-height: 0; padding: clamp(12px, 2.5vw, 34px); display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.chapter-slide { container-type: inline-size; box-sizing: border-box; width: 100%; max-width: 1400px; max-height: 100%; aspect-ratio: 16 / 9; overflow: auto; overscroll-behavior: contain; padding: clamp(20px, 3.2vw, 52px); background: var(--paper-bg); box-shadow: 0 12px 40px #26382d13; border: 1px solid var(--paper-border); position: relative; display: flex; flex-direction: column; }
+.chapter-slide { container-type: inline-size; box-sizing: border-box; width: 100%; max-width: 1400px; max-height: 100%; aspect-ratio: 16 / 9; overflow: auto; overscroll-behavior: contain; padding: clamp(20px, 3.2vw, 52px); background: var(--paper-bg); box-shadow: 0 12px 40px #26382d13; border: 1px solid var(--paper-border); position: relative; display: flex; flex-direction: column; animation: slide-fade-in .28s ease-out; }
+@keyframes slide-fade-in { from { opacity: .65; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 .slide-topline { display: flex; justify-content: space-between; color: var(--muted); font-size: clamp(10px, 1.1cqw, 14px); letter-spacing: .14em; margin-bottom: 2.6cqw; }
 .chapter-slide h3 { font-family: var(--heading-font); font-size: clamp(24px, 3.3cqw, 46px); font-weight: 500; line-height: 1.4; margin: 0 0 1.4cqw; overflow-wrap: anywhere; }
 .slide-takeaway { font-size: clamp(14px, 1.65cqw, 22px); line-height: 1.7; color: var(--muted); margin: 0 0 2.6cqw; overflow-wrap: anywhere; }
 .slide-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2cqw 3cqw; }
-.slide-item { display: flex; gap: 1.3cqw; border-top: 1px solid var(--item-border); padding: 1.6cqw 0; min-width: 0; }
+.slide-item { display: flex; gap: 1.3cqw; border-top: 1px solid var(--item-border); padding: 1.6cqw 1cqw; border-radius: 10px; min-width: 0; transition: opacity .28s ease, background .28s ease, border-color .28s ease, box-shadow .28s ease; }
+.slide-items.has-focus .slide-item:not(.is-focused) { opacity: .52; }
+.slide-item.is-focused { background: color-mix(in srgb, var(--accent) 10%, transparent); border-top-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); opacity: 1; }
+.layout-overview .slide-item.is-focused { background: #ffffff14; border-top-color: var(--hero-topline); box-shadow: inset 3px 0 0 var(--hero-topline); }
 .slide-item-number { color: var(--accent); font-size: clamp(10px, 1.2cqw, 16px); padding-top: 4px; font-variant-numeric: tabular-nums; }
 .slide-item h4 { font-size: clamp(15px, 1.75cqw, 23px); font-weight: 500; margin: 0 0 .5cqw; line-height: 1.5; }
 .slide-item p { font-size: clamp(13px, 1.35cqw, 18px); line-height: 1.75; margin: 0; color: var(--muted); }

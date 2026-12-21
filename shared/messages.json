@@ -4992,5 +4992,21 @@
   "重试播客": ["重试播客", "Retry podcast"],
   "Generate chapter slides before creating the podcast.": ["请先生成章节幻灯片，再创建播客。", "Generate chapter slides before creating the podcast."],
   "Podcast service unavailable": ["播客服务暂不可用。", "Podcast service unavailable"],
-  "Podcast audio not found": ["未找到播客音频。", "Podcast audio not found"]
+  "Podcast audio not found": ["未找到播客音频。", "Podcast audio not found"],
+  "章节漫谈": ["章节漫谈", "Chapter podcast"],
+  "幻灯片版本": ["幻灯片版本", "Slide deck version"],
+  "漫谈配套": ["漫谈配套", "Synced deck"],
+  "原版幻灯片": ["原版幻灯片", "Original deck"],
+  "漫谈导览": ["漫谈导览", "Podcast guide"],
+  "重生成": ["重生成", "Regenerate"],
+  "升级新版": ["升级新版", "Upgrade V2"],
+  "重新生成漫谈与配套幻灯片": ["重新生成漫谈与配套幻灯片", "Regenerate podcast and synced deck"],
+  "升级为新版 4–5 分钟音画一体漫谈": ["升级为新版 4–5 分钟音画一体漫谈", "Upgrade to V2 synced 4–5 min podcast"],
+  "确定重新生成这一章的漫谈与配套幻灯片吗？将按实际字数重新计费。": ["确定重新生成这一章的漫谈与配套幻灯片吗？将按实际字数重新计费。", "Regenerate this chapter podcast and synced slide deck? Credits will be billed by actual usage."],
+  "升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 80 Credits）？": ["升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 80 Credits）？", "Upgrade to V2 synced podcast (~4–5 min, full-chapter overview & card spotlight, ~80 Credits)?"],
+  "正在合成语音（已完成 {0}/{1} 句）…": ["正在合成语音（已完成 {0}/{1} 句）…", "Synthesizing voice ({0}/{1} turns)…"],
+  "正在打磨脚本节奏与细节…": ["正在打磨脚本节奏与细节…", "Polishing script pacing and details…"],
+  "正在生成 1:1 配套主题幻灯片…": ["正在生成 1:1 配套主题幻灯片…", "Generating 1:1 synced themed slides…"],
+  "正在通读本章并撰写深度漫谈脚本…": ["正在通读本章并撰写深度漫谈脚本…", "Reading full chapter and drafting podcast script…"],
+  "余额不足，暂未生成章节漫谈（幻灯片可正常查看）。": ["余额不足，暂未生成章节漫谈（幻灯片可正常查看）。", "Insufficient Credits — chapter podcast skipped (slides remain available)."]
 }

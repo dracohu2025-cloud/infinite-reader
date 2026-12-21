@@ -1,13 +1,32 @@
-import type { PodcastResult, PodcastState, PodcastTurn } from '../../../shared/podcast';
+import type { PodcastResult, PodcastStage, PodcastState, PodcastTurn } from '../../../shared/podcast';
 import type { SlidesResult } from '../../../shared/slides';
 import { requireCredits } from '../lib/billing';
 import { createCostMeter } from '../lib/costMeter';
 import { HttpError } from '../lib/util';
-import { key as slidesKey, readJob as readSlidesJob } from '../slides/jobs';
-import { generatePodcastScript, parsePodcastScript, synthesizePodcastTurn, type PodcastScript } from './generate';
-import { concatMp3Segments } from './mp3';
+import { key as slidesKey, readJob as readSlidesJob, type SlidesJob } from '../slides/jobs';
+import {
+  detectPodcastLanguage,
+  generateDeckFromPodcast,
+  generatePodcastScriptV2,
+  parsePodcastDeck,
+  parsePodcastScriptV2,
+  polishAndExpandScriptV2,
+  scriptNeedsExpand,
+  synthesizePodcastTurn,
+  type PodcastDeckPayload,
+  type PodcastScript,
+} from './generate';
+import { concatMp3SegmentsWithPauses } from './mp3';
+import { loadChapterMaterialForPodcast } from './source';
 
 export const PODCAST_STALE_AFTER = 10 * 60_000;
+
+// Breath pauses injected cleanly via valid MPEG silent frames (zero FFmpeg required).
+const LEAD_IN_PAUSE_MS = 250;
+const SAME_GROUP_PAUSE_MS = 320;
+const CROSS_GROUP_PAUSE_MS = 720;
+const TAIL_PAUSE_MS = 600;
+const SLIDE_FLIP_LEAD_MS = 520;
 
 export interface PodcastMessage {
   type: 'podcast';
@@ -41,7 +60,8 @@ export function podcastEnabled(env: PodcastEnv): boolean {
 
 export const podcastPrefix = (user: string, book: string) => `users/${user}/books/${book}/podcasts/`;
 export const podcastKey = (job: PodcastJob, name: string) => `${podcastPrefix(job.user_id, job.book_id)}${job.operation_id}/${name}`;
-export const podcastAudioPath = (bookId: string, target: string) => `/api/books/${encodeURIComponent(bookId)}/podcast/audio?target=${encodeURIComponent(target)}`;
+export const podcastAudioPath = (bookId: string, target: string, opId?: string) =>
+  `/api/books/${encodeURIComponent(bookId)}/podcast/audio?target=${encodeURIComponent(target)}${opId ? `&op=${encodeURIComponent(opId)}` : ''}`;
 
 export const readPodcastJob = (env: Env, book: string, user: string, target: string) =>
   env.DB.prepare('SELECT * FROM chapter_podcasts WHERE book_id = ? AND user_id = ? AND target = ?')
@@ -58,6 +78,13 @@ export const podcastMessageFor = (job: PodcastJob): PodcastMessage => ({
   part: job.total_turns ? job.completed_turns : -1,
 });
 
+async function detectRunningStage(env: PodcastEnv, job: PodcastJob): Promise<PodcastStage> {
+  if (job.total_turns > 0) return 'audio';
+  if (await env.BOOKS.head(podcastKey(job, 'script.json'))) return 'deck';
+  if (await env.BOOKS.head(podcastKey(job, 'script-draft.json'))) return 'polish';
+  return 'draft';
+}
+
 export async function readPodcastState(env: PodcastEnv, job: PodcastJob | null): Promise<PodcastState> {
   const enabled = podcastEnabled(env);
   if (!job) return { status: 'missing', enabled };
@@ -71,8 +98,15 @@ export async function readPodcastState(env: PodcastEnv, job: PodcastJob | null):
       enabled,
     };
   }
+  const status = job.status === 'running' && Date.now() - job.updated_at > PODCAST_STALE_AFTER
+    ? 'interrupted'
+    : job.status === 'ready'
+      ? 'failed'
+      : job.status;
+  const stage = status === 'running' ? await detectRunningStage(env, job) : undefined;
   return {
-    status: job.status === 'running' && Date.now() - job.updated_at > PODCAST_STALE_AFTER ? 'interrupted' : job.status === 'ready' ? 'failed' : job.status,
+    status,
+    ...(stage ? { stage } : {}),
     completed: job.completed_turns,
     total: job.total_turns,
     ...(job.error_code ? { errorCode: job.error_code } : {}),
@@ -109,39 +143,108 @@ async function advance(env: Env, job: PodcastJob) {
   }
 }
 
-async function loadSlidesForPodcast(env: Env, job: PodcastJob): Promise<{ slides: SlidesResult; excerpt?: string }> {
+async function loadSlidesJobAndFallback(env: Env, job: PodcastJob): Promise<{ sJob: SlidesJob; slides: SlidesResult }> {
   const sJob = await readSlidesJob(env, job.book_id, job.user_id, job.target);
   if (!sJob) throw new HttpError(409, 'podcast_requires_slides', 'Generate chapter slides before creating the podcast.');
   const saved = await env.BOOKS.get(slidesKey(sJob, 'result'));
   if (!saved) throw new HttpError(409, 'podcast_requires_slides', 'Wait for chapter slides to finish before creating the podcast.');
-  const slides = await saved.json<SlidesResult>();
-  let excerpt: string | undefined;
-  try {
-    const srcObj = await env.BOOKS.get(slidesKey(sJob, 'source'));
-    if (srcObj) {
-      const src = await srcObj.json<{ parts?: string[] }>();
-      if (src.parts?.length) excerpt = src.parts[0]!.slice(0, 2800);
-    }
-  } catch { /* optional enrichment */ }
-  return { slides, excerpt };
+  return { sJob, slides: await saved.json<SlidesResult>() };
+}
+
+async function touchRunning(env: Env, job: PodcastJob) {
+  await env.DB.prepare(
+    "UPDATE chapter_podcasts SET part_started_at = NULL, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND status = 'running'",
+  )
+    .bind(Date.now(), job.operation_id, job.attempt_id)
+    .run();
 }
 
 async function processPodcast(env: PodcastEnv, job: PodcastJob, message: PodcastMessage) {
   if (!(await activeBook(env, job))) return;
 
-  // Step 1: Generate script aligned to slides[] and persist before synthesizing audio.
+  // Phase -1 (Podcast-First V2): draft -> optional expand/polish -> 1:1 reverse-anchored deck.
+  // Each LLM call is checkpointed and re-enqueued individually to stay well inside Worker limits.
   if (!job.total_turns) {
-    const existingScript = await env.BOOKS.get(podcastKey(job, 'script.json'));
+    const existingScriptObj = await env.BOOKS.get(podcastKey(job, 'script.json'));
     let script: PodcastScript;
-    if (existingScript) {
-      script = await existingScript.json<PodcastScript>();
-    } else {
-      const { slides, excerpt } = await loadSlidesForPodcast(env, job);
-      const rawObj = await env.BOOKS.get(podcastKey(job, 'script-raw.json'));
-      if (rawObj) {
-        const raw = await rawObj.json<string>();
-        const lang = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(slides.title + slides.slides.map((s) => s.title).join('')) ? 'zh' : 'en';
-        script = parsePodcastScript(raw, slides.title, lang, slides.slides.length);
+
+    if (!existingScriptObj) {
+      const draftObj = await env.BOOKS.get(podcastKey(job, 'script-draft.json'));
+      if (!draftObj) {
+        // Step 1a: Full-chapter (or complete summaries) V2 script draft.
+        const { sJob, slides } = await loadSlidesJobAndFallback(env, job);
+        const material = await loadChapterMaterialForPodcast(env, sJob, slides.title);
+        const fallbackMaterial = material.text
+          || slides.slides.map((s) => `${s.title}\n${s.takeaway}\n${s.items.map((it) => `${it.heading}: ${it.text}`).join('\n')}`).join('\n\n');
+        const lang = detectPodcastLanguage(material.title, fallbackMaterial);
+
+        const rawObj = await env.BOOKS.get(podcastKey(job, 'script-raw.json'));
+        let draft: PodcastScript;
+        if (rawObj) {
+          draft = parsePodcastScriptV2(await rawObj.json<string>(), material.title, lang);
+        } else {
+          await requireCredits(env, { id: job.user_id }, 'chapter_podcast', { minCredits: 0.001 });
+          const claim = await env.DB.prepare(
+            "UPDATE chapter_podcasts SET part_started_at = ?, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND status = 'running' AND total_turns = 0 AND part_started_at IS NULL",
+          )
+            .bind(Date.now(), Date.now(), job.operation_id, job.attempt_id)
+            .run();
+          if (claim.meta.changes !== 1) return;
+          draft = await generatePodcastScriptV2(
+            env,
+            { title: material.title, material: fallbackMaterial, mode: material.text ? material.mode : 'summaries', language: lang },
+            { operationId: job.operation_id, userId: job.user_id, bookId: job.book_id },
+            (raw) => saveObject(env, job, 'script-raw.json', JSON.stringify(raw), 'application/json'),
+          );
+        }
+        await saveObject(env, job, 'script-draft.json', JSON.stringify(draft), 'application/json');
+        await touchRunning(env, job);
+        await advance(env, job);
+        return;
+      }
+
+      // Step 1b: Quality gate — automatically expand/polish if draft came out too short (< 950 zh chars / < 450 en words).
+      const draft = await draftObj.json<PodcastScript>();
+      if (scriptNeedsExpand(draft)) {
+        const expRawObj = await env.BOOKS.get(podcastKey(job, 'script-expanded-raw.json'));
+        if (expRawObj) {
+          script = parsePodcastScriptV2(await expRawObj.json<string>(), draft.title, draft.language);
+        } else {
+          const { sJob, slides } = await loadSlidesJobAndFallback(env, job);
+          const material = await loadChapterMaterialForPodcast(env, sJob, slides.title);
+          await requireCredits(env, { id: job.user_id }, 'chapter_podcast', { minCredits: 0.001 });
+          const claim = await env.DB.prepare(
+            "UPDATE chapter_podcasts SET part_started_at = ?, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND status = 'running' AND total_turns = 0 AND part_started_at IS NULL",
+          )
+            .bind(Date.now(), Date.now(), job.operation_id, job.attempt_id)
+            .run();
+          if (claim.meta.changes !== 1) return;
+          script = await polishAndExpandScriptV2(
+            env,
+            draft,
+            material.text,
+            { operationId: job.operation_id, userId: job.user_id, bookId: job.book_id },
+            (raw) => saveObject(env, job, 'script-expanded-raw.json', JSON.stringify(raw), 'application/json'),
+          );
+        }
+      } else {
+        script = draft;
+      }
+      await saveObject(env, job, 'script.json', JSON.stringify(script), 'application/json');
+      await touchRunning(env, job);
+      await advance(env, job);
+      return;
+    }
+
+    script = await existingScriptObj.json<PodcastScript>();
+
+    // Step 1c: Reverse-anchor a 1:1 themed HTML slide deck directly from the finalized script groups.
+    const existingDeckObj = await env.BOOKS.get(podcastKey(job, 'deck.json'));
+    if (!existingDeckObj && script.groups?.length) {
+      const deckRawObj = await env.BOOKS.get(podcastKey(job, 'deck-raw.json'));
+      let deck: PodcastDeckPayload;
+      if (deckRawObj) {
+        deck = parsePodcastDeck(await deckRawObj.json<string>(), script);
       } else {
         await requireCredits(env, { id: job.user_id }, 'chapter_podcast', { minCredits: 0.001 });
         const claim = await env.DB.prepare(
@@ -150,15 +253,16 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
           .bind(Date.now(), Date.now(), job.operation_id, job.attempt_id)
           .run();
         if (claim.meta.changes !== 1) return;
-        script = await generatePodcastScript(
+        deck = await generateDeckFromPodcast(
           env,
-          { title: slides.title, slides: slides.slides, excerpt },
+          script,
           { operationId: job.operation_id, userId: job.user_id, bookId: job.book_id },
-          (raw) => saveObject(env, job, 'script-raw.json', JSON.stringify(raw), 'application/json'),
+          (raw) => saveObject(env, job, 'deck-raw.json', JSON.stringify(raw), 'application/json'),
         );
       }
-      await saveObject(env, job, 'script.json', JSON.stringify(script), 'application/json');
+      await saveObject(env, job, 'deck.json', JSON.stringify(deck), 'application/json');
     }
+
     await env.DB.prepare(
       "UPDATE chapter_podcasts SET total_turns = ?, completed_turns = 0, part_started_at = NULL, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND total_turns = 0 AND status = 'running'",
     )
@@ -211,30 +315,64 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
     }
   }
 
-  // Step 3: Losslessly concatenate all turn MP3s and record exact millisecond timestamps for slide auto-flip!
+  // Step 3: Losslessly concatenate turns with natural silent breath frames + slide flip lead cues!
   const segments: Uint8Array[] = [];
   for (let i = 0; i < script.turns.length; i++) {
     const seg = await env.BOOKS.get(podcastKey(job, `turn-${i}.mp3`));
     if (!seg) throw new HttpError(500, 'podcast_segment_missing', 'Podcast audio segment missing.');
     segments.push(new Uint8Array(await seg.arrayBuffer()));
   }
-  const joined = concatMp3Segments(segments);
-  let cursorMs = 0;
-  const turns: PodcastTurn[] = script.turns.map((t, i) => {
-    const dur = joined.durationsMs[i] ?? 0;
-    const startMs = cursorMs;
-    const endMs = cursorMs + dur;
-    cursorMs = endMs;
-    return { ...t, startMs, endMs };
+
+  const pausesAfterMs = script.turns.map((t, i) => {
+    const next = script.turns[i + 1];
+    if (!next) return TAIL_PAUSE_MS;
+    return next.slideIndex !== t.slideIndex ? CROSS_GROUP_PAUSE_MS : SAME_GROUP_PAUSE_MS;
   });
+
+  const joined = concatMp3SegmentsWithPauses(segments, pausesAfterMs, { leadInMs: LEAD_IN_PAUSE_MS });
+  const deckObj = await env.BOOKS.get(podcastKey(job, 'deck.json'));
+  const deckPayload = deckObj ? await deckObj.json<PodcastDeckPayload>() : null;
+  const maxSlideIdx = deckPayload ? Math.max(0, deckPayload.slides.length - 1) : Number.MAX_SAFE_INTEGER;
+
+  const turns: PodcastTurn[] = script.turns.map((t, i) => {
+    const span = joined.spans[i] ?? { startMs: 0, endMs: 0 };
+    const prev = script.turns[i - 1];
+    const isSlideChange = i > 0 && t.slideIndex !== prev!.slideIndex;
+    const clampedSlide = Math.min(Math.max(0, t.slideIndex), maxSlideIdx);
+    const focusItem = deckPayload ? (deckPayload.focusItems[i] ?? null) : undefined;
+    return {
+      speaker: t.speaker,
+      speakerName: t.speakerName,
+      voice: t.voice,
+      text: t.text,
+      slideIndex: clampedSlide,
+      ...(focusItem !== undefined ? { focusItem } : {}),
+      startMs: span.startMs,
+      endMs: span.endMs,
+      // Flip slides gently inside the breathing pause BEFORE the new section starts speaking.
+      cueAtMs: isSlideChange ? Math.max(0, span.startMs - SLIDE_FLIP_LEAD_MS) : span.startMs,
+    };
+  });
+
+  const deck: SlidesResult | undefined = deckPayload
+    ? {
+        title: script.title,
+        theme: deckPayload.theme,
+        slides: deckPayload.slides,
+        operationId: job.operation_id,
+        generatedAt: Date.now(),
+      }
+    : undefined;
 
   await saveObject(env, job, 'audio.mp3', joined.audio, 'audio/mpeg');
   const result: PodcastResult = {
+    version: script.version === 2 ? 2 : 1,
     title: script.title,
     language: script.language,
     durationMs: joined.totalMs,
     turns,
-    audioUrl: podcastAudioPath(job.book_id, job.target),
+    ...(deck ? { deck } : {}),
+    audioUrl: podcastAudioPath(job.book_id, job.target, job.operation_id),
     generatedAt: Date.now(),
     operationId: job.operation_id,
   };

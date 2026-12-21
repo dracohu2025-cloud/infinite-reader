@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { SlidesState } from '../../../shared/slides'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { SlidesResult, SlidesState } from '../../../shared/slides'
 import { api, jsonBody } from '../api/http'
 import type { ReaderScene } from '../engine/scene'
 import { t } from '../i18n'
@@ -26,6 +26,9 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   const readyCallback = useRef(onReady)
   useLayoutEffect(() => { readyCallback.current = onReady }, [onReady])
   const [state, setState] = useState<SlidesState>({ status: 'running' })
+  const [podcastDeck, setPodcastDeck] = useState<SlidesResult | null>(null)
+  const [viewMode, setViewMode] = useState<'podcast' | 'original'>('podcast')
+  const [focus, setFocus] = useState<{ slideIndex: number; itemIndex: number } | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState({ n: 0, retry: false })
   const [page, setPage] = useState(0)
@@ -34,10 +37,18 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   const [seekToSlide, setSeekToSlide] = useState<{ slideIndex: number; seq: number } | null>(null)
   const [playToggleSeq, setPlayToggleSeq] = useState(0)
   const article = useRef<HTMLElement>(null)
-  const result = state.result, slide = result?.slides[page]
-  const theme = result?.theme ?? 'editorial'
+
+  const usingPodcastDeck = Boolean(podcastDeck && viewMode === 'podcast')
+  const activeDeck = usingPodcastDeck ? podcastDeck! : state.result
+  const slideCount = activeDeck?.slides.length ?? 0
+  const safePage = slideCount > 0 ? Math.min(page, slideCount - 1) : 0
+  const slide = activeDeck?.slides[safePage]
+  const theme = activeDeck?.theme ?? state.result?.theme ?? 'editorial'
+  const activeFocusItem = usingPodcastDeck && autoSync && focus && focus.slideIndex === safePage ? focus.itemIndex : null
+  const slideTitles = useMemo(() => activeDeck?.slides.map((s) => s.title) ?? [], [activeDeck])
+
   const selectPage = (index: number, fromUser: boolean) => {
-    const clamped = Math.max(0, Math.min((result?.slides.length ?? 1) - 1, index))
+    const clamped = Math.max(0, Math.min((slideCount || 1) - 1, index))
     setPage(clamped)
     if (fromUser && autoSync) {
       setSeekToSlide((prev) => ({ slideIndex: clamped, seq: (prev?.seq ?? 0) + 1 }))
@@ -76,13 +87,13 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
     void check(true)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [bookId, target, attempt])
-  useLayoutEffect(() => { article.current?.scrollTo(0, 0) }, [page])
-  const move = (delta: number) => selectPage(page + delta, true)
+  useLayoutEffect(() => { article.current?.scrollTo(0, 0) }, [safePage])
+  const move = (delta: number) => selectPage(safePage + delta, true)
   return <dialog ref={dialog} className={`slides-dialog theme-${theme}`} data-ui aria-labelledby="slides-title"
     onCancel={e => { e.preventDefault(); onClose() }} onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
     onKeyDown={e => {
       e.stopPropagation()
-      if (!result || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).matches('input,textarea,select')) return
+      if (!activeDeck || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).matches('input,textarea,select')) return
       if (e.key === ' ' && !(e.target as HTMLElement).matches('button,a')) {
         e.preventDefault()
         setPlayToggleSeq((n) => n + 1)
@@ -91,44 +102,58 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       if (['ArrowRight', 'PageDown', 'ArrowLeft', 'PageUp', 'Home', 'End'].includes(e.key)) {
         e.preventDefault()
         if (e.key === 'Home') selectPage(0, true)
-        else if (e.key === 'End') selectPage(result.slides.length - 1, true)
+        else if (e.key === 'End') selectPage(activeDeck.slides.length - 1, true)
         else move(e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : -1)
       }
     }}>
     <header className="slides-header"><div><span className="slides-brand">{'INFINITE · '}{t('章节幻灯片与播客')}</span><h2 id="slides-title">{title}</h2></div>
       <div className="slides-tools">
-        {result && document.fullscreenEnabled && <button className="ib" aria-label={full ? t('退出全屏') : t('全屏演示')} title={full ? t('退出全屏') : t('全屏演示')} onClick={() => {
+        {podcastDeck && state.result && (
+          <div className="slides-mode-switch" role="group" aria-label={t('幻灯片版本')}>
+            <button type="button" className={viewMode === 'podcast' ? 'is-on' : ''} onClick={() => { setViewMode('podcast'); setPage(0) }}>{t('漫谈配套')}</button>
+            <button type="button" className={viewMode === 'original' ? 'is-on' : ''} onClick={() => { setViewMode('original'); setPage(0) }}>{t('原版幻灯片')}</button>
+          </div>
+        )}
+        {activeDeck && document.fullscreenEnabled && <button className="ib" aria-label={full ? t('退出全屏') : t('全屏演示')} title={full ? t('退出全屏') : t('全屏演示')} onClick={() => {
           const request = full ? document.exitFullscreen() : document.documentElement.requestFullscreen()
           void request.catch(() => setError(t('无法进入全屏，仍可在此窗口查看。')))
         }}><Icon.fit /></button>}
         <button className="ib" aria-label={t('关闭幻灯片')} title={t('关闭幻灯片')} onClick={onClose}><Icon.close /></button>
       </div>
     </header>
-    {result && slide ? <>
+    {state.result && activeDeck && slide ? <>
       <div className="slides-workspace">
-        <nav className="slides-outline" aria-label={t('幻灯片目录')}>{result.slides.map((s, i) =>
-          <button key={i} className={i === page ? 'active' : ''} aria-current={i === page ? 'step' : undefined} onClick={() => selectPage(i, true)}><span>{String(i + 1).padStart(2, '0')}</span><b>{s.title}</b></button>)}</nav>
-        <div className="slides-stage"><article ref={article} className={`chapter-slide layout-${slide.layout}`} aria-label={t('第 {0} 页，共 {1} 页', page + 1, result.slides.length)} tabIndex={0}>
-          <div className="slide-topline"><span>{t('章节精要')}</span><span>{String(page + 1).padStart(2, '0')} / {String(result.slides.length).padStart(2, '0')}</span></div>
+        <nav className="slides-outline" aria-label={t('幻灯片目录')}>{activeDeck.slides.map((s, i) =>
+          <button key={i} className={i === safePage ? 'active' : ''} aria-current={i === safePage ? 'step' : undefined} onClick={() => selectPage(i, true)}><span>{String(i + 1).padStart(2, '0')}</span><b>{s.title}</b></button>)}</nav>
+        <div className="slides-stage"><article key={`${usingPodcastDeck ? 'pod' : 'orig'}-${safePage}`} ref={article} className={`chapter-slide layout-${slide.layout}`} aria-label={t('第 {0} 页，共 {1} 页', safePage + 1, activeDeck.slides.length)} tabIndex={0}>
+          <div className="slide-topline"><span>{usingPodcastDeck ? t('漫谈导览') : t('章节精要')}</span><span>{String(safePage + 1).padStart(2, '0')} / {String(activeDeck.slides.length).padStart(2, '0')}</span></div>
           <h3>{slide.title}</h3><p className="slide-takeaway">{slide.takeaway}</p>
-          <div className="slide-items">{slide.items.map((item, i) => <section key={i} className="slide-item"><span className="slide-item-number" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span><div><h4>{item.heading}</h4><p>{item.text}</p></div></section>)}</div>
+          <div className={`slide-items${activeFocusItem !== null ? ' has-focus' : ''}`}>{slide.items.map((item, i) => <section key={i} className={`slide-item${activeFocusItem === i ? ' is-focused' : ''}`}><span className="slide-item-number" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span><div><h4>{item.heading}</h4><p>{item.text}</p></div></section>)}</div>
           <div className="slide-imprint">INFINITE READER</div>
         </article></div>
       </div>
       <PodcastPlayer
         bookId={bookId}
         target={target}
-        slideCount={result.slides.length}
+        slideCount={activeDeck.slides.length}
+        slideTitles={slideTitles}
         autoSync={autoSync}
         onToggleAutoSync={() => setAutoSync((v) => !v)}
-        onSyncSlide={(idx) => selectPage(idx, false)}
-        seekToSlide={seekToSlide}
+        onSyncSlide={(idx) => {
+          if (usingPodcastDeck || !podcastDeck) selectPage(idx, false)
+        }}
+        onDeckReady={(deck) => {
+          setPodcastDeck(deck)
+          if (deck) { setViewMode('podcast'); setPage(0) }
+        }}
+        onFocusChange={setFocus}
+        seekToSlide={usingPodcastDeck || !podcastDeck ? seekToSlide : null}
         playToggleSeq={playToggleSeq}
       />
       <footer className="slides-footer"><span className="slides-saved">{t('已保存 · 再次打开无需生成')}</span>
-        <div className="slides-paging"><button className="ib" aria-label={t('上一张幻灯片')} disabled={page === 0} onClick={() => move(-1)}><Icon.left /></button>
-          <span aria-live="polite">{page + 1} / {result.slides.length}</span>
-          <button className="ib" aria-label={t('下一张幻灯片')} disabled={page === result.slides.length - 1} onClick={() => move(1)}><Icon.right /></button></div>
+        <div className="slides-paging"><button className="ib" aria-label={t('上一张幻灯片')} disabled={safePage === 0} onClick={() => move(-1)}><Icon.left /></button>
+          <span aria-live="polite">{safePage + 1} / {activeDeck.slides.length}</span>
+          <button className="ib" aria-label={t('下一张幻灯片')} disabled={safePage === activeDeck.slides.length - 1} onClick={() => move(1)}><Icon.right /></button></div>
         <span className="slides-disclaimer">{t('AI 整理，请结合原文阅读。')}</span></footer>
       {error && <p className="slides-alert" role="alert">{error}</p>}
     </> : <div className="slides-status" role="status"><Icon.slides size={36} />
