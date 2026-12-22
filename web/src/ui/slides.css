@@ -63,6 +63,30 @@
 .slides-tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .slides-dialog .ib, .slides-dialog .btn { color: var(--text); background: transparent; box-shadow: none; flex-shrink: 0; }
 .slides-dialog .btn { border: 1px solid var(--hair); background: var(--chrome-bg); }
+.slides-dialog .slides-rec-btn,
+.slides-dialog .slides-dl-btn {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px;
+  border-radius: 999px; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.slides-dialog .slides-rec-btn:hover { background: var(--compare-bg); }
+.slides-dialog .slides-dl-btn {
+  background: var(--hero-bg); color: var(--hero-text); border-color: var(--hero-bg);
+}
+.slides-dialog .slides-dl-btn:hover { filter: brightness(1.1); }
+.slides-rec-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #c24135; flex-shrink: 0;
+}
+.slides-rec-dot.is-busy { animation: podcast-pulse 1.1s ease-in-out infinite; }
+.slides-rec-status {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 12px;
+  border-radius: 999px; border: 1px solid var(--hair); background: var(--paper-bg);
+  color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.slides-rec-cancel {
+  border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer;
+  padding: 2px 4px; border-radius: 6px;
+}
+.slides-rec-cancel:hover { color: var(--text); background: var(--compare-bg); }
 .slides-dialog button:disabled { opacity: .3; }
 .slides-dialog :is(button,article):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .slides-workspace { display: flex; flex: 1; min-height: 0; }
@@ -371,6 +395,9 @@
 @media (max-width: 850px) { .slides-outline { flex-basis: 155px; } .slides-disclaimer, .podcast-live-caption { display: none; } }
 @media (max-width: 600px) {
   .slides-header { padding: 14px 16px; }
+  .slides-dialog .slides-rec-btn,
+  .slides-dialog .slides-dl-btn,
+  .slides-rec-status { height: 28px; padding: 0 9px; font-size: 11px; gap: 5px; }
   .slides-outline { display: none; }
   .slides-stage { container-type: normal; padding: 10px; }
   .chapter-slide { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; padding: 20px; }

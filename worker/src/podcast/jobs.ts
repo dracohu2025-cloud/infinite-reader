@@ -63,6 +63,8 @@ export const podcastPrefix = (user: string, book: string) => `users/${user}/book
 export const podcastKey = (job: PodcastJob, name: string) => `${podcastPrefix(job.user_id, job.book_id)}${job.operation_id}/${name}`;
 export const podcastAudioPath = (bookId: string, target: string, opId?: string) =>
   `/api/books/${encodeURIComponent(bookId)}/podcast/audio?target=${encodeURIComponent(target)}${opId ? `&op=${encodeURIComponent(opId)}` : ''}`;
+export const podcastVideoPath = (bookId: string, target: string, opId?: string) =>
+  `/api/books/${encodeURIComponent(bookId)}/podcast/video?target=${encodeURIComponent(target)}${opId ? `&op=${encodeURIComponent(opId)}` : ''}`;
 
 export const readPodcastJob = (env: Env, book: string, user: string, target: string) =>
   env.DB.prepare('SELECT * FROM chapter_podcasts WHERE book_id = ? AND user_id = ? AND target = ?')
@@ -91,11 +93,21 @@ export async function readPodcastState(env: PodcastEnv, job: PodcastJob | null):
   if (!job) return { status: 'missing', enabled };
   const saved = await env.BOOKS.get(podcastKey(job, 'result.json'));
   if (saved) {
+    const videoHead = await env.BOOKS.head(podcastKey(job, 'video'));
+    const rawCt = videoHead?.httpMetadata?.contentType;
+    const videoContentType = rawCt === 'video/webm' ? 'video/webm' : rawCt === 'video/mp4' ? 'video/mp4' : undefined;
     return {
       status: 'ready',
       completed: job.total_turns,
       total: job.total_turns,
       result: await saved.json<PodcastResult>(),
+      ...(videoHead && videoContentType
+        ? {
+            videoUrl: podcastVideoPath(job.book_id, job.target, job.operation_id),
+            videoContentType,
+            videoSizeBytes: videoHead.size,
+          }
+        : {}),
       enabled,
     };
   }

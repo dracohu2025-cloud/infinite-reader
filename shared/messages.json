@@ -5009,5 +5009,18 @@
   "正在生成 1:1 配套主题幻灯片…": ["正在生成 1:1 配套主题幻灯片…", "Generating 1:1 synced themed slides…"],
   "正在通读本章并撰写深度漫谈脚本…": ["正在通读本章并撰写深度漫谈脚本…", "Reading full chapter and drafting podcast script…"],
   "余额不足，暂未生成章节漫谈（幻灯片可正常查看）。": ["余额不足，暂未生成章节漫谈（幻灯片可正常查看）。", "Insufficient Credits — chapter podcast skipped (slides remain available)."],
-  "部分台词触发语音内容审核，自动改写后仍未通过，请重试。": ["部分台词触发语音内容审核，自动改写后仍未通过，请重试。", "A podcast line was flagged by voice moderation after automatic rewrite. Please retry."]
+  "部分台词触发语音内容审核，自动改写后仍未通过，请重试。": ["部分台词触发语音内容审核，自动改写后仍未通过，请重试。", "A podcast line was flagged by voice moderation after automatic rewrite. Please retry."],
+  "录制": ["录制", "Record"],
+  "录制播客视频": ["录制播客视频", "Record podcast video"],
+  "录制中 {0}%": ["录制中 {0}%", "Recording {0}%"],
+  "正在解析音频…": ["正在解析音频…", "Decoding audio…"],
+  "正在保存视频…": ["正在保存视频…", "Saving video…"],
+  "取消": ["取消", "Cancel"],
+  "下载": ["下载", "Download"],
+  "下载播客视频": ["下载播客视频", "Download podcast video"],
+  "重录": ["重录", "Re-record"],
+  "重新录制播客视频": ["重新录制播客视频", "Re-record podcast video"],
+  "当前浏览器暂不支持导出播客视频，请使用最新版 Chrome、Edge 或 Safari。": ["当前浏览器暂不支持导出播客视频，请使用最新版 Chrome、Edge 或 Safari。", "Your browser does not support video export. Please use the latest Chrome, Edge, or Safari."],
+  "视频已生成但自动保存失败，仍可直接点击下载保存到本地。": ["视频已生成但自动保存失败，仍可直接点击下载保存到本地。", "Video recorded, but cloud save failed. You can still download it locally."],
+  "录制未完成，请重试。": ["录制未完成，请重试。", "Recording did not finish. Please try again."]
 }

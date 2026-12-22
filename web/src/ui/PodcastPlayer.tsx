@@ -54,6 +54,7 @@ export function PodcastPlayer({
   onSyncSlide,
   onDeckReady,
   onFocusChange,
+  onStateChange,
   seekToSlide,
   playToggleSeq,
 }: {
@@ -66,6 +67,7 @@ export function PodcastPlayer({
   onSyncSlide: (slideIndex: number) => void
   onDeckReady: (deck: SlidesResult | null) => void
   onFocusChange: (focus: { slideIndex: number; itemIndex: number } | null) => void
+  onStateChange?: (state: PodcastState) => void
   seekToSlide: { slideIndex: number; seq: number } | null
   playToggleSeq: number
 }) {
@@ -75,6 +77,7 @@ export function PodcastPlayer({
   const onSyncSlideRef = useRef(onSyncSlide)
   const onDeckReadyRef = useRef(onDeckReady)
   const onFocusChangeRef = useRef(onFocusChange)
+  const onStateChangeRef = useRef(onStateChange)
   const lastSyncedSlideRef = useRef<number>(-1)
   const lastFocusKeyRef = useRef<string>('')
 
@@ -82,6 +85,7 @@ export function PodcastPlayer({
   useEffect(() => { onSyncSlideRef.current = onSyncSlide }, [onSyncSlide])
   useEffect(() => { onDeckReadyRef.current = onDeckReady }, [onDeckReady])
   useEffect(() => { onFocusChangeRef.current = onFocusChange }, [onFocusChange])
+  useEffect(() => { onStateChangeRef.current = onStateChange }, [onStateChange])
 
   const [state, setState] = useState<PodcastState>({ status: 'running' })
   const [error, setError] = useState('')
@@ -137,6 +141,7 @@ export function PodcastPlayer({
         }
         if (cancelled) return
         setState(next)
+        onStateChangeRef.current?.(next)
         setError('')
         if (next.status === 'ready') {
           onDeckReadyRef.current(next.result?.deck ?? null)
@@ -250,6 +255,7 @@ export function PodcastPlayer({
     lastFocusKeyRef.current = ''
     setError('')
     setState({ status: 'running', stage: 'draft' })
+    onStateChangeRef.current?.({ status: 'running', stage: 'draft' })
     setAttempt((a) => ({ n: a.n + 1, retry: false, regenerate: true }))
   }
 

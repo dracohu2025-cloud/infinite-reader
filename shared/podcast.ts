@@ -41,6 +41,10 @@ export interface PodcastState {
   completed?: number;
   total?: number;
   result?: PodcastResult;
+  /** Present when a recorded video version has been saved for this podcast operation. */
+  videoUrl?: string;
+  videoContentType?: 'video/mp4' | 'video/webm';
+  videoSizeBytes?: number;
   errorCode?: string;
   enabled?: boolean;
 }

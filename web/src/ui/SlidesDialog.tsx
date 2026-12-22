@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PodcastState } from '../../../shared/podcast'
 import type { SlidesResult, SlidesState } from '../../../shared/slides'
+import type { RecordingProgress } from '../podcast/recordVideo'
 import { api, jsonBody } from '../api/http'
 import type { ReaderScene } from '../engine/scene'
 import { t } from '../i18n'
@@ -27,6 +29,11 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   useLayoutEffect(() => { readyCallback.current = onReady }, [onReady])
   const [state, setState] = useState<SlidesState>({ status: 'running' })
   const [podcastDeck, setPodcastDeck] = useState<SlidesResult | null>(null)
+  const [podcastState, setPodcastState] = useState<PodcastState>({ status: 'missing' })
+  const [recProgress, setRecProgress] = useState<RecordingProgress | null>(null)
+  const [localVideo, setLocalVideo] = useState<{ opId: string; url: string; ext: 'mp4' | 'webm' } | null>(null)
+  const [savedVideo, setSavedVideo] = useState<{ opId: string; url: string; ext: 'mp4' | 'webm' } | null>(null)
+  const recAbortRef = useRef<AbortController | null>(null)
   const [focus, setFocus] = useState<{ slideIndex: number; itemIndex: number } | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState({ n: 0, retry: false })
@@ -38,6 +45,84 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   const article = useRef<HTMLElement>(null)
 
   const activeDeck = podcastDeck ?? state.result
+  const activePodcast = podcastState.status === 'ready' ? podcastState.result : undefined
+  const activeOpId = activePodcast?.operationId
+  const videoDownload = useMemo(() => {
+    if (!activeOpId) return null
+    if (localVideo && localVideo.opId === activeOpId) return { url: localVideo.url, ext: localVideo.ext, isLocal: true }
+    if (savedVideo && savedVideo.opId === activeOpId) return { url: savedVideo.url, ext: savedVideo.ext, isLocal: false }
+    if (podcastState.videoUrl) {
+      const ext = podcastState.videoContentType === 'video/webm' ? 'webm' as const : 'mp4' as const
+      return { url: podcastState.videoUrl, ext, isLocal: false }
+    }
+    return null
+  }, [activeOpId, localVideo, savedVideo, podcastState.videoUrl, podcastState.videoContentType])
+
+  useEffect(() => () => {
+    recAbortRef.current?.abort()
+  }, [])
+  useEffect(() => {
+    if (!localVideo) return
+    const url = localVideo.url
+    return () => { URL.revokeObjectURL(url) }
+  }, [localVideo])
+
+  const startRecording = async () => {
+    if (!activePodcast || !activeDeck || recProgress) return
+    const abort = new AbortController()
+    recAbortRef.current = abort
+    setError('')
+    setRecProgress({ phase: 'audio', pct: 2 })
+    try {
+      const { exportPodcastVideo } = await import('../podcast/recordVideo')
+      const recorded = await exportPodcastVideo({
+        bookId,
+        target,
+        podcast: activePodcast,
+        deck: activeDeck,
+        eyebrow: t('章节精要'),
+        signal: abort.signal,
+        onProgress: setRecProgress,
+      })
+      const blobUrl = URL.createObjectURL(recorded.blob)
+      setLocalVideo({ opId: activePodcast.operationId, url: blobUrl, ext: recorded.ext })
+      if (recorded.savedVideoUrl) {
+        setSavedVideo({ opId: activePodcast.operationId, url: recorded.savedVideoUrl, ext: recorded.ext })
+      } else if (recorded.uploadFailed) {
+        setError(t('视频已生成但自动保存失败，仍可直接点击下载保存到本地。'))
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        const msg = err instanceof Error ? err.message : ''
+        setError(
+          msg === 'video_export_unsupported'
+            ? t('当前浏览器暂不支持导出播客视频，请使用最新版 Chrome、Edge 或 Safari。')
+            : t('录制未完成，请重试。'),
+        )
+      }
+    } finally {
+      if (recAbortRef.current === abort) recAbortRef.current = null
+      setRecProgress(null)
+    }
+  }
+
+  const downloadVideo = () => {
+    if (!videoDownload) return
+    const baseName = (title || activeDeck?.title || 'podcast').replace(/[\r\n"\\/:*?<>|]+/g, ' ').trim().slice(0, 80) || 'podcast'
+    const a = document.createElement('a')
+    if (videoDownload.isLocal) {
+      a.href = videoDownload.url
+      a.download = `${baseName}.${videoDownload.ext}`
+    } else {
+      const sep = videoDownload.url.includes('?') ? '&' : '?'
+      a.href = `${videoDownload.url}${sep}download=1&name=${encodeURIComponent(baseName)}`
+      a.download = `${baseName}.${videoDownload.ext}`
+    }
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  }
+
   const slideCount = activeDeck?.slides.length ?? 0
   const safePage = slideCount > 0 ? Math.min(page, slideCount - 1) : 0
   const slide = activeDeck?.slides[safePage]
@@ -106,6 +191,48 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
     }}>
     <header className="slides-header"><div><span className="slides-brand">{'INFINITE · '}{t('章节幻灯片与播客')}</span><h2 id="slides-title">{title}</h2></div>
       <div className="slides-tools">
+        {activePodcast && activeDeck && (
+          recProgress ? (
+            <div className="slides-rec-status" role="status" aria-live="polite">
+              <span className="slides-rec-dot is-busy" aria-hidden="true" />
+              <span>
+                {recProgress.phase === 'audio'
+                  ? t('正在解析音频…')
+                  : recProgress.phase === 'upload'
+                    ? t('正在保存视频…')
+                    : t('录制中 {0}%', recProgress.pct)}
+              </span>
+              <button type="button" className="slides-rec-cancel" onClick={() => recAbortRef.current?.abort()}>
+                {t('取消')}
+              </button>
+            </div>
+          ) : (
+            <>
+              {videoDownload && (
+                <button
+                  type="button"
+                  className="btn slides-dl-btn"
+                  title={t('下载播客视频')}
+                  onClick={downloadVideo}
+                >
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11" />
+                  </svg>
+                  <span>{t('下载')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn slides-rec-btn"
+                title={videoDownload ? t('重新录制播客视频') : t('录制播客视频')}
+                onClick={() => void startRecording()}
+              >
+                <span className="slides-rec-dot" aria-hidden="true" />
+                <span>{videoDownload ? t('重录') : t('录制')}</span>
+              </button>
+            </>
+          )
+        )}
         {activeDeck && document.fullscreenEnabled && <button className="ib" aria-label={full ? t('退出全屏') : t('全屏演示')} title={full ? t('退出全屏') : t('全屏演示')} onClick={() => {
           const request = full ? document.exitFullscreen() : document.documentElement.requestFullscreen()
           void request.catch(() => setError(t('无法进入全屏，仍可在此窗口查看。')))
@@ -206,6 +333,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
           if (deck) setPage(0)
         }}
         onFocusChange={setFocus}
+        onStateChange={setPodcastState}
         seekToSlide={seekToSlide}
         playToggleSeq={playToggleSeq}
       />
