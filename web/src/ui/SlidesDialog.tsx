@@ -80,7 +80,12 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
         target,
         podcast: activePodcast,
         deck: activeDeck,
+        chapterTitle: title,
+        headerBrand: `${'INFINITE · '}${t('章节幻灯片与播客')}`,
         eyebrow: t('章节精要'),
+        podcastBadge: t('章节漫谈'),
+        castLabel: activePodcast.language === 'en' ? 'Kayla · Owen' : t('咪仔 · 大一'),
+        disclaimer: t('AI 整理，请结合原文阅读。'),
         signal: abort.signal,
         onProgress: setRecProgress,
       })
@@ -89,7 +94,9 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       if (recorded.savedVideoUrl) {
         setSavedVideo({ opId: activePodcast.operationId, url: recorded.savedVideoUrl, ext: recorded.ext })
       } else if (recorded.uploadFailed) {
-        setError(t('视频已生成但自动保存失败，仍可直接点击下载保存到本地。'))
+        const mb = (recorded.sizeBytes / (1024 * 1024)).toFixed(1)
+        const detail = recorded.uploadError ? ` (${mb} MB, ${recorded.uploadError})` : ` (${mb} MB)`
+        setError(`${t('视频已生成但自动保存失败，仍可直接点击下载保存到本地。')}${detail}`)
       }
     } catch (err) {
       if ((err as { name?: string })?.name !== 'AbortError') {

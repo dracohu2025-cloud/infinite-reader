@@ -13,7 +13,7 @@ export const slides = new Hono<AppEnv>();
 slides.use('*', requireAuth);
 const jsonLimit = bodyLimit({ maxSize: 4096, onError: () => { throw new HttpError(413, 'too_large', 'Request too large'); } });
 const targetSchema = z.string().min(1).max(1500);
-const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 95 * 1024 * 1024;
 const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
 
 function hasValidVideoMagic(bytes: Uint8Array, contentType: string): boolean {
