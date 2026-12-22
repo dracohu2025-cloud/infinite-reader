@@ -82,6 +82,9 @@
   border-radius: 999px; border: 1px solid var(--hair); background: var(--paper-bg);
   color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.slides-rec-hint {
+  color: var(--muted); font-size: 11px; padding-left: 6px; border-left: 1px solid var(--hair);
+}
 .slides-rec-cancel {
   border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer;
   padding: 2px 4px; border-radius: 6px;
@@ -398,6 +401,7 @@
   .slides-dialog .slides-rec-btn,
   .slides-dialog .slides-dl-btn,
   .slides-rec-status { height: 28px; padding: 0 9px; font-size: 11px; gap: 5px; }
+  .slides-rec-hint { display: none; }
   .slides-outline { display: none; }
   .slides-stage { container-type: normal; padding: 10px; }
   .chapter-slide { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; padding: 20px; }

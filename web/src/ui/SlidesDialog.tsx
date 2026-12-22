@@ -171,9 +171,25 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
     return () => { cancelled = true; clearTimeout(timer) }
   }, [bookId, target, attempt])
   useLayoutEffect(() => { article.current?.scrollTo(0, 0) }, [safePage])
+  const isRecording = recProgress !== null
+  useEffect(() => {
+    if (!isRecording) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [isRecording])
+
+  const requestClose = () => {
+    if (isRecording && !window.confirm(t('视频正在录制中，关闭窗口将中断录制，确定关闭吗？'))) return
+    onClose()
+  }
+
   const move = (delta: number) => selectPage(safePage + delta, true)
   return <dialog ref={dialog} className={`slides-dialog theme-${theme}`} data-ui aria-labelledby="slides-title"
-    onCancel={e => { e.preventDefault(); onClose() }} onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
+    onCancel={e => { e.preventDefault(); requestClose() }} onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
     onKeyDown={e => {
       e.stopPropagation()
       if (!activeDeck || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).matches('input,textarea,select')) return
@@ -193,7 +209,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       <div className="slides-tools">
         {activePodcast && activeDeck && (
           recProgress ? (
-            <div className="slides-rec-status" role="status" aria-live="polite">
+            <div className="slides-rec-status" role="status" aria-live="polite" title={t('录制中请勿关闭页面或浏览器')}>
               <span className="slides-rec-dot is-busy" aria-hidden="true" />
               <span>
                 {recProgress.phase === 'audio'
@@ -202,6 +218,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
                     ? t('正在保存视频…')
                     : t('录制中 {0}%', recProgress.pct)}
               </span>
+              <span className="slides-rec-hint">{t('请勿关闭页面')}</span>
               <button type="button" className="slides-rec-cancel" onClick={() => recAbortRef.current?.abort()}>
                 {t('取消')}
               </button>
@@ -237,7 +254,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
           const request = full ? document.exitFullscreen() : document.documentElement.requestFullscreen()
           void request.catch(() => setError(t('无法进入全屏，仍可在此窗口查看。')))
         }}><Icon.fit /></button>}
-        <button className="ib" aria-label={t('关闭幻灯片')} title={t('关闭幻灯片')} onClick={onClose}><Icon.close /></button>
+        <button className="ib" aria-label={t('关闭幻灯片')} title={t('关闭幻灯片')} onClick={requestClose}><Icon.close /></button>
       </div>
     </header>
     {state.result && activeDeck && slide ? <>

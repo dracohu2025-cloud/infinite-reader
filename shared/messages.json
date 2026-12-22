@@ -5022,5 +5022,8 @@
   "重新录制播客视频": ["重新录制播客视频", "Re-record podcast video"],
   "当前浏览器暂不支持导出播客视频，请使用最新版 Chrome、Edge 或 Safari。": ["当前浏览器暂不支持导出播客视频，请使用最新版 Chrome、Edge 或 Safari。", "Your browser does not support video export. Please use the latest Chrome, Edge, or Safari."],
   "视频已生成但自动保存失败，仍可直接点击下载保存到本地。": ["视频已生成但自动保存失败，仍可直接点击下载保存到本地。", "Video recorded, but cloud save failed. You can still download it locally."],
-  "录制未完成，请重试。": ["录制未完成，请重试。", "Recording did not finish. Please try again."]
+  "录制未完成，请重试。": ["录制未完成，请重试。", "Recording did not finish. Please try again."],
+  "请勿关闭页面": ["请勿关闭页面", "Keep tab open"],
+  "录制中请勿关闭页面或浏览器": ["录制中请勿关闭页面或浏览器", "Please keep this tab and browser open while recording"],
+  "视频正在录制中，关闭窗口将中断录制，确定关闭吗？": ["视频正在录制中，关闭窗口将中断录制，确定关闭吗？", "Video recording is in progress. Closing will cancel it. Close anyway?"]
 }
