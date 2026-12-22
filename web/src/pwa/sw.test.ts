@@ -86,6 +86,7 @@ test('classifySwRequest never caches private /api/* routes and handles reader na
   assert.equal(classifySwRequest(u('/?sample=zh'), true), 'reader-nav')
   assert.equal(classifySwRequest(u('/'), true), 'landing-nav')
   assert.equal(classifySwRequest(u('/privacy'), true), 'ignore')
+  assert.equal(classifySwRequest(u('/s/' + 'a'.repeat(43)), true), 'ignore')
   assert.equal(classifySwRequest(u('/not-found-page'), true), 'ignore')
 
   assert.equal(classifySwRequest(u('/assets/lxgw-wenkai-01.woff2'), false), 'immutable-asset')

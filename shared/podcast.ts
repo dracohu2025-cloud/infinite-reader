@@ -48,3 +48,42 @@ export interface PodcastState {
   errorCode?: string;
   enabled?: boolean;
 }
+
+export interface PodcastShareState {
+  shared: boolean;
+  /** Absolute share URL resolved on the server (fallback/API consumers). */
+  url?: string;
+  /** Relative share path (`/s/<token>`) so browsers always copy the active origin. */
+  path?: string;
+  createdAt?: number;
+}
+
+export type SharedPodcastTurn = Omit<PodcastTurn, 'voice'>;
+export type SharedSlideDeck = Omit<SlidesResult, 'operationId' | 'generatedAt'>;
+
+/**
+ * Strictly allowlisted public payload returned by GET /api/shared/podcast/:token.
+ * Must never expose bookId, userId, chapter target, operationId, or any other book content.
+ */
+export interface SharedPodcastPayload {
+  title: string;
+  bookTitle: string;
+  language: 'zh' | 'en';
+  durationMs: number;
+  turns: SharedPodcastTurn[];
+  deck: SharedSlideDeck;
+  audioUrl: string;
+}
+
+export const SHARED_PODCAST_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
+
+export function sharedPodcastTokenFromPath(pathname: string): string | null {
+  const m = /^\/s\/([^/]+)\/?$/.exec(pathname);
+  if (!m) return null;
+  try {
+    const raw = decodeURIComponent(m[1]!);
+    return SHARED_PODCAST_TOKEN_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}

@@ -24,13 +24,14 @@ import { books } from "./routes/books";
 import { marks } from "./routes/marks";
 import { mindmaps } from './routes/mindmaps';
 import { atlas } from "./routes/atlas";
+import { sharedPodcast } from "./routes/sharedPodcast";
 import { siteEntry } from './publicSite';
 
 export { ReaderAgent } from "./agent/ReaderAgent";
 
 export const app = new Hono<AppEnv>();
 
-for (const path of ['/', '/index.html', '/shelf', '/shelf/', '/book/*']) {
+for (const path of ['/', '/index.html', '/shelf', '/shelf/', '/book/*', '/s/*']) {
   app.get(path, c => siteEntry(c.req.raw, c.env.ASSETS));
 }
 // Build artifacts are fetched internally through ASSETS, never canonical public URLs.
@@ -67,6 +68,16 @@ app.use("/api/ocr-source/*", async (c, next) => {
   c.res.headers.set("x-content-type-options", "nosniff");
 });
 app.route("/api/ocr-source", ocrSource);
+
+// Revocable public chapter-podcast share endpoints (no session cookies, zero access to other book content).
+app.use("/api/shared/*", async (c, next) => {
+  await next();
+  c.res.headers.set("cache-control", "private, no-store");
+  c.res.headers.set("x-robots-tag", "noindex, nofollow");
+  c.res.headers.set("x-content-type-options", "nosniff");
+  c.res.headers.set("referrer-policy", "no-referrer");
+});
+app.route("/api/shared/podcast", sharedPodcast);
 
 app.use("/api/*", originCheck);
 app.use("/api/*", async (c, next) => {

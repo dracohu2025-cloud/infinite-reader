@@ -20,7 +20,7 @@
     "not_found_handling": "404-page",
     "html_handling": "none",
     // Public entry HTML is prerendered; reader routes explicitly serve the app shell.
-    "run_worker_first": ["/", "/index.html", "/shelf", "/shelf/", "/book/*", "/_landing/*", "/api/*", "/about", "/privacy", "/terms", "/about/", "/privacy/", "/terms/"]
+    "run_worker_first": ["/", "/index.html", "/shelf", "/shelf/", "/book/*", "/s/*", "/_landing/*", "/api/*", "/about", "/privacy", "/terms", "/about/", "/privacy/", "/terms/"]
   },
   "d1_databases": [
     {

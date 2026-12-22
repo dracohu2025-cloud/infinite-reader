@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { PodcastState } from '../../../shared/podcast'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PodcastShareState, PodcastState } from '../../../shared/podcast'
 import type { SlidesResult, SlidesState } from '../../../shared/slides'
 import type { RecordingProgress } from '../podcast/recordVideo'
 import { api, jsonBody } from '../api/http'
@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { useReader } from '../store/useReader'
 import { Icon } from './icons'
 import { PodcastPlayer } from './PodcastPlayer'
+import { SlideStage } from './SlideStage'
 import './slides.css'
 const pending = new Map<string, Promise<SlidesState>>()
 function start(path: string, target: string, retry: boolean) {
@@ -34,6 +35,18 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   const [localVideo, setLocalVideo] = useState<{ opId: string; url: string; ext: 'mp4' | 'webm' } | null>(null)
   const [savedVideo, setSavedVideo] = useState<{ opId: string; url: string; ext: 'mp4' | 'webm' } | null>(null)
   const recAbortRef = useRef<AbortController | null>(null)
+  const [shareUi, setShareUi] = useState<{
+    opId: string
+    state: PodcastShareState
+    open: boolean
+    busy: boolean
+    copied: boolean
+    error: string
+  }>({ opId: '', state: { shared: false }, open: false, busy: false, copied: false, error: '' })
+  const shareWrapRef = useRef<HTMLDivElement>(null)
+  const shareInputRef = useRef<HTMLInputElement>(null)
+  const shareOpRef = useRef<string | undefined>(undefined)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [focus, setFocus] = useState<{ slideIndex: number; itemIndex: number } | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState({ n: 0, retry: false })
@@ -42,11 +55,31 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   const [autoSync, setAutoSync] = useState(true)
   const [seekToSlide, setSeekToSlide] = useState<{ slideIndex: number; seq: number } | null>(null)
   const [playToggleSeq, setPlayToggleSeq] = useState(0)
-  const article = useRef<HTMLElement>(null)
 
   const activeDeck = podcastDeck ?? state.result
   const activePodcast = podcastState.status === 'ready' ? podcastState.result : undefined
   const activeOpId = activePodcast?.operationId
+  const currentShare = shareUi.opId === activeOpId
+    ? shareUi
+    : { opId: activeOpId ?? '', state: { shared: false } as PodcastShareState, open: false, busy: false, copied: false, error: '' }
+  const shareState = currentShare.state
+  const shareOpen = currentShare.open
+  const shareBusy = currentShare.busy
+  const shareCopied = currentShare.copied
+  const shareError = currentShare.error
+  const updateShare = (opId: string, patch: Partial<typeof shareUi>) => {
+    setShareUi((prev) => {
+      const base = prev.opId === opId
+        ? prev
+        : { opId, state: { shared: false } as PodcastShareState, open: false, busy: false, copied: false, error: '' }
+      return { ...base, ...patch, opId }
+    })
+  }
+  const shareUrl = useMemo(() => {
+    if (!shareState.shared) return ''
+    if (shareState.path && typeof location !== 'undefined') return `${location.origin}${shareState.path}`
+    return shareState.url ?? ''
+  }, [shareState])
   const videoDownload = useMemo(() => {
     if (!activeOpId) return null
     if (localVideo && localVideo.opId === activeOpId) return { url: localVideo.url, ext: localVideo.ext, isLocal: true }
@@ -60,12 +93,97 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
 
   useEffect(() => () => {
     recAbortRef.current?.abort()
+    clearTimeout(copyTimerRef.current)
   }, [])
   useEffect(() => {
     if (!localVideo) return
     const url = localVideo.url
     return () => { URL.revokeObjectURL(url) }
   }, [localVideo])
+
+  // Load current share status whenever a ready podcast operation mounts or changes.
+  useEffect(() => {
+    shareOpRef.current = activeOpId
+    if (!activeOpId) return
+    let cancelled = false
+    const path = `/books/${encodeURIComponent(bookId)}/podcast/share?target=${encodeURIComponent(target)}&op=${encodeURIComponent(activeOpId)}`
+    void api<PodcastShareState>(path)
+      .then((res) => { if (!cancelled && shareOpRef.current === activeOpId) updateShare(activeOpId, { state: res }) })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [bookId, target, activeOpId])
+
+  // Close share popover when clicking outside it.
+  useEffect(() => {
+    if (!shareOpen || !activeOpId) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (shareWrapRef.current && !shareWrapRef.current.contains(e.target as Node)) updateShare(activeOpId, { open: false })
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [shareOpen, activeOpId])
+
+  const createShareLink = async (rotate = false) => {
+    if (!activeOpId || shareBusy) return
+    const opAtStart = activeOpId
+    updateShare(opAtStart, { busy: true, error: '', copied: false })
+    try {
+      const res = await api<PodcastShareState>(`/books/${encodeURIComponent(bookId)}/podcast/share`, {
+        method: 'POST',
+        body: jsonBody({ target, ...(rotate ? { rotate: true } : {}) }),
+      })
+      if (shareOpRef.current === opAtStart) updateShare(opAtStart, { state: res })
+    } catch {
+      if (shareOpRef.current === opAtStart) updateShare(opAtStart, { error: t('无法生成分享链接，请稍后重试。') })
+    } finally {
+      if (shareOpRef.current === opAtStart) updateShare(opAtStart, { busy: false })
+    }
+  }
+
+  const toggleSharePopover = () => {
+    if (!activeOpId) return
+    if (shareOpen) {
+      updateShare(activeOpId, { open: false })
+      return
+    }
+    updateShare(activeOpId, { open: true, error: '', copied: false })
+    if (!shareState.shared) void createShareLink(false)
+  }
+
+  const copyShareUrl = async () => {
+    if (!shareUrl || !activeOpId) return
+    const opAtStart = activeOpId
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      updateShare(opAtStart, { copied: true, error: '' })
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        if (shareOpRef.current === opAtStart) updateShare(opAtStart, { copied: false })
+      }, 2000)
+    } catch {
+      shareInputRef.current?.select()
+      updateShare(opAtStart, { error: t('复制失败，请手动选中链接复制。') })
+    }
+  }
+
+  const revokeShareLink = async () => {
+    if (!activeOpId || shareBusy) return
+    const opAtStart = activeOpId
+    updateShare(opAtStart, { busy: true, error: '' })
+    try {
+      await api<PodcastShareState>(
+        `/books/${encodeURIComponent(bookId)}/podcast/share?target=${encodeURIComponent(target)}`,
+        { method: 'DELETE' },
+      )
+      if (shareOpRef.current === opAtStart) {
+        updateShare(opAtStart, { state: { shared: false }, copied: false, open: false })
+      }
+    } catch {
+      if (shareOpRef.current === opAtStart) updateShare(opAtStart, { error: t('无法取消分享，请稍后重试。') })
+    } finally {
+      if (shareOpRef.current === opAtStart) updateShare(opAtStart, { busy: false })
+    }
+  }
 
   const startRecording = async () => {
     if (!activePodcast || !activeDeck || recProgress) return
@@ -177,7 +295,6 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
     void check(true)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [bookId, target, attempt])
-  useLayoutEffect(() => { article.current?.scrollTo(0, 0) }, [safePage])
   const isRecording = recProgress !== null
   useEffect(() => {
     if (!isRecording) return
@@ -190,6 +307,7 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
   }, [isRecording])
 
   const requestClose = () => {
+    if (shareOpen && activeOpId) { updateShare(activeOpId, { open: false }); return }
     if (isRecording && !window.confirm(t('视频正在录制中，关闭窗口将中断录制，确定关闭吗？'))) return
     onClose()
   }
@@ -199,6 +317,11 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
     onCancel={e => { e.preventDefault(); requestClose() }} onMouseDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}
     onKeyDown={e => {
       e.stopPropagation()
+      if (e.key === 'Escape' && shareOpen && activeOpId) {
+        e.preventDefault()
+        updateShare(activeOpId, { open: false })
+        return
+      }
       if (!activeDeck || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).matches('input,textarea,select')) return
       if (e.key === ' ' && !(e.target as HTMLElement).matches('button,a')) {
         e.preventDefault()
@@ -215,47 +338,112 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
     <header className="slides-header"><div><span className="slides-brand">{'INFINITE · '}{t('章节幻灯片与播客')}</span><h2 id="slides-title">{title}</h2></div>
       <div className="slides-tools">
         {activePodcast && activeDeck && (
-          recProgress ? (
-            <div className="slides-rec-status" role="status" aria-live="polite" title={t('录制中请勿关闭页面或浏览器')}>
-              <span className="slides-rec-dot is-busy" aria-hidden="true" />
-              <span>
-                {recProgress.phase === 'audio'
-                  ? t('正在解析音频…')
-                  : recProgress.phase === 'upload'
-                    ? t('正在保存视频…')
-                    : t('录制中 {0}%', recProgress.pct)}
-              </span>
-              <span className="slides-rec-hint">{t('请勿关闭页面')}</span>
-              <button type="button" className="slides-rec-cancel" onClick={() => recAbortRef.current?.abort()}>
-                {t('取消')}
-              </button>
-            </div>
-          ) : (
-            <>
-              {videoDownload && (
+          <>
+            {recProgress ? (
+              <div className="slides-rec-status" role="status" aria-live="polite" title={t('录制中请勿关闭页面或浏览器')}>
+                <span className="slides-rec-dot is-busy" aria-hidden="true" />
+                <span>
+                  {recProgress.phase === 'audio'
+                    ? t('正在解析音频…')
+                    : recProgress.phase === 'upload'
+                      ? t('正在保存视频…')
+                      : t('录制中 {0}%', recProgress.pct)}
+                </span>
+                <span className="slides-rec-hint">{t('请勿关闭页面')}</span>
+                <button type="button" className="slides-rec-cancel" onClick={() => recAbortRef.current?.abort()}>
+                  {t('取消')}
+                </button>
+              </div>
+            ) : (
+              <>
+                {videoDownload && (
+                  <button
+                    type="button"
+                    className="btn slides-dl-btn"
+                    title={t('下载播客视频')}
+                    onClick={downloadVideo}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11" />
+                    </svg>
+                    <span>{t('下载')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn slides-dl-btn"
-                  title={t('下载播客视频')}
-                  onClick={downloadVideo}
+                  className="btn slides-rec-btn"
+                  title={videoDownload ? t('重新录制播客视频') : t('录制播客视频')}
+                  onClick={() => void startRecording()}
                 >
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11" />
-                  </svg>
-                  <span>{t('下载')}</span>
+                  <span className="slides-rec-dot" aria-hidden="true" />
+                  <span>{videoDownload ? t('重录') : t('录制')}</span>
                 </button>
-              )}
+              </>
+            )}
+            <div className="slides-share-wrap" ref={shareWrapRef}>
               <button
                 type="button"
-                className="btn slides-rec-btn"
-                title={videoDownload ? t('重新录制播客视频') : t('录制播客视频')}
-                onClick={() => void startRecording()}
+                className={`btn slides-share-btn${shareState.shared ? ' is-shared' : ''}`}
+                aria-expanded={shareOpen}
+                aria-haspopup="dialog"
+                title={t('分享播客')}
+                onClick={toggleSharePopover}
               >
-                <span className="slides-rec-dot" aria-hidden="true" />
-                <span>{videoDownload ? t('重录') : t('录制')}</span>
+                <Icon.share size={13} />
+                <span>{shareState.shared ? t('已分享') : t('分享')}</span>
               </button>
-            </>
-          )
+              {shareOpen && (
+                <div className="slides-share-popover" role="dialog" aria-label={t('分享播客')}>
+                  <div className="slides-share-title">{t('分享链接')}</div>
+                  {shareBusy && !shareState.shared ? (
+                    <p className="slides-share-hint">{t('正在生成链接…')}</p>
+                  ) : shareState.shared && shareUrl ? (
+                    <>
+                      <div className="slides-share-url-row">
+                        <input
+                          ref={shareInputRef}
+                          type="text"
+                          readOnly
+                          value={shareUrl}
+                          aria-label={t('分享链接')}
+                          onFocus={(e) => e.currentTarget.select()}
+                        />
+                        <button type="button" className="btn slides-share-copy" onClick={() => void copyShareUrl()}>
+                          {shareCopied ? t('已复制') : t('复制链接')}
+                        </button>
+                      </div>
+                      <p className="slides-share-hint">{t('访客仅可查看与收听此章播客，无法访问书中其他内容。')}</p>
+                      <p className="slides-share-hint">{t('重新生成播客后，现有分享链接将自动失效。')}</p>
+                      <div className="slides-share-actions">
+                        <button type="button" className="slides-share-revoke" disabled={shareBusy} onClick={() => void revokeShareLink()}>
+                          {t('取消分享')}
+                        </button>
+                      </div>
+                    </>
+                  ) : shareState.shared ? (
+                    <>
+                      <p className="slides-share-hint">{t('当前密钥已变更，无法读取原链接；你可以重新生成链接或取消分享。')}</p>
+                      <div className="slides-share-actions">
+                        <button type="button" className="btn slides-share-copy" disabled={shareBusy} onClick={() => void createShareLink(true)}>
+                          {t('重新生成链接')}
+                        </button>
+                        <button type="button" className="slides-share-revoke" disabled={shareBusy} onClick={() => void revokeShareLink()}>
+                          {t('取消分享')}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="slides-share-actions">
+                      <button type="button" className="btn slides-share-copy" disabled={shareBusy} onClick={() => void createShareLink(false)}>
+                        {t('重新生成链接')}
+                      </button>
+                    </div>
+                  )}
+                  {shareError && <p className="slides-share-error" role="alert">{shareError}</p>}
+                </div>
+              )}
+            </div>
+          </>
         )}
         {activeDeck && document.fullscreenEnabled && <button className="ib" aria-label={full ? t('退出全屏') : t('全屏演示')} title={full ? t('退出全屏') : t('全屏演示')} onClick={() => {
           const request = full ? document.exitFullscreen() : document.documentElement.requestFullscreen()
@@ -265,85 +453,12 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       </div>
     </header>
     {state.result && activeDeck && slide ? <>
-      <div className="slides-workspace">
-        <nav className="slides-outline" aria-label={t('幻灯片目录')}>{activeDeck.slides.map((s, i) =>
-          <button key={i} className={i === safePage ? 'active' : ''} aria-current={i === safePage ? 'step' : undefined} onClick={() => selectPage(i, true)}><span>{String(i + 1).padStart(2, '0')}</span><b>{s.title}</b></button>)}</nav>
-        <div className="slides-stage"><article key={safePage} ref={article} className={`chapter-slide layout-${slide.layout}`} data-count={slide.items.length} aria-label={t('第 {0} 页，共 {1} 页', safePage + 1, activeDeck.slides.length)} tabIndex={0}>
-          <div className="slide-topline"><span>{t('章节精要')}</span><span>{String(safePage + 1).padStart(2, '0')} / {String(activeDeck.slides.length).padStart(2, '0')}</span></div>
-          {(() => {
-            const count = slide.items.length
-            const itemsEl = (
-              <div className={`slide-items${activeFocusItem !== null ? ' has-focus' : ''}`} data-count={count}>
-                {slide.items.map((item, i) => {
-                  const isShortStat = slide.layout === 'stats' && [...item.heading.trim()].length <= 10
-                  return (
-                    <Fragment key={i}>
-                      {slide.layout === 'flow' && i > 0 && (
-                        <span className="slide-flow-arrow" aria-hidden="true">
-                          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M3 8h10M9 4l4 4-4 4" />
-                          </svg>
-                        </span>
-                      )}
-                      <section className={`slide-item${activeFocusItem === i ? ' is-focused' : ''}${isShortStat ? ' is-stat-short' : ''}`}>
-                        <span className="slide-item-number" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-                        <div className="slide-item-body"><h4>{item.heading}</h4><p>{item.text}</p></div>
-                      </section>
-                    </Fragment>
-                  )
-                })}
-                {slide.layout === 'comparison' && count === 2 && (
-                  <span className="slide-compare-vs" aria-hidden="true">⇄</span>
-                )}
-              </div>
-            )
-            if (slide.layout === 'spread') {
-              return (
-                <div className="slide-spread-grid">
-                  <div className="slide-spread-lead">
-                    <span className="slide-accent-rule" aria-hidden="true" />
-                    <h3>{slide.title}</h3>
-                    <p className="slide-takeaway">{slide.takeaway}</p>
-                  </div>
-                  {itemsEl}
-                </div>
-              )
-            }
-            if (slide.layout === 'quote') {
-              return (
-                <div className="slide-quote-grid">
-                  <div className="slide-quote-panel">
-                    <span className="slide-quote-mark" aria-hidden="true">“</span>
-                    <blockquote className="slide-takeaway">{slide.takeaway}</blockquote>
-                    <span className="slide-accent-rule" aria-hidden="true" />
-                    <h3>{slide.title}</h3>
-                  </div>
-                  {itemsEl}
-                </div>
-              )
-            }
-            if (slide.layout === 'hub') {
-              return (
-                <div className="slide-hub-grid" data-count={count}>
-                  <div className="slide-hub-center">
-                    <h3>{slide.title}</h3>
-                    <p className="slide-takeaway">{slide.takeaway}</p>
-                  </div>
-                  {itemsEl}
-                </div>
-              )
-            }
-            return (
-              <>
-                <h3>{slide.title}</h3>
-                <p className="slide-takeaway">{slide.takeaway}</p>
-                {itemsEl}
-              </>
-            )
-          })()}
-          <div className="slide-imprint">INFINITE READER</div>
-        </article></div>
-      </div>
+      <SlideStage
+        slides={activeDeck.slides}
+        page={safePage}
+        activeFocusItem={activeFocusItem}
+        onSelectPage={(i) => selectPage(i, true)}
+      />
       <PodcastPlayer
         bookId={bookId}
         target={target}

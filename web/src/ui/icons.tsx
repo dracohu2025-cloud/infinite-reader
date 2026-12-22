@@ -16,6 +16,14 @@ export const Icon = {
   foldedMap: (p: { size?: number }) => (<I {...p}><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2V5Zm6-2v16m6-14v16" /></I>),
   textPin: (p: { size?: number }) => (<I {...p}><path d={TEXT_PIN_ICON.path} /><circle cx={TEXT_PIN_ICON.circle.cx} cy={TEXT_PIN_ICON.circle.cy} r={TEXT_PIN_ICON.circle.r} /></I>),
   slides: (p: { size?: number }) => (<I {...p}><rect x="3" y="3" width="18" height="13" rx="1.5" /><path d="M12 16v5m-4 0 4-3 4 3M7 8h10M7 11h6" /></I>),
+  share: (p: { size?: number }) => (
+    <I {...p}>
+      <circle cx="18" cy="5" r="2.5" />
+      <circle cx="6" cy="12" r="2.5" />
+      <circle cx="18" cy="19" r="2.5" />
+      <path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4" />
+    </I>
+  ),
   globe: (p: { size?: number }) => (
     <I {...p}><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></I>
   ),

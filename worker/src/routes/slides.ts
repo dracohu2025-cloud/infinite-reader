@@ -2,12 +2,13 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { requireAuth, type AppEnv } from '../auth';
-import { enforceRateLimit, HttpError, newId, parseBody } from '../lib/util';
+import { baseUrl, enforceRateLimit, HttpError, newId, parseBody } from '../lib/util';
 import { requireCredits } from '../lib/billing';
 import { key, messageFor, readJob, readState } from '../slides/jobs';
 import { parseSlides, parseSummary } from '../slides/generate';
 import { detectPodcastLanguage, parsePodcastDeck, parsePodcastScriptV2, type PodcastScript } from '../podcast/generate';
 import { podcastEnabled, podcastKey, podcastMessageFor, podcastVideoPath, readPodcastJob, readPodcastState, type PodcastEnv } from '../podcast/jobs';
+import { createOrGetPodcastShare, deletePodcastShareByOp, deletePodcastShareForChapter, readPodcastShareByOp, shareStateFromRow } from '../podcast/share';
 import { ownedBook } from './books';
 export const slides = new Hono<AppEnv>();
 slides.use('*', requireAuth);
@@ -129,6 +130,8 @@ slides.on(['GET', 'POST'], '/:id/podcast', jsonLimit, async c => {
   const job = await readPodcastJob(env, book.id, user, target);
   if (claim.meta.changes === 1 && job) {
     if (previous && wantsRegenerate && previous.operation_id !== job.operation_id) {
+      // Invalidate any public share link bound to the superseded podcast operation immediately.
+      await deletePodcastShareByOp(env.DB, previous.operation_id);
       // Drop superseded operation artifacts so regenerated episodes never leak storage.
       const oldPrefix = `users/${user}/books/${book.id}/podcasts/${previous.operation_id}/`;
       let cursor: string | undefined;
@@ -319,4 +322,42 @@ slides.get('/:id/podcast/video', async c => {
     return rangeResponse(obj, range, headers);
   }
   throw new HttpError(404, 'not_found', 'Podcast video not found');
+});
+
+slides.get('/:id/podcast/share', async c => {
+  const book = await ownedBook(c, c.req.param('id')), user = c.get('user').id;
+  const target = targetSchema.safeParse(c.req.query('target')).data;
+  if (!target) throw new HttpError(400, 'invalid_target', 'Invalid navigation target');
+  const job = await readPodcastJob(c.env, book.id, user, target);
+  if (!job || job.status !== 'ready') return c.json({ shared: false });
+  const op = c.req.query('op');
+  if (op && op !== job.operation_id) return c.json({ shared: false });
+  const row = await readPodcastShareByOp(c.env.DB, job.operation_id, book.id, user, target);
+  return c.json(await shareStateFromRow(c.env, baseUrl(c), row));
+});
+
+slides.post('/:id/podcast/share', jsonLimit, async c => {
+  const book = await ownedBook(c, c.req.param('id')), user = c.get('user').id;
+  const input = await parseBody(c, z.object({ target: targetSchema, rotate: z.boolean().optional() }).strict());
+  const job = await readPodcastJob(c.env, book.id, user, input.target);
+  if (!job || job.status !== 'ready' || !(await c.env.BOOKS.head(podcastKey(job, 'result.json')))) {
+    throw new HttpError(409, 'podcast_not_ready', 'Podcast is not ready to share.');
+  }
+  await enforceRateLimit(c.env.DB, `podcast-share:day:${user}`, 60, 86400);
+  const state = await createOrGetPodcastShare(c.env, baseUrl(c), {
+    operationId: job.operation_id,
+    bookId: book.id,
+    userId: user,
+    target: input.target,
+    forceNew: Boolean(input.rotate),
+  });
+  return c.json(state);
+});
+
+slides.delete('/:id/podcast/share', async c => {
+  const book = await ownedBook(c, c.req.param('id')), user = c.get('user').id;
+  const target = targetSchema.safeParse(c.req.query('target')).data;
+  if (!target) throw new HttpError(400, 'invalid_target', 'Invalid navigation target');
+  await deletePodcastShareForChapter(c.env.DB, book.id, user, target);
+  return c.json({ shared: false });
 });
