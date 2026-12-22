@@ -240,6 +240,23 @@ describe('slide theme, V2 script, and deck validation', () => {
     expect(deck.focusItems[1]).toBe(0);
     expect(deck.focusItems[2]).toBeNull();
     expect(deck.focusItems[3]).toBe(1);
+
+    // Every editorial/infographic slide layout passes validation.
+    const layouts = ['overview', 'points', 'spread', 'quote', 'numbered', 'stats', 'timeline', 'flow', 'comparison', 'hub'] as const;
+    const variedDeck = parsePodcastDeck(
+      JSON.stringify({
+        theme: 'history',
+        slides: layouts.map((layout, i) => ({
+          layout,
+          title: `页 ${i + 1}`,
+          takeaway: '核心判断。',
+          items: [{ heading: '要点', text: '详情。' }],
+        })),
+        focusItems: Array(shortScript.turns.length).fill(0),
+      }),
+      shortScript,
+    );
+    expect(variedDeck.slides.map((s) => s.layout)).toEqual([...layouts]);
   });
 });
 

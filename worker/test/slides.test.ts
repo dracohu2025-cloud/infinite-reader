@@ -103,6 +103,8 @@ describe('chapter selection and slide validation', () => {
     expect(parts.join('')).toBe(text); expect(parts.every(p => p.length <= 24000)).toBe(true);
     expect(parseSlides(JSON.stringify({ slides: [slide] }))).toHaveLength(1);
     expect(parseSlides(JSON.stringify({ slides: Array(10).fill(slide) }))).toHaveLength(10);
+    const layouts = ['overview', 'points', 'spread', 'quote', 'numbered', 'stats', 'timeline', 'flow', 'comparison', 'hub'] as const;
+    expect(parseSlides(JSON.stringify({ slides: layouts.map((layout) => ({ ...slide, layout })) }))).toHaveLength(10);
     for (const slides of [[], Array(11).fill(slide), [{ ...slide, layout: 'script' }], [{ ...slide, items: Array(5).fill(slide.items[0]) }]]) expect(() => parseSlides(JSON.stringify({ slides }))).toThrow();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SlidesResult, SlidesState } from '../../../shared/slides'
 import { api, jsonBody } from '../api/http'
 import type { ReaderScene } from '../engine/scene'
@@ -117,10 +117,79 @@ export function SlidesDialog({ bookId, target, title, scene, onClose, onReady }:
       <div className="slides-workspace">
         <nav className="slides-outline" aria-label={t('幻灯片目录')}>{activeDeck.slides.map((s, i) =>
           <button key={i} className={i === safePage ? 'active' : ''} aria-current={i === safePage ? 'step' : undefined} onClick={() => selectPage(i, true)}><span>{String(i + 1).padStart(2, '0')}</span><b>{s.title}</b></button>)}</nav>
-        <div className="slides-stage"><article key={safePage} ref={article} className={`chapter-slide layout-${slide.layout}`} aria-label={t('第 {0} 页，共 {1} 页', safePage + 1, activeDeck.slides.length)} tabIndex={0}>
+        <div className="slides-stage"><article key={safePage} ref={article} className={`chapter-slide layout-${slide.layout}`} data-count={slide.items.length} aria-label={t('第 {0} 页，共 {1} 页', safePage + 1, activeDeck.slides.length)} tabIndex={0}>
           <div className="slide-topline"><span>{t('章节精要')}</span><span>{String(safePage + 1).padStart(2, '0')} / {String(activeDeck.slides.length).padStart(2, '0')}</span></div>
-          <h3>{slide.title}</h3><p className="slide-takeaway">{slide.takeaway}</p>
-          <div className={`slide-items${activeFocusItem !== null ? ' has-focus' : ''}`}>{slide.items.map((item, i) => <section key={i} className={`slide-item${activeFocusItem === i ? ' is-focused' : ''}`}><span className="slide-item-number" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span><div><h4>{item.heading}</h4><p>{item.text}</p></div></section>)}</div>
+          {(() => {
+            const count = slide.items.length
+            const itemsEl = (
+              <div className={`slide-items${activeFocusItem !== null ? ' has-focus' : ''}`} data-count={count}>
+                {slide.items.map((item, i) => {
+                  const isShortStat = slide.layout === 'stats' && [...item.heading.trim()].length <= 10
+                  return (
+                    <Fragment key={i}>
+                      {slide.layout === 'flow' && i > 0 && (
+                        <span className="slide-flow-arrow" aria-hidden="true">
+                          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3 8h10M9 4l4 4-4 4" />
+                          </svg>
+                        </span>
+                      )}
+                      <section className={`slide-item${activeFocusItem === i ? ' is-focused' : ''}${isShortStat ? ' is-stat-short' : ''}`}>
+                        <span className="slide-item-number" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+                        <div className="slide-item-body"><h4>{item.heading}</h4><p>{item.text}</p></div>
+                      </section>
+                    </Fragment>
+                  )
+                })}
+                {slide.layout === 'comparison' && count === 2 && (
+                  <span className="slide-compare-vs" aria-hidden="true">⇄</span>
+                )}
+              </div>
+            )
+            if (slide.layout === 'spread') {
+              return (
+                <div className="slide-spread-grid">
+                  <div className="slide-spread-lead">
+                    <span className="slide-accent-rule" aria-hidden="true" />
+                    <h3>{slide.title}</h3>
+                    <p className="slide-takeaway">{slide.takeaway}</p>
+                  </div>
+                  {itemsEl}
+                </div>
+              )
+            }
+            if (slide.layout === 'quote') {
+              return (
+                <div className="slide-quote-grid">
+                  <div className="slide-quote-panel">
+                    <span className="slide-quote-mark" aria-hidden="true">“</span>
+                    <blockquote className="slide-takeaway">{slide.takeaway}</blockquote>
+                    <span className="slide-accent-rule" aria-hidden="true" />
+                    <h3>{slide.title}</h3>
+                  </div>
+                  {itemsEl}
+                </div>
+              )
+            }
+            if (slide.layout === 'hub') {
+              return (
+                <div className="slide-hub-grid" data-count={count}>
+                  <div className="slide-hub-center">
+                    <h3>{slide.title}</h3>
+                    <p className="slide-takeaway">{slide.takeaway}</p>
+                  </div>
+                  {itemsEl}
+                </div>
+              )
+            }
+            return (
+              <>
+                <h3>{slide.title}</h3>
+                <p className="slide-takeaway">{slide.takeaway}</p>
+                {itemsEl}
+              </>
+            )
+          })()}
           <div className="slide-imprint">INFINITE READER</div>
         </article></div>
       </div>

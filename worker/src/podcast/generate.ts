@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PodcastSpeaker } from '../../../shared/podcast';
-import type { ChapterSlide, SlideTheme } from '../../../shared/slides';
+import { SLIDE_LAYOUTS, type ChapterSlide, type SlideTheme } from '../../../shared/slides';
 import { startAiCall, type AiUsageContext } from '../lib/aiUsage';
 import { HttpError } from '../lib/util';
 
@@ -446,7 +446,7 @@ const rawDeckSchema = z.object({
   slides: z
     .array(
       z.object({
-        layout: z.enum(['overview', 'points', 'timeline', 'comparison']),
+        layout: z.enum(SLIDE_LAYOUTS),
         title: z.string().trim().min(1).max(90),
         takeaway: z.string().trim().min(1).max(240),
         items: z
@@ -511,14 +511,32 @@ export async function generateDeckFromPodcast(
 请严格按照**播客的每一幕 1:1 生成刚好 ${groupCount} 页精美简洁的中文幻灯片**，确保听众听到哪一幕时，屏幕上展示的正是这一幕聊的内容！
 要求：
 1. \`slides\` 数组长度**必须恰好等于 ${groupCount}**，第 i 页 strictly 提炼 group === i 的对话内容（不要写播客没提到的尾注/参考文献！）。
-2. 第 0 页（group 0）固定使用 \`layout: "overview"\` 作为开篇总览页，概括开场钩子与整章脉络。其余页按内容选择 \`points\` / \`timeline\` / \`comparison\`。
-3. 每页 2–4 个精炼卡片 \`items\`（heading<=18字, text<=65字），适合投影扫读，不要照抄整段口语。
+2. 第 0 页（group 0）固定使用 \`layout: "overview"\` 作为开篇总览页，概括开场钩子与整章脉络。其余页从以下版式中按内容语义选用，且**尽量避免相邻两页重复同一种版式**，让整套演示有杂志般的节奏变化：
+   - \`spread\`（左标题右要点的 40/60 杂志分栏，适合叙事推进或场景展开）
+   - \`quote\`（左侧深色引言金句框 + 右侧解读，此时 \`takeaway\` 放最有画面感的一句核心引述或判断，适合关键引语/反思）
+   - \`numbered\`（超大号衬线序号列表，适合并列的核心观点或原则）
+   - \`stats\`（大数字/关键节点冲击卡片，\`heading\` 放精炼数字或时间短语如“15分钟”“2,403人”，适合数据与规模对比）
+   - \`timeline\`（横向时间轴，适合有明确先后时间的事件节点，2–4 项）
+   - \`flow\`（横向箭头步骤流，适合因果链条、升级演变或决策推进，2–4 项）
+   - \`comparison\`（双栏/对称对比，适合两派立场、表象与真相、前后反差，优先 2 项或 4 项）
+   - \`hub\`（中心聚焦放射图，适合一个核心人物/概念辐射 2–4 个侧面）
+   - \`points\`（均衡主题卡片网格，适合一般归纳）
+3. 每页 2–4 个精炼卡片 \`items\`（heading<=18字, text<=65字；\`stats\` 版式 heading<=8字），适合投影扫读，不要照抄整段口语。
 4. \`focusItems\` 数组长度**必须恰好等于 ${script.turns.length}**（对应 \`turnIndex 0..${script.turns.length - 1}\`），每一项填入该轮说话时**最该亮起的那一张卡片索引**（0..该页items.length-1），整段总括/纯过渡可填 null。
-5. 只输出严格 JSON：{"theme":"${script.theme ?? 'editorial'}","slides":[{"layout":"overview|points|timeline|comparison","title":"...","takeaway":"...","items":[{"heading":"...","text":"..."}]}],"focusItems":[0,null,1,...]}。`
+5. 只输出严格 JSON：{"theme":"${script.theme ?? 'editorial'}","slides":[{"layout":"overview|points|spread|quote|numbered|stats|timeline|flow|comparison|hub","title":"...","takeaway":"...","items":[{"heading":"...","text":"..."}]}],"focusItems":[0,null,1,...]}。`
     : `You are a presentation art director. Generate an exact 1:1 deck of **${groupCount} concise slides** matching groups 0..${groupCount - 1} of this finalized podcast script.
 Rules:
 1. \`slides\` MUST have length **exactly ${groupCount}**. Slide i summarizes ONLY group === i (no footnotes or outside claims).
-2. Slide 0 MUST use \`layout: "overview"\` matching the opening hook and chapter roadmap. Choose \`points\`, \`timeline\`, or \`comparison\` for the rest.
+2. Slide 0 MUST use \`layout: "overview"\` matching the opening hook and chapter roadmap. For the remaining slides, **vary layouts across consecutive slides** (never repeat the same layout back-to-back) and match semantics:
+   - \`spread\`: asymmetric 40/60 magazine split for vivid scenes or narrative beats
+   - \`quote\`: dark pull-quote panel (\`takeaway\` as the memorable quote/insight) + context points
+   - \`numbered\`: oversized serif numerals for crisp takeaways or themes
+   - \`stats\`: bold short metrics/dates/durations (heading <=10 chars) with crisp explanations
+   - \`timeline\`: horizontal chronological milestones (2–4 items)
+   - \`flow\`: horizontal arrow sequence for causal chains or decisions (2–4 items)
+   - \`comparison\`: side-by-side contrast (prefer 2 or 4 items)
+   - \`hub\`: central core idea surrounded by 2–4 facets
+   - \`points\`: balanced editorial cards
 3. Each slide has 2–4 crisp scannable items (not verbatim transcript paragraphs).
 4. \`focusItems\` MUST have length **exactly ${script.turns.length}** (matching turnIndex 0..${script.turns.length - 1}), giving the 0-based item index to spotlight while that turn plays, or null for broad overview/transitions.
 5. Return strict JSON only: {"theme":"${script.theme ?? 'editorial'}","slides":[...],"focusItems":[...]}.`;

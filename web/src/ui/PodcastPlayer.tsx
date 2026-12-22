@@ -89,7 +89,7 @@ export function PodcastPlayer({
   const [playing, setPlaying] = useState(false)
   const [currentMs, setCurrentMs] = useState(0)
   const [speedIdx, setSpeedIdx] = useState(0)
-  const [showTranscript, setShowTranscript] = useState(false)
+  const [showTranscript, setShowTranscript] = useState(true)
   const [creditBlocked, setCreditBlocked] = useState(false)
 
   const result = state.result
