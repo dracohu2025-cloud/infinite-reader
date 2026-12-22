@@ -13,8 +13,10 @@ import { generateMindmap } from '../mindmap/generate';
 import { parseMindmapContent, type MindmapOutput } from '../mindmap/output';
 
 export const mindmaps = new Hono<AppEnv>();
-mindmaps.use('*', requireAuth);
-mindmaps.use('*', bodyLimit({ maxSize: 4096, onError: c => c.json({ error: { code: 'too_large', message: 'Request too large' } }, 413) }));
+const mindmapLimit = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: { code: 'too_large', message: 'Request too large' } }, 413) });
+// Scope middleware strictly to mindmap routes so sibling /api/books/* uploads (e.g. podcast video) are not capped at 4 KB.
+mindmaps.use('/:id/mindmaps', requireAuth, mindmapLimit);
+mindmaps.use('/:id/mindmap', requireAuth, mindmapLimit);
 const targetSchema = z.string().min(1).max(1500);
 interface Row { status: 'running' | 'ready' | 'failed'; result: string | null; started_at: number; operation_id: string }
 const prefix = (user: string, book: string) => `users/${user}/books/${book}/mindmaps/`;

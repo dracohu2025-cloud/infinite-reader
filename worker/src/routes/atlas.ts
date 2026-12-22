@@ -17,8 +17,11 @@ import { reusableTextResult, TEXT_RESOLVER_VERSION } from '../atlas/textGazettee
 import { enforceTextMapGenerationLimit, enforceTextMapReadLimit } from '../atlas/textLimits';
 
 export const atlas = new Hono<AppEnv>();
-atlas.use("*", requireAuth);
-atlas.use("*", bodyLimit({ maxSize: 40_000, onError: (c) => c.json({ error: { code: "too_large", message: "Request too large" } }, 413) }));
+const atlasLimit = bodyLimit({ maxSize: 40_000, onError: (c) => c.json({ error: { code: "too_large", message: "Request too large" } }, 413) });
+// Scope middleware strictly to atlas routes so sibling /api/books/* uploads (e.g. podcast video) are not capped at 40 KB.
+atlas.use("/:id/text-atlas", requireAuth, atlasLimit);
+atlas.use("/:id/text-atlas/*", requireAuth, atlasLimit);
+atlas.use("/:id/atlas", requireAuth, atlasLimit);
 
 const schema = z.object({
   path: z.string().min(1).max(512).refine((p) => !p.startsWith("/") && !p.includes("\\") && !p.includes(":") && !p.includes("\0") && !p.split("/").some((s) => !s || s === "." || s === ".."), "Invalid image path"),

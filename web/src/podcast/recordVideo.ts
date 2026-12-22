@@ -90,15 +90,15 @@ const PALETTES: Record<SlideTheme, Palette> = {
 // Logical 16:9 layout matching SlidesDialog + PodcastPlayer + slides.css proportions.
 const VIEW_W = 1440
 const VIEW_H = 810
-const HEADER_H = 58
+const HEADER_H = 54
 const FOOTER_H = 34
-const BAR_H = 58
-const TRANSCRIPT_H = 178
-const WORKSPACE_Y = HEADER_H                                     // 58
-const WORKSPACE_H = VIEW_H - HEADER_H - TRANSCRIPT_H - BAR_H - FOOTER_H // 482
-const TRANSCRIPT_Y = WORKSPACE_Y + WORKSPACE_H                   // 540
-const BAR_Y = TRANSCRIPT_Y + TRANSCRIPT_H                        // 718
-const FOOTER_Y = BAR_Y + BAR_H                                   // 776
+const BAR_H = 56
+const TRANSCRIPT_H = 160
+const WORKSPACE_Y = HEADER_H                                          // 54
+const WORKSPACE_H = VIEW_H - HEADER_H - TRANSCRIPT_H - BAR_H - FOOTER_H // 506
+const TRANSCRIPT_Y = WORKSPACE_Y + WORKSPACE_H                        // 560
+const BAR_Y = TRANSCRIPT_Y + TRANSCRIPT_H                             // 720
+const FOOTER_Y = BAR_Y + BAR_H                                        // 776
 const OUTLINE_W = 210
 const STAGE_X = OUTLINE_W
 const STAGE_W = VIEW_W - OUTLINE_W                               // 1230
@@ -636,7 +636,7 @@ function drawGridCards(
   }
   if (n === 3) {
     const cw = (w - colGap * 2) / 3
-    const ch = Math.min(h, variant === 'overview' ? 218 : variant === 'stats' ? 210 : 198)
+    const ch = Math.min(h, variant === 'overview' ? 174 : variant === 'stats' ? 206 : 182)
     const cy = y + Math.max(0, h - ch)
     items.forEach((it, i) => {
       drawCard(ctx, p, x + i * (cw + colGap), cy, cw, ch, it, i, { focused: focusItem === i, hasFocus, variant })
@@ -1036,23 +1036,23 @@ function layoutTranscript(
   turns: PodcastTurn[],
   slideCount: number,
 ): TranscriptLayout {
-  const padX = 30
+  const padX = 26
   const padTop = 8
   const rowPadX = 10
   const rowPadY = 7
   const rowGap = 4
-  const colGap = 10
-  const lineH = 19.5
+  const colGap = 8
+  const lineH = 18.5
   const innerY = TRANSCRIPT_Y + 1 + padTop
   const viewH = TRANSCRIPT_H - 2 - padTop * 2
 
-  ctx.font = `600 11px ${BODY_FONT}`
-  let speakerW = 44
+  ctx.font = `600 10.5px ${BODY_FONT}`
+  let speakerW = 38
   for (const turn of turns) {
     speakerW = Math.max(speakerW, Math.ceil(ctx.measureText(turn.speakerName).width) + 4)
   }
   ctx.font = `400 10px ${BODY_FONT}`
-  let metaW = 52
+  let metaW = 48
   const metas = turns.map((turn) => {
     const label = `P${Math.min(slideCount, turn.slideIndex + 1)}  ${formatClock(turn.startMs)}`
     metaW = Math.max(metaW, Math.ceil(ctx.measureText(label).width) + 2)
@@ -1066,9 +1066,9 @@ function layoutTranscript(
   const rows: TranscriptRowLayout[] = []
   let y = 0
   turns.forEach((turn, index) => {
-    ctx.font = `500 12.5px ${BODY_FONT}`
-    const lines = wrapText(ctx, turn.text, textW, 5)
-    const h = Math.max(33, rowPadY * 2 + Math.max(1, lines.length) * lineH)
+    ctx.font = `500 11.2px ${BODY_FONT}`
+    const lines = wrapText(ctx, turn.text, textW, 4)
+    const h = Math.max(32.5, rowPadY * 2 + Math.max(1, lines.length) * lineH)
     rows.push({ turn, index, y, h, lines, metaText: metas[index]! })
     y += h + rowGap
   })
@@ -1259,7 +1259,7 @@ function renderTranscriptRegion(
   const rowW = VIEW_W - layout.padX * 2
   const rowPadX = 10
   const rowPadY = 7
-  const lineH = 19.5
+  const lineH = 18.5
 
   for (const row of layout.rows) {
     const ry = layout.innerY + row.y - scrollY
@@ -1277,18 +1277,18 @@ function renderTranscriptRegion(
 
     ctx.textBaseline = 'top'
     ctx.textAlign = 'left'
-    ctx.font = `600 11px ${BODY_FONT}`
+    ctx.font = `600 10.5px ${BODY_FONT}`
     ctx.fillStyle = row.turn.speaker === 'host' ? SPEAKER_HOST_COLOR : p.accent
     ctx.fillText(row.turn.speakerName, layout.padX + rowPadX, ry + rowPadY + 2.5)
 
-    ctx.font = `${isActive ? 500 : 400} 12.5px ${BODY_FONT}`
+    ctx.font = `${isActive ? 500 : 400} 11.2px ${BODY_FONT}`
     ctx.fillStyle = isActive ? p.text : p.muted
     drawTextLines(ctx, row.lines, layout.textX, ry + rowPadY, lineH)
 
     ctx.textAlign = 'right'
     ctx.font = `400 10px ${BODY_FONT}`
     ctx.fillStyle = p.muted
-    ctx.fillText(row.metaText, layout.padX + rowW - rowPadX, ry + rowPadY + 3.5)
+    ctx.fillText(row.metaText, layout.padX + rowW - rowPadX, ry + rowPadY + 3)
   }
 
   // Subtle edge fades when scrolled so partially visible lines look refined.
@@ -1503,13 +1503,18 @@ export function createPodcastFrameRenderer(opts: {
         lastSlideIdx = slideIdx
       }
 
-      // Clear stage matte inside right pane and draw slide drop shadow.
+      // Clip strictly to the stage pane so the slide drop shadow can never bleed onto the transcript panel.
+      frameCtx.save()
+      frameCtx.beginPath()
+      frameCtx.rect(STAGE_X, WORKSPACE_Y, STAGE_W, WORKSPACE_H)
+      frameCtx.clip()
+
       frameCtx.fillStyle = palette.stageBg
       frameCtx.fillRect(STAGE_X, WORKSPACE_Y, STAGE_W, WORKSPACE_H)
       frameCtx.save()
-      frameCtx.shadowColor = 'rgba(38, 56, 45, 0.11)'
-      frameCtx.shadowBlur = 32
-      frameCtx.shadowOffsetY = 12
+      frameCtx.shadowColor = 'rgba(38, 56, 45, 0.14)'
+      frameCtx.shadowBlur = 24
+      frameCtx.shadowOffsetY = 8
       frameCtx.fillStyle = slide.layout === 'overview' ? palette.heroBg : palette.paperBg
       frameCtx.fillRect(SLIDE_X, SLIDE_Y, SLIDE_W, SLIDE_H)
       frameCtx.restore()
@@ -1524,6 +1529,7 @@ export function createPodcastFrameRenderer(opts: {
       } else {
         frameCtx.drawImage(currSlideCanvas, SLIDE_X, SLIDE_Y, SLIDE_W, SLIDE_H)
       }
+      frameCtx.restore()
     }
 
     // 3. Multi-line scrollable transcript panel.

@@ -793,8 +793,10 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
     });
     expect(badMagic.status).toBe(400);
 
-    // Save a minimal valid MP4 container header and verify PodcastState exposes videoUrl.
-    const fakeMp4 = new Uint8Array(128);
+    // Save a valid MP4 payload larger than sibling routes' bodyLimit caps (mindmaps 4 KB, atlas 40 KB)
+    // and verify PodcastState exposes videoUrl.
+    const fakeMp4Size = 128 * 1024;
+    const fakeMp4 = new Uint8Array(fakeMp4Size);
     fakeMp4.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d], 0);
     const up = await client.fetch(videoEndpoint, {
       method: 'PUT',
@@ -804,17 +806,17 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
     expect(up.status).toBe(200);
     const upJson = (await up.json()) as { videoUrl: string; videoContentType: string; videoSizeBytes: number };
     expect(upJson.videoContentType).toBe('video/mp4');
-    expect(upJson.videoSizeBytes).toBe(128);
+    expect(upJson.videoSizeBytes).toBe(fakeMp4Size);
 
     const podWithVideo = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
     expect(podWithVideo.videoUrl).toBe(upJson.videoUrl);
     expect(podWithVideo.videoContentType).toBe('video/mp4');
-    expect(podWithVideo.videoSizeBytes).toBe(128);
+    expect(podWithVideo.videoSizeBytes).toBe(fakeMp4Size);
 
     const dl = await client.fetch(`${upJson.videoUrl}&download=1&name=${encodeURIComponent('第一章')}`);
     expect(dl.status).toBe(200);
     expect(dl.headers.get('content-disposition')).toContain('attachment;');
-    expect(new Uint8Array(await dl.arrayBuffer()).byteLength).toBe(128);
+    expect(new Uint8Array(await dl.arrayBuffer()).byteLength).toBe(fakeMp4Size);
 
     const partial = await client.fetch(upJson.videoUrl, { headers: { range: 'bytes=0-11' } });
     expect(partial.status).toBe(206);
