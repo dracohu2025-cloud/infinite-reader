@@ -1,5 +1,5 @@
 import type { SlidesResult, SlidesState } from '../../../shared/slides';
-import { HttpError } from '../lib/util';
+import { HttpError, newId } from '../lib/util';
 import { requireCredits } from '../lib/billing';
 import { createCostMeter } from '../lib/costMeter';
 import { slidesSource, slidesSourceFromCanonical } from './source';
@@ -66,6 +66,57 @@ async function process(env: Env, job: SlidesJob, message: SlidesMessage) {
   if (!storedSource) throw new HttpError(500, 'slides_source_missing', 'Chapter source missing');
   const source = await storedSource.json<{ title: string; parts: string[] }>();
   let content = await env.BOOKS.get(key(job, `raw/${part}`)).then(o => o?.json<string>());
+  if (!summary && !content && !(await env.BOOKS.head(key(job, 'result')))) {
+    const podcastMod = await import('../podcast/jobs');
+    const pEnv = env as import('../podcast/jobs').PodcastEnv;
+    if (podcastMod.podcastEnabled(pEnv) && env.INDEX_QUEUE) {
+      let canRunPodcast = true;
+      try {
+        await requireCredits(env, { id: job.user_id }, 'chapter_podcast');
+      } catch (err) {
+        if (err instanceof HttpError && err.code === 'insufficient_credits') canRunPodcast = false;
+        else throw err;
+      }
+      if (canRunPodcast) {
+        // Delegate synthesis to Podcast-First V2 so each chapter produces ONE unified themed deck
+        // instead of paying for a standalone PPT call that the podcast would immediately replace.
+        const existingPod = await podcastMod.readPodcastJob(env, job.book_id, job.user_id, job.target);
+        const now = Date.now();
+        const attempt = newId();
+        if (!existingPod) {
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO chapter_podcasts (book_id, user_id, target, operation_id, attempt_id, status, updated_at) VALUES (?, ?, ?, ?, ?, 'running', ?)",
+          )
+            .bind(job.book_id, job.user_id, job.target, newId(), attempt, now)
+            .run();
+        } else if (existingPod.status === 'failed' && !existingPod.total_turns) {
+          await env.DB.prepare(
+            "UPDATE chapter_podcasts SET status = 'running', attempt_id = ?, updated_at = ?, part_started_at = NULL, error_code = NULL WHERE operation_id = ? AND attempt_id = ? AND status = 'failed'",
+          )
+            .bind(attempt, now, existingPod.operation_id, existingPod.attempt_id)
+            .run();
+        }
+        const pJob = await podcastMod.readPodcastJob(env, job.book_id, job.user_id, job.target);
+        if (pJob) {
+          const podDeckObj = pJob.status === 'ready' ? await env.BOOKS.get(podcastMod.podcastKey(pJob, 'deck.json')) : null;
+          if (podDeckObj) {
+            const deck = await podDeckObj.json<{ theme: SlidesResult['theme']; slides: SlidesResult['slides'] }>();
+            const result: SlidesResult = { title: source.title, theme: deck.theme, slides: deck.slides, operationId: pJob.operation_id, generatedAt: now };
+            await save(env, job, 'result', result);
+            await env.DB.prepare("UPDATE chapter_slides SET status = 'ready', completed_parts = total_parts, updated_at = ?, part_started_at = NULL WHERE operation_id = ? AND attempt_id = ? AND status = 'running'")
+              .bind(now, job.operation_id, job.attempt_id).run();
+            return;
+          }
+          if (pJob.status === 'running') {
+            await env.DB.prepare("UPDATE chapter_slides SET updated_at = ?, part_started_at = NULL WHERE operation_id = ? AND attempt_id = ? AND status = 'running'")
+              .bind(now, job.operation_id, job.attempt_id).run();
+            await env.INDEX_QUEUE.send(podcastMod.podcastMessageFor(pJob));
+            return;
+          }
+        }
+      }
+    }
+  }
   if (!content) {
     await requireCredits(env, { id: job.user_id }, 'chapter_slides', { minCredits: 0.001 });
     const claim = await env.DB.prepare("UPDATE chapter_slides SET part_started_at = ?, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND status = 'running' AND completed_parts = ? AND part_started_at IS NULL")

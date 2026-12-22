@@ -61,9 +61,6 @@
 .slides-brand { font-size: 10px; letter-spacing: .18em; color: var(--muted); }
 .slides-header h2 { font-size: 16px; font-weight: 500; margin: 6px 0 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .slides-tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.slides-mode-switch { display: inline-flex; padding: 2px; border-radius: 999px; border: 1px solid var(--hair); background: var(--paper-bg); }
-.slides-mode-switch button { padding: 4px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; white-space: nowrap; }
-.slides-mode-switch button.is-on { background: var(--hero-bg); color: var(--hero-text); }
 .slides-dialog .ib, .slides-dialog .btn { color: var(--text); background: transparent; box-shadow: none; flex-shrink: 0; }
 .slides-dialog .btn { border: 1px solid var(--hair); background: var(--chrome-bg); }
 .slides-dialog button:disabled { opacity: .3; }

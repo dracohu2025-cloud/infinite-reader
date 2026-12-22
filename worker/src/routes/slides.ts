@@ -74,10 +74,11 @@ slides.on(['GET', 'POST'], '/:id/podcast', async c => {
   if (!podcastEnabled(env) || !env.INDEX_QUEUE) {
     throw new HttpError(503, 'podcast_unavailable', 'Podcast service unavailable');
   }
-  // Ensure chapter slides are ready so we have the full chapter source/summaries & fallback deck.
+  // Ensure chapter source or ready slides exist before starting the podcast.
   const sJob = await readJob(env, book.id, user, target);
   const sResultObj = sJob ? await env.BOOKS.get(key(sJob, 'result')) : null;
-  if (!sJob || !sResultObj) {
+  const sSourceObj = sJob && !sResultObj ? await env.BOOKS.get(key(sJob, 'source')) : null;
+  if (!sJob || (!sResultObj && !sSourceObj)) {
     throw new HttpError(409, 'podcast_requires_slides', 'Generate chapter slides before creating the podcast.');
   }
   await requireCredits(env, c.get('user'), 'chapter_podcast');
@@ -102,7 +103,9 @@ slides.on(['GET', 'POST'], '/:id/podcast', async c => {
         cursor = page.truncated ? page.cursor : undefined;
       } while (cursor);
     } else if (previous?.status === 'failed' && !previous.total_turns) {
-      const slideData = await sResultObj.json<{ title: string; slides: Parameters<typeof detectPodcastLanguage>[1] }>();
+      const slideData = sResultObj
+        ? await sResultObj.json<{ title: string; slides: Parameters<typeof detectPodcastLanguage>[1] }>()
+        : { title: (await sSourceObj!.json<{ title?: string }>()).title || target, slides: [] };
       const lang = detectPodcastLanguage(slideData.title, slideData.slides);
       const raw = await env.BOOKS.get(podcastKey(previous, 'script-raw.json'));
       if (raw) {

@@ -17,7 +17,7 @@ import { handlePodcastMessage, podcastKey, readPodcastJob, type PodcastMessage }
 import { buildSilenceFrames, concatMp3Segments, concatMp3SegmentsWithPauses, parseMp3AudioFrames } from '../src/podcast/mp3';
 import { stripReferenceTail } from '../src/podcast/source';
 import { parseSlidesPayload } from '../src/slides/generate';
-import { key as slidesKey } from '../src/slides/jobs';
+import { handleSlidesMessage, key as slidesKey, type SlidesMessage } from '../src/slides/jobs';
 import { buildEpub, Client, makeEnv, mockFetch, resetDb } from './helpers';
 
 /**
@@ -360,7 +360,7 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
         const body = (await req.clone().json()) as { messages: { role: string; content: string }[] };
         const sys = body.messages[0]!.content;
         const usr = body.messages[1]!.content;
-        if (sys.includes('主笔编剧')) {
+        if (sys.includes('主笔编剧') || sys.includes('top-tier book podcast producer')) {
           llmStages.push('draft');
           // Verify full chapter text past 2,800 chars was passed!
           expect(usr).toContain('TAIL_MARKER_PRESENT');
@@ -665,6 +665,99 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
     const ready = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
     expect(ready.status).toBe('ready');
     expect(ready.result?.turns[0]!.text).toBe('那一刻给亲历者留下了难以磨灭的历史冲击。');
+    mock.restore();
+  });
+
+  it('delegates fresh chapter slides directly to Podcast-First V2 so only ONE unified PPT is synthesized', async () => {
+    const te = makeEnv({
+      PODCAST_ENABLED: 'true',
+      FAL_KEY: 'fal-test-key',
+      BILLING_MODE: 'enforce',
+    });
+    const queue: Array<SlidesMessage | PodcastMessage> = [];
+    const client = new Client(te);
+    const { user } = await client.login();
+    await grantCredits(te.env.DB, { userId: user.id, kind: 'topup', credits: 400, sourceRef: 'unified-topup', expiresAt: null });
+
+    const form = new FormData();
+    form.set('file', new File([buildEpub({ title: '统一管线测试' })], 'uni.epub'));
+    const { book } = (await (await client.fetch('/api/books', { method: 'POST', body: form })).json()) as { book: { id: string } };
+    Object.assign(te.env, {
+      INDEX_QUEUE: {
+        send: vi.fn(async (m: unknown) => { queue.push(m as SlidesMessage | PodcastMessage); }),
+        sendBatch: vi.fn(async () => undefined),
+      },
+    });
+    const target = 'OEBPS/text/ch1.xhtml';
+    let standaloneSlidesCalls = 0;
+    const deckCalls: number[] = [];
+    const seg = buildMpeg2Frames(5, 0x55);
+
+    const mock = mockFetch({
+      'https://llm.test/chat/completions': async (req) => {
+        const body = (await req.clone().json()) as { messages: { role: string; content: string }[] };
+        const sys = body.messages[0]!.content;
+        if (sys.includes('Compose an elegant, concise chapter slide deck')) {
+          standaloneSlidesCalls++;
+          throw new Error('Standalone PPT synthesis must NOT run when unified podcast is enabled');
+        }
+        if (sys.includes('主笔编剧') || sys.includes('top-tier book podcast producer')) {
+          return Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ theme: 'history', groups: v2Groups, turns: makeV2Turns(true) }) } }],
+            usage: { prompt_tokens: 500, completion_tokens: 800 },
+          });
+        }
+        if (sys.includes('script director') || sys.includes('听感导演')) {
+          return Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ theme: 'history', groups: v2Groups, turns: makeV2Turns(true) }) } }],
+            usage: { prompt_tokens: 500, completion_tokens: 800 },
+          });
+        }
+        deckCalls.push(1);
+        return Response.json({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                theme: 'history',
+                slides: v2Groups.map((g, i) => ({
+                  layout: i === 0 ? 'overview' : 'points',
+                  title: g.heading,
+                  takeaway: g.summary,
+                  items: [{ heading: '要点一', text: '内容一' }, { heading: '要点二', text: '内容二' }],
+                })),
+                focusItems: [0, 1, null, 0, 1, 0, null, 1, 0, 1],
+              }),
+            },
+          }],
+          usage: { prompt_tokens: 400, completion_tokens: 300 },
+        });
+      },
+      'https://fal.run/bytedance/seed-tts/v3': async (_req) =>
+        Response.json(
+          { audio: { url: 'https://v3.fal.media/files/uni.mp3' } },
+          { headers: { 'x-fal-request-id': 'fal-uni-1', 'x-fal-billable-units': '0.05' } },
+        ),
+      'https://v3.fal.media/files/': async () => new Response(seg, { headers: { 'content-type': 'audio/mpeg' } }),
+    });
+
+    const start = await client.fetch(`/api/books/${book.id}/slides`, { method: 'POST', json: { target } });
+    expect(start.status).toBe(200);
+    for (let i = 0; queue.length && i < 30; i++) {
+      const msg = queue.shift()!;
+      if (msg.type === 'slides') await handleSlidesMessage(te.env, msg);
+      else await handlePodcastMessage(te.env, msg);
+    }
+    expect(queue).toHaveLength(0);
+    expect(standaloneSlidesCalls).toBe(0);
+    expect(deckCalls).toHaveLength(1);
+
+    const slidesRes = (await (await client.fetch(`/api/books/${book.id}/slides?target=${encodeURIComponent(target)}`)).json()) as { status: string; errorCode?: string; result?: SlidesResult };
+    const podRes = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
+    expect(slidesRes, JSON.stringify(slidesRes)).toMatchObject({ status: 'ready' });
+    expect(podRes, JSON.stringify(podRes)).toMatchObject({ status: 'ready' });
+    expect(slidesRes.result?.theme).toBe('history');
+    expect(slidesRes.result?.slides).toEqual(podRes.result?.deck?.slides);
     mock.restore();
   });
 });

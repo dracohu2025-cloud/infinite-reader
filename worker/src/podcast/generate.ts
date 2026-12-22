@@ -418,7 +418,7 @@ export async function polishAndExpandScriptV2(
 1. Enrich each group with concrete scenes, details, and nuance from the chapter.
 2. Replace any shallow prompt questions with substantive reactions or analogies.
 3. Ensure group 0 overviews the whole chapter, each group bridges naturally, and the ending calls back to the hook.
-4. Keep Markdown/parenthetical directions out; keep 6–10 allowlisted bracket tags max.
+4. Avoid graphic gore, dismemberment, or visceral wound descriptions that can trigger TTS safety filters; keep Markdown/parenthetical directions out; keep 6–10 allowlisted bracket tags max.
 5. Return strict JSON only: {"theme":"${draft.theme ?? 'editorial'}","groups":[...],"turns":[{"speaker":"host|guest","group":0,"text":"..."}]}.`;
 
   const userContent = JSON.stringify({

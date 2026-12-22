@@ -144,12 +144,37 @@ async function advance(env: Env, job: PodcastJob) {
   }
 }
 
-async function loadSlidesJobAndFallback(env: Env, job: PodcastJob): Promise<{ sJob: SlidesJob; slides: SlidesResult }> {
+async function loadSlidesSourceContext(env: Env, job: PodcastJob): Promise<{ sJob: SlidesJob; fallbackSlides: SlidesResult | null; title: string }> {
   const sJob = await readSlidesJob(env, job.book_id, job.user_id, job.target);
   if (!sJob) throw new HttpError(409, 'podcast_requires_slides', 'Generate chapter slides before creating the podcast.');
   const saved = await env.BOOKS.get(slidesKey(sJob, 'result'));
-  if (!saved) throw new HttpError(409, 'podcast_requires_slides', 'Wait for chapter slides to finish before creating the podcast.');
-  return { sJob, slides: await saved.json<SlidesResult>() };
+  if (saved) {
+    const slides = await saved.json<SlidesResult>();
+    return { sJob, fallbackSlides: slides, title: slides.title };
+  }
+  const srcObj = await env.BOOKS.get(slidesKey(sJob, 'source'));
+  if (!srcObj) throw new HttpError(409, 'podcast_requires_slides', 'Wait for chapter slides to finish before creating the podcast.');
+  const src = await srcObj.json<{ title?: string }>();
+  return { sJob, fallbackSlides: null, title: src.title || job.target };
+}
+
+async function syncDeckToChapterSlides(env: Env, job: PodcastJob, title: string, deck: PodcastDeckPayload) {
+  const sJob = await readSlidesJob(env, job.book_id, job.user_id, job.target);
+  if (!sJob) return;
+  const now = Date.now();
+  const slidesResult: SlidesResult = {
+    title,
+    theme: deck.theme,
+    slides: deck.slides,
+    operationId: job.operation_id,
+    generatedAt: now,
+  };
+  await env.BOOKS.put(slidesKey(sJob, 'result'), JSON.stringify(slidesResult), { httpMetadata: { contentType: 'application/json' } });
+  await env.DB.prepare(
+    "UPDATE chapter_slides SET status = 'ready', completed_parts = total_parts, part_started_at = NULL, error_code = NULL, updated_at = ? WHERE operation_id = ?",
+  )
+    .bind(now, sJob.operation_id)
+    .run();
 }
 
 async function touchRunning(env: Env, job: PodcastJob) {
@@ -173,10 +198,12 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
       const draftObj = await env.BOOKS.get(podcastKey(job, 'script-draft.json'));
       if (!draftObj) {
         // Step 1a: Full-chapter (or complete summaries) V2 script draft.
-        const { sJob, slides } = await loadSlidesJobAndFallback(env, job);
-        const material = await loadChapterMaterialForPodcast(env, sJob, slides.title);
+        const { sJob, fallbackSlides, title: fallbackTitle } = await loadSlidesSourceContext(env, job);
+        const material = await loadChapterMaterialForPodcast(env, sJob, fallbackTitle);
         const fallbackMaterial = material.text
-          || slides.slides.map((s) => `${s.title}\n${s.takeaway}\n${s.items.map((it) => `${it.heading}: ${it.text}`).join('\n')}`).join('\n\n');
+          || (fallbackSlides
+            ? fallbackSlides.slides.map((s) => `${s.title}\n${s.takeaway}\n${s.items.map((it) => `${it.heading}: ${it.text}`).join('\n')}`).join('\n\n')
+            : '');
         const lang = detectPodcastLanguage(material.title, fallbackMaterial);
 
         const rawObj = await env.BOOKS.get(podcastKey(job, 'script-raw.json'));
@@ -211,8 +238,8 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
         if (expRawObj) {
           script = parsePodcastScriptV2(await expRawObj.json<string>(), draft.title, draft.language);
         } else {
-          const { sJob, slides } = await loadSlidesJobAndFallback(env, job);
-          const material = await loadChapterMaterialForPodcast(env, sJob, slides.title);
+          const { sJob, title: fallbackTitle } = await loadSlidesSourceContext(env, job);
+          const material = await loadChapterMaterialForPodcast(env, sJob, fallbackTitle);
           await requireCredits(env, { id: job.user_id }, 'chapter_podcast', { minCredits: 0.001 });
           const claim = await env.DB.prepare(
             "UPDATE chapter_podcasts SET part_started_at = ?, updated_at = ? WHERE operation_id = ? AND attempt_id = ? AND status = 'running' AND total_turns = 0 AND part_started_at IS NULL",
@@ -262,6 +289,8 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
         );
       }
       await saveObject(env, job, 'deck.json', JSON.stringify(deck), 'application/json');
+      // Make this single unified deck canonical for the chapter right away (even before audio synthesis finishes).
+      await syncDeckToChapterSlides(env, job, script.title, deck);
     }
 
     await env.DB.prepare(
@@ -433,6 +462,14 @@ export async function handlePodcastMessage(input: PodcastEnv, message: PodcastMe
     )
       .bind(error.code, Date.now(), job.operation_id, job.attempt_id)
       .run();
+    const sJob = await readSlidesJob(env, job.book_id, job.user_id, job.target);
+    if (sJob && sJob.status === 'running' && !(await env.BOOKS.head(slidesKey(sJob, 'result')))) {
+      await env.DB.prepare(
+        "UPDATE chapter_slides SET status = 'failed', error_code = ?, part_started_at = NULL, updated_at = ? WHERE operation_id = ? AND status = 'running'",
+      )
+        .bind(error.code, Date.now(), sJob.operation_id)
+        .run();
+    }
   } finally {
     await meter.finish(job.user_id, job.book_id, '章节播客后台任务', started, status);
   }
