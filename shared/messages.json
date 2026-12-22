@@ -5008,5 +5008,6 @@
   "正在打磨脚本节奏与细节…": ["正在打磨脚本节奏与细节…", "Polishing script pacing and details…"],
   "正在生成 1:1 配套主题幻灯片…": ["正在生成 1:1 配套主题幻灯片…", "Generating 1:1 synced themed slides…"],
   "正在通读本章并撰写深度漫谈脚本…": ["正在通读本章并撰写深度漫谈脚本…", "Reading full chapter and drafting podcast script…"],
-  "余额不足，暂未生成章节漫谈（幻灯片可正常查看）。": ["余额不足，暂未生成章节漫谈（幻灯片可正常查看）。", "Insufficient Credits — chapter podcast skipped (slides remain available)."]
+  "余额不足，暂未生成章节漫谈（幻灯片可正常查看）。": ["余额不足，暂未生成章节漫谈（幻灯片可正常查看）。", "Insufficient Credits — chapter podcast skipped (slides remain available)."],
+  "部分台词触发语音内容审核，自动改写后仍未通过，请重试。": ["部分台词触发语音内容审核，自动改写后仍未通过，请重试。", "A podcast line was flagged by voice moderation after automatic rewrite. Please retry."]
 }

@@ -12,6 +12,7 @@ import {
   parsePodcastScriptV2,
   polishAndExpandScriptV2,
   scriptNeedsExpand,
+  softenTurnForTts,
   synthesizePodcastTurn,
   type PodcastDeckPayload,
   type PodcastScript,
@@ -295,12 +296,21 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
         .bind(Date.now(), Date.now(), job.operation_id, job.attempt_id, turnIdx)
         .run();
       if (claim.meta.changes !== 1) return;
-      const bytes = await synthesizePodcastTurn(
-        env,
-        script.turns[turnIdx]!,
-        script.language,
-        { operationId: job.operation_id, userId: job.user_id, bookId: job.book_id },
-      );
+      let bytes: Uint8Array;
+      const aiCtx = { operationId: job.operation_id, userId: job.user_id, bookId: job.book_id };
+      try {
+        bytes = await synthesizePodcastTurn(env, script.turns[turnIdx]!, script.language, aiCtx);
+      } catch (err) {
+        if (!(err instanceof HttpError && err.code === 'podcast_tts_content_policy')) throw err;
+        // One automatic restrained rewrite per turn when TTS flags graphic wording (e.g. war injuries).
+        const softenedMarker = `turn-${turnIdx}-softened.json`;
+        if (await env.BOOKS.head(podcastKey(job, softenedMarker))) throw err;
+        const rewritten = await softenTurnForTts(env, script.turns[turnIdx]!, script.language, aiCtx);
+        script.turns[turnIdx] = rewritten;
+        await saveObject(env, job, softenedMarker, JSON.stringify({ softenedAt: Date.now() }), 'application/json');
+        await saveObject(env, job, 'script.json', JSON.stringify(script), 'application/json');
+        bytes = await synthesizePodcastTurn(env, rewritten, script.language, aiCtx);
+      }
       await saveObject(env, job, turnFile, bytes, 'audio/mpeg');
     }
     const nextDone = turnIdx + 1;

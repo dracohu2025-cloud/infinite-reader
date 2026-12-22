@@ -505,4 +505,105 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
     expect(((await res.json()) as PodcastState).status).toBe('running');
     expect(await te.env.BOOKS.head(podcastKey(fakeJob, 'script-raw.json'))).toBeNull();
   });
+
+  it('auto-rewrites a turn flagged by FAL 422 content_policy_violation once, updates caption, and finishes cleanly', async () => {
+    const { te, client, user, book, target, seedSlides, drain } = await seedBookAndSlides();
+    await seedSlides();
+    const opId = 'op-mod-422';
+    const now = Date.now();
+    const initialScript = {
+      version: 2,
+      title: '第一章',
+      language: 'zh',
+      theme: 'history',
+      groups: [{ heading: '现场', summary: '突袭后的冲击' }],
+      turns: [
+        { speaker: 'host', speakerName: '咪仔', voice: 'mizai_zh', slideIndex: 0, text: '过于具象的血腥描写原文', ttsText: '过于具象的血腥描写原文' },
+      ],
+    };
+    await te.env.DB.prepare(
+      "INSERT INTO chapter_podcasts (book_id, user_id, target, operation_id, attempt_id, status, total_turns, completed_turns, updated_at) VALUES (?, ?, ?, ?, ?, 'running', 1, 0, ?)",
+    )
+      .bind(book.id, user.id, target, opId, 'att-mod-1', now)
+      .run();
+    const job = (await readPodcastJob(te.env, book.id, user.id, target))!;
+    await te.env.BOOKS.put(podcastKey(job, 'script.json'), JSON.stringify(initialScript));
+
+    const seg = buildMpeg2Frames(5, 0x33);
+    let softenCalls = 0;
+    const seenTexts: string[] = [];
+    const mock = mockFetch({
+      'https://fal.run/bytedance/seed-tts/v3': async (req) => {
+        const payload = (await req.clone().json()) as { text: string };
+        seenTexts.push(payload.text);
+        if (payload.text.includes('血腥')) {
+          return new Response(
+            JSON.stringify({ detail: [{ type: 'content_policy_violation', categories: ['violence'], msg: 'flagged' }] }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return Response.json(
+          { audio: { url: 'https://v3.fal.media/files/softened.mp3' } },
+          { headers: { 'x-fal-request-id': 'fal-soft-1', 'x-fal-billable-units': '0.02' } },
+        );
+      },
+      'https://v3.fal.media/files/': async () => new Response(seg, { headers: { 'content-type': 'audio/mpeg' } }),
+      'https://llm.test/chat/completions': async () => {
+        softenCalls++;
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ text: '[serious] 幸存者的回忆格外沉重，海面上弥漫着硝烟与残骸。' }) } }],
+          usage: { prompt_tokens: 120, completion_tokens: 40 },
+        });
+      },
+    });
+
+    await handlePodcastMessage(te.env, {
+      type: 'podcast', bookId: book.id, userId: user.id, target, operationId: opId, attemptId: 'att-mod-1', part: 0,
+    });
+    await drain();
+
+    expect(softenCalls).toBe(1);
+    expect(seenTexts).toEqual([
+      '过于具象的血腥描写原文',
+      '[serious] 幸存者的回忆格外沉重，海面上弥漫着硝烟与残骸。',
+    ]);
+    const ready = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
+    expect(ready.status).toBe('ready');
+    expect(ready.result?.turns[0]!.text).toBe('幸存者的回忆格外沉重，海面上弥漫着硝烟与残骸。');
+    mock.restore();
+  });
+
+  it('stops without looping when a previously softened turn still hits content_policy_violation', async () => {
+    const { te, client, user, book, target, seedSlides } = await seedBookAndSlides();
+    await seedSlides();
+    const opId = 'op-mod-loop';
+    const now = Date.now();
+    await te.env.DB.prepare(
+      "INSERT INTO chapter_podcasts (book_id, user_id, target, operation_id, attempt_id, status, total_turns, completed_turns, updated_at) VALUES (?, ?, ?, ?, ?, 'running', 1, 0, ?)",
+    )
+      .bind(book.id, user.id, target, opId, 'att-loop-1', now)
+      .run();
+    const job = (await readPodcastJob(te.env, book.id, user.id, target))!;
+    await te.env.BOOKS.put(podcastKey(job, 'script.json'), JSON.stringify({
+      version: 2, title: '第一章', language: 'zh', theme: 'history',
+      groups: [{ heading: '现场', summary: '突袭' }],
+      turns: [{ speaker: 'host', speakerName: '咪仔', voice: 'mizai_zh', slideIndex: 0, text: '仍然敏感的句子', ttsText: '仍然敏感的句子' }],
+    }));
+    await te.env.BOOKS.put(podcastKey(job, 'turn-0-softened.json'), JSON.stringify({ softenedAt: now }));
+
+    const mock = mockFetch({
+      'https://fal.run/bytedance/seed-tts/v3': async () => new Response(
+        JSON.stringify({ detail: [{ type: 'content_policy_violation', categories: ['violence'] }] }),
+        { status: 422, headers: { 'content-type': 'application/json' } },
+      ),
+    });
+
+    await handlePodcastMessage(te.env, {
+      type: 'podcast', bookId: book.id, userId: user.id, target, operationId: opId, attemptId: 'att-loop-1', part: 0,
+    });
+    const failed = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
+    expect(failed.status).toBe('failed');
+    expect(failed.errorCode).toBe('podcast_tts_content_policy');
+    mock.restore();
+  });
 });

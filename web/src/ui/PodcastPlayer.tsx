@@ -425,7 +425,9 @@ export function PodcastPlayer({
                   ? runningLabel
                   : state.status === 'interrupted'
                     ? t('播客生成状态待确认。')
-                    : t('播客暂未就绪，幻灯片仍可正常浏览。')}
+                    : state.errorCode === 'podcast_tts_content_policy' || state.errorCode === 'podcast_tts_http_422'
+                      ? t('部分台词触发语音内容审核，自动改写后仍未通过，请重试。')
+                      : t('播客暂未就绪，幻灯片仍可正常浏览。')}
           </span>
           {(error || state.status === 'interrupted') && (
             <button type="button" className="podcast-chip" onClick={() => { setError(''); setAttempt((a) => ({ n: a.n + 1, retry: false, regenerate: false })) }}>

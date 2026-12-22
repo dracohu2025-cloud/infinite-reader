@@ -327,6 +327,7 @@ export async function generatePodcastScriptV2(
 - 像朋友喝着咖啡从容聊天，不要播音腔，不要赶时间，不要连写超过 80 字不换气的长句。
 - **数字朗读友好**：年份写成逐位读法或自然中文（如“一九四一年十二月七号”），世纪写成“二十世纪”，百分比写成“百分之十五”，金额写成“五百美元”。
 - 角色绝对不能在台词里叫自己的名字。
+- **避免血腥猎奇细节（防止语音审核拦截）**：涉及战争、伤亡或疾病时，请用克制、有分寸的文学语言传达沉重感，绝对不要描写尸体残块、断肢、内脏或血腥伤口等具象画面。
 </voice_rhythm_rules>
 
 <audio_tags_rules>
@@ -368,6 +369,7 @@ You are a top-tier book podcast producer crafting an unhurried, vivid, deeply en
 
 <formatting_and_tags>
 - No Markdown, no parenthetical stage directions like (laughs) or (pause).
+- Avoid graphic gore, dismemberment, or visceral wound descriptions that can trigger TTS safety filters; convey gravity with restrained, evocative language.
 - Use ONLY 6–10 sparingly placed allowlisted bracket tags across the episode: [curious] [thoughtful] [surprised] [happy] [serious] [reassuring] [sarcastic] [sympathetic] [confident] [excited] [slow] [soft] [chuckles] [sighs] [inhales].
 </formatting_and_tags>
 
@@ -410,7 +412,7 @@ export async function polishAndExpandScriptV2(
 1. 补足原文里被省略的**具体场景、细节、人物反应与原话**，让每一幕都扎实丰满、娓娓道来；
 2. 把所有小于 22 字的空洞捧哏问句重写为有信息量、有观点的自然接话；
 3. 确保 group 0 完整交代整章脉络，每幕结尾有自然过渡句，结尾呼应开头；
-4. 忽略一切尾注/出处；数字写成朗读友好中文；禁 Markdown 和中文括号舞台提示；可克制保留或增补 6–10 个英文方括号标签（[curious] [thoughtful] [surprised] [chuckles] [serious] [slow] [soft] [sighs]）。
+4. 忽略一切尾注/出处；避免血腥残肢/内脏等具象暴力描写（改用克制表达）；数字写成朗读友好中文；禁 Markdown 和中文括号舞台提示；可克制保留或增补 6–10 个英文方括号标签（[curious] [thoughtful] [surprised] [chuckles] [serious] [slow] [soft] [sighs]）。
 5. 只输出严格 JSON：{"theme":"${draft.theme ?? 'editorial'}","groups":[...],"turns":[{"speaker":"host|guest","group":0,"text":"..."}]}。`
     : `You are a podcast script director. This draft is only ~${currentLen} words—too rushed. Using the chapter material, naturally expand and polish it to **580–720 English words** (16–20 turns, preserving the group arc):
 1. Enrich each group with concrete scenes, details, and nuance from the chapter.
@@ -542,6 +544,69 @@ const falTtsResponseSchema = z.object({
   audio: z.object({ url: z.string().url() }),
 });
 
+const softenTurnResponseSchema = z.object({
+  text: z.string().trim().min(4).max(900),
+}).strict();
+
+/**
+ * Gently rephrase a single turn that tripped TTS content moderation (e.g. graphic war injuries)
+ * into restrained, evocative prose preserving its historical meaning and pacing.
+ */
+export async function softenTurnForTts(
+  env: Env,
+  turn: ScriptTurn,
+  language: 'zh' | 'en',
+  context: AiUsageContext,
+): Promise<ScriptTurn> {
+  const systemPrompt = language === 'zh'
+    ? `下面这句读书播客台词触发了语音合成服务的内容安全审核（通常因为血腥、残肢、伤口等过于具象的描写）。
+请在不丢失历史事实、情绪张力与原意的前提下，**只改写这一句台词**：
+1. 把血腥、残肢、尸体细节、内脏或具体伤口描写改为**克制、含蓄、庄重但依然有画面感的文学表达**；
+2. 保持相近的字数和自然口语节奏，不要说教、不要提及“审核”或“改写”；
+3. 禁止 Markdown 和中文括号舞台提示，可保留原有合规英文方括号标签（如 [serious] [sighs] [thoughtful]）。
+4. 只输出严格 JSON：{"text":"..."}。`
+    : `This single book-podcast turn triggered the TTS provider's content safety filter (typically due to graphic violence or injury imagery).
+Rewrite ONLY this turn preserving its meaning, emotional weight, and approximate length:
+1. Replace graphic gore, dismemberment, or visceral wound details with restrained, respectful, evocative language.
+2. Keep it natural and conversational; do not mention moderation or rewriting.
+3. No Markdown or parenthetical stage directions; allowlisted bracket tags like [serious] or [thoughtful] may be kept.
+4. Return strict JSON only: {"text":"..."}.`;
+
+  const raw = await callDeepSeekJson(
+    env,
+    systemPrompt,
+    JSON.stringify({ speaker: turn.speakerName, text: turn.ttsText ?? turn.text }),
+    context,
+    { temperature: 0.4, maxTokens: 1000, timeoutMs: 45_000, preserve: async () => undefined, errorPrefix: 'podcast_soften' },
+  );
+  let parsed: z.infer<typeof softenTurnResponseSchema>;
+  try {
+    parsed = softenTurnResponseSchema.parse(JSON.parse(raw));
+  } catch {
+    throw new HttpError(502, 'podcast_soften_invalid', 'Could not rewrite the flagged podcast line.');
+  }
+  const ttsText = sanitizeTtsText(parsed.text);
+  const cleanText = stripAudioTags(ttsText);
+  if (cleanText.length < 2) {
+    throw new HttpError(502, 'podcast_soften_invalid', 'Rewritten podcast line became empty.');
+  }
+  return { ...turn, text: cleanText, ttsText };
+}
+
+function isFalContentPolicyError(rawBody: string): boolean {
+  try {
+    const parsed = JSON.parse(rawBody) as { detail?: unknown };
+    if (Array.isArray(parsed.detail)) {
+      return parsed.detail.some(
+        (d) => d && typeof d === 'object' && (d as { type?: unknown }).type === 'content_policy_violation',
+      );
+    }
+    return rawBody.includes('content_policy_violation');
+  } catch {
+    return rawBody.includes('content_policy_violation');
+  }
+}
+
 function isAllowedFalAudioUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
@@ -604,6 +669,12 @@ export async function synthesizePodcastTurn(
       }
     }
     if (!res.ok) {
+      let errBody = '';
+      try { errBody = await res.text(); } catch { /* ignore unreadable error body */ }
+      if (res.status === 422 && isFalContentPolicyError(errBody)) {
+        console.warn(JSON.stringify({ message: 'podcast tts content policy violation', bookId: context.bookId, voice: turn.voice }));
+        throw new HttpError(422, 'podcast_tts_content_policy', 'Voice line flagged by content moderation.');
+      }
       throw new HttpError(res.status === 429 ? 429 : 502, `podcast_tts_http_${res.status}`, 'Voice synthesis failed.');
     }
     const body = falTtsResponseSchema.parse(await res.json());
