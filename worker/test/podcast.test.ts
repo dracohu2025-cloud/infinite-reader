@@ -573,7 +573,7 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
     mock.restore();
   });
 
-  it('stops without looping when a previously softened turn still hits content_policy_violation', async () => {
+  it('escalates from restrained to abstract rewrite and stops cleanly after both fail', async () => {
     const { te, client, user, book, target, seedSlides } = await seedBookAndSlides();
     await seedSlides();
     const opId = 'op-mod-loop';
@@ -590,6 +590,7 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
       turns: [{ speaker: 'host', speakerName: '咪仔', voice: 'mizai_zh', slideIndex: 0, text: '仍然敏感的句子', ttsText: '仍然敏感的句子' }],
     }));
     await te.env.BOOKS.put(podcastKey(job, 'turn-0-softened.json'), JSON.stringify({ softenedAt: now }));
+    await te.env.BOOKS.put(podcastKey(job, 'turn-0-softened-2.json'), JSON.stringify({ softenedAt: now }));
 
     const mock = mockFetch({
       'https://fal.run/bytedance/seed-tts/v3': async () => new Response(
@@ -604,6 +605,66 @@ describe('Podcast V2 API, full-chapter draft/expand/deck pipeline, voice tuning,
     const failed = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
     expect(failed.status).toBe('failed');
     expect(failed.errorCode).toBe('podcast_tts_content_policy');
+    mock.restore();
+  });
+
+  it('escalates to abstract rewrite when restrained rewrite still hits content_policy_violation', async () => {
+    const { te, client, user, book, target, seedSlides, drain } = await seedBookAndSlides();
+    await seedSlides();
+    const opId = 'op-mod-escalate';
+    const now = Date.now();
+    await te.env.DB.prepare(
+      "INSERT INTO chapter_podcasts (book_id, user_id, target, operation_id, attempt_id, status, total_turns, completed_turns, updated_at) VALUES (?, ?, ?, ?, ?, 'running', 1, 0, ?)",
+    )
+      .bind(book.id, user.id, target, opId, 'att-esc-1', now)
+      .run();
+    const job = (await readPodcastJob(te.env, book.id, user.id, target))!;
+    await te.env.BOOKS.put(podcastKey(job, 'script.json'), JSON.stringify({
+      version: 2, title: '第一章', language: 'zh', theme: 'history',
+      groups: [{ heading: '现场', summary: '突袭' }],
+      turns: [{ speaker: 'guest', speakerName: '大一', voice: 'da_yi_zh', slideIndex: 0, text: '初稿敏感句', ttsText: '初稿敏感句' }],
+    }));
+
+    const prompts: string[] = [];
+    const seg = buildMpeg2Frames(5, 0x44);
+    const mock = mockFetch({
+      'https://fal.run/bytedance/seed-tts/v3': async (req) => {
+        const payload = (await req.clone().json()) as { text: string };
+        if (payload.text.includes('敏感') || payload.text.includes('腿连着脚')) {
+          return new Response(
+            JSON.stringify({ detail: [{ type: 'content_policy_violation', categories: ['violence'] }] }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return Response.json(
+          { audio: { url: 'https://v3.fal.media/files/abstract.mp3' } },
+          { headers: { 'x-fal-request-id': 'fal-abs-1', 'x-fal-billable-units': '0.02' } },
+        );
+      },
+      'https://v3.fal.media/files/': async () => new Response(seg, { headers: { 'content-type': 'audio/mpeg' } }),
+      'https://llm.test/chat/completions': async (req) => {
+        const body = (await req.clone().json()) as { messages: { content: string }[] };
+        prompts.push(body.messages[0]!.content);
+        const text = prompts.length === 1
+          ? '改写后仍然提到腿连着脚'
+          : '那一刻给亲历者留下了难以磨灭的历史冲击。';
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ text }) } }],
+          usage: { prompt_tokens: 100, completion_tokens: 30 },
+        });
+      },
+    });
+
+    await handlePodcastMessage(te.env, {
+      type: 'podcast', bookId: book.id, userId: user.id, target, operationId: opId, attemptId: 'att-esc-1', part: 0,
+    });
+    await drain();
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('彻底改写为抽象');
+    const ready = (await (await client.fetch(`/api/books/${book.id}/podcast?target=${encodeURIComponent(target)}`)).json()) as PodcastState;
+    expect(ready.status).toBe('ready');
+    expect(ready.result?.turns[0]!.text).toBe('那一刻给亲历者留下了难以磨灭的历史冲击。');
     mock.restore();
   });
 });

@@ -549,35 +549,37 @@ const softenTurnResponseSchema = z.object({
 }).strict();
 
 /**
- * Gently rephrase a single turn that tripped TTS content moderation (e.g. graphic war injuries)
- * into restrained, evocative prose preserving its historical meaning and pacing.
+ * Rewrite a single turn that tripped FAL TTS content moderation (`violence` / gore)
+ * into safe, calm wording. `level: 'abstract'` strips all casualty/injury/combat imagery entirely.
  */
 export async function softenTurnForTts(
   env: Env,
   turn: ScriptTurn,
   language: 'zh' | 'en',
   context: AiUsageContext,
+  level: 'restrained' | 'abstract' = 'restrained',
 ): Promise<ScriptTurn> {
   const systemPrompt = language === 'zh'
-    ? `下面这句读书播客台词触发了语音合成服务的内容安全审核（通常因为血腥、残肢、伤口等过于具象的描写）。
-请在不丢失历史事实、情绪张力与原意的前提下，**只改写这一句台词**：
-1. 把血腥、残肢、尸体细节、内脏或具体伤口描写改为**克制、含蓄、庄重但依然有画面感的文学表达**；
-2. 保持相近的字数和自然口语节奏，不要说教、不要提及“审核”或“改写”；
-3. 禁止 Markdown 和中文括号舞台提示，可保留原有合规英文方括号标签（如 [serious] [sighs] [thoughtful]）。
-4. 只输出严格 JSON：{"text":"..."}。`
-    : `This single book-podcast turn triggered the TTS provider's content safety filter (typically due to graphic violence or injury imagery).
-Rewrite ONLY this turn preserving its meaning, emotional weight, and approximate length:
-1. Replace graphic gore, dismemberment, or visceral wound details with restrained, respectful, evocative language.
-2. Keep it natural and conversational; do not mention moderation or rewriting.
-3. No Markdown or parenthetical stage directions; allowlisted bracket tags like [serious] or [thoughtful] may be kept.
-4. Return strict JSON only: {"text":"..."}.`;
+    ? level === 'abstract'
+      ? `下面这句读书播客台词连续两次被语音安全审核拦截。请将其**彻底改写为抽象、温和、不含任何伤亡或暴力细节的反思句**：
+1. **严格禁止出现**任何：尸体、遗骸、残肢、腿、脚、手、手指、血、伤口、内脏、肠子、烧伤、惨死、死亡、爆炸、尸体气味等词语；也不要保留原句的血腥画面！
+2. 只用 2 句简短克制的书面口语，表达“那一刻给亲历者留下了难以磨灭的历史冲击，也让人们对战争的代价有了更清醒的认识”这类宏观反思。
+3. 禁止 Markdown、括号舞台提示和提及“审核/改写”；只输出严格 JSON：{"text":"..."}。`
+      : `下面这句读书播客台词触发了语音合成服务的内容安全审核（类别：violence）。
+请保留核心历史观点与情绪节奏，但**必须彻底删除所有具体身体、伤亡与血腥画面**：
+1. **严禁出现**（及同义替换！）：尸体、遇难者遗骸、残肢、腿、脚、手、手指、血、肉、内脏、肠子、烧伤、焦黑、发白皮肤、肢体碎片、残块、惨叫等任何具象人体或伤口词汇——不要把“大腿连着小腿”改成“腿连着脚”！
+2. 改用纯粹非具象的宏观描写来传达沉重感（如硝烟弥漫、海面陷入沉默、幸存者难以忘怀的震动与心理冲击、战争代价的沉重）。
+3. 保持自然口语，禁止 Markdown 和中文括号舞台提示，不要提及“审核”或“改写”；只输出严格 JSON：{"text":"..."}。`
+    : level === 'abstract'
+      ? `This podcast turn was flagged twice by TTS safety moderation. Rewrite it into 1–2 calm, completely abstract sentences reflecting on the emotional weight and historical gravity of the moment—ZERO mention of bodies, injuries, blood, burns, death, or violence. Return strict JSON only: {"text":"..."}.`
+      : `This podcast turn triggered TTS violence moderation. Keep the core historical point, but COMPLETELY REMOVE all bodily, injury, corpse, burn, and graphic imagery (do NOT merely swap synonyms for body parts). Convey gravity solely through restrained, abstract atmosphere and emotional reflection. Return strict JSON only: {"text":"..."}.`;
 
   const raw = await callDeepSeekJson(
     env,
     systemPrompt,
     JSON.stringify({ speaker: turn.speakerName, text: turn.ttsText ?? turn.text }),
     context,
-    { temperature: 0.4, maxTokens: 1000, timeoutMs: 45_000, preserve: async () => undefined, errorPrefix: 'podcast_soften' },
+    { temperature: 0.35, maxTokens: 1000, timeoutMs: 45_000, preserve: async () => undefined, errorPrefix: 'podcast_soften' },
   );
   let parsed: z.infer<typeof softenTurnResponseSchema>;
   try {

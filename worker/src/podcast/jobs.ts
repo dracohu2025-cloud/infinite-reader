@@ -296,22 +296,36 @@ async function processPodcast(env: PodcastEnv, job: PodcastJob, message: Podcast
         .bind(Date.now(), Date.now(), job.operation_id, job.attempt_id, turnIdx)
         .run();
       if (claim.meta.changes !== 1) return;
-      let bytes: Uint8Array;
+      let bytes: Uint8Array | undefined;
       const aiCtx = { operationId: job.operation_id, userId: job.user_id, bookId: job.book_id };
+      const attemptSoften = async (level: 'restrained' | 'abstract', marker: string) => {
+        const rewritten = await softenTurnForTts(env, script.turns[turnIdx]!, script.language, aiCtx, level);
+        script.turns[turnIdx] = rewritten;
+        await saveObject(env, job, marker, JSON.stringify({ level, softenedAt: Date.now() }), 'application/json');
+        await saveObject(env, job, 'script.json', JSON.stringify(script), 'application/json');
+        return synthesizePodcastTurn(env, rewritten, script.language, aiCtx);
+      };
       try {
         bytes = await synthesizePodcastTurn(env, script.turns[turnIdx]!, script.language, aiCtx);
       } catch (err) {
         if (!(err instanceof HttpError && err.code === 'podcast_tts_content_policy')) throw err;
-        // One automatic restrained rewrite per turn when TTS flags graphic wording (e.g. war injuries).
-        const softenedMarker = `turn-${turnIdx}-softened.json`;
-        if (await env.BOOKS.head(podcastKey(job, softenedMarker))) throw err;
-        const rewritten = await softenTurnForTts(env, script.turns[turnIdx]!, script.language, aiCtx);
-        script.turns[turnIdx] = rewritten;
-        await saveObject(env, job, softenedMarker, JSON.stringify({ softenedAt: Date.now() }), 'application/json');
-        await saveObject(env, job, 'script.json', JSON.stringify(script), 'application/json');
-        bytes = await synthesizePodcastTurn(env, rewritten, script.language, aiCtx);
+        // Up to two escalating rewrites (restrained -> abstract) per turn when TTS flags graphic wording.
+        const m1 = `turn-${turnIdx}-softened.json`;
+        const m2 = `turn-${turnIdx}-softened-2.json`;
+        if (!(await env.BOOKS.head(podcastKey(job, m1)))) {
+          try {
+            bytes = await attemptSoften('restrained', m1);
+          } catch (err2) {
+            if (!(err2 instanceof HttpError && err2.code === 'podcast_tts_content_policy')) throw err2;
+            bytes = await attemptSoften('abstract', m2);
+          }
+        } else if (!(await env.BOOKS.head(podcastKey(job, m2)))) {
+          bytes = await attemptSoften('abstract', m2);
+        } else {
+          throw err;
+        }
       }
-      await saveObject(env, job, turnFile, bytes, 'audio/mpeg');
+      await saveObject(env, job, turnFile, bytes!, 'audio/mpeg');
     }
     const nextDone = turnIdx + 1;
     if (nextDone < script.turns.length) {
