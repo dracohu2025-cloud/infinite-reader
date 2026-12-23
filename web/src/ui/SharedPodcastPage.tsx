@@ -149,18 +149,6 @@ export default function SharedPodcastPage() {
           <h2 id="shared-slides-title">{data.title}</h2>
         </div>
         <div className="slides-tools">
-          <a
-            className="slides-shelf-cta"
-            href={SHELF_ENTRY_URL}
-            referrerPolicy="no-referrer"
-          >
-            <Icon.sparkle size={13} />
-            <span className="slides-shelf-cta-wide">{t('用我的书生成播客')}</span>
-            <span className="slides-shelf-cta-short">{t('用我的书试试')}</span>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 8h10M9 4l4 4-4 4" />
-            </svg>
-          </a>
           {document.fullscreenEnabled && (
             <button
               type="button"
@@ -175,6 +163,18 @@ export default function SharedPodcastPage() {
               <Icon.fit />
             </button>
           )}
+          <a
+            className="slides-shelf-cta"
+            href={SHELF_ENTRY_URL}
+            referrerPolicy="no-referrer"
+          >
+            <Icon.sparkle size={13} />
+            <span className="slides-shelf-cta-wide">{t('用我的书生成播客')}</span>
+            <span className="slides-shelf-cta-short">{t('用我的书试试')}</span>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 8h10M9 4l4 4-4 4" />
+            </svg>
+          </a>
         </div>
       </header>
       <SlideStage
