@@ -7,6 +7,8 @@ import { PodcastDockView } from './PodcastDockView'
 import { SlideStage } from './SlideStage'
 import './slides.css'
 
+const SHELF_ENTRY_URL = 'https://ereader.space/shelf'
+
 /**
  * Isolated public read-only view for `/s/:token`.
  * Intentionally imports zero reader, shelf, auth, storage, or `/api/books` modules.
@@ -117,7 +119,22 @@ export default function SharedPodcastPage() {
         <div className="slides-status" role="status">
           <Icon.slides size={36} />
           <h3>{status === 'loading' ? t('正在加载播客…') : t('该分享链接已失效或已取消')}</h3>
-          {status === 'missing' && <p>{t('请联系分享者获取新链接。')}</p>}
+          {status === 'missing' && (
+            <>
+              <p>{t('请联系分享者获取新链接。')}</p>
+              <a
+                className="slides-shelf-cta is-large"
+                href={SHELF_ENTRY_URL}
+                referrerPolicy="no-referrer"
+              >
+                <Icon.sparkle size={14} />
+                <span>{t('前往 Infinite Reader 书架')}</span>
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 8h10M9 4l4 4-4 4" />
+                </svg>
+              </a>
+            </>
+          )}
           <span className="slides-share-imprint">INFINITE READER</span>
         </div>
       </main>
@@ -132,6 +149,18 @@ export default function SharedPodcastPage() {
           <h2 id="shared-slides-title">{data.title}</h2>
         </div>
         <div className="slides-tools">
+          <a
+            className="slides-shelf-cta"
+            href={SHELF_ENTRY_URL}
+            referrerPolicy="no-referrer"
+          >
+            <Icon.sparkle size={13} />
+            <span className="slides-shelf-cta-wide">{t('用我的书生成播客')}</span>
+            <span className="slides-shelf-cta-short">{t('用我的书试试')}</span>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 8h10M9 4l4 4-4 4" />
+            </svg>
+          </a>
           {document.fullscreenEnabled && (
             <button
               type="button"
@@ -167,7 +196,13 @@ export default function SharedPodcastPage() {
         playToggleSeq={playToggleSeq}
       />
       <footer className="slides-footer">
-        <span className="slides-saved">{t('播客分享')}</span>
+        <a
+          className="slides-saved slides-shelf-footlink"
+          href={SHELF_ENTRY_URL}
+          referrerPolicy="no-referrer"
+        >
+          {t('由 Infinite Reader 生成 · 前往书架')}
+        </a>
         <div className="slides-paging">
           <button type="button" className="ib" aria-label={t('上一张幻灯片')} disabled={safePage === 0} onClick={() => selectPage(safePage - 1, true)}>
             <Icon.left />

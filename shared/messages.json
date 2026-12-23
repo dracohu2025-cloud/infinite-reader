@@ -5046,5 +5046,9 @@
   "正在加载播客…": ["正在加载播客…", "Loading podcast…"],
   "播客分享": ["播客分享", "Shared podcast"],
   "Share link not found or revoked": ["分享链接不存在或已取消。", "Share link not found or revoked"],
-  "Podcast is not ready to share.": ["播客尚未就绪，暂无法分享。", "Podcast is not ready to share."]
+  "Podcast is not ready to share.": ["播客尚未就绪，暂无法分享。", "Podcast is not ready to share."],
+  "用我的书生成播客": ["用我的书生成播客", "Try with your own book"],
+  "用我的书试试": ["用我的书试试", "Try it"],
+  "前往 Infinite Reader 书架": ["前往 Infinite Reader 书架", "Open Infinite Reader"],
+  "由 Infinite Reader 生成 · 前往书架": ["由 Infinite Reader 生成 · 前往书架", "Made with Infinite Reader · Open Shelf"]
 }

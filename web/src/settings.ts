@@ -76,9 +76,11 @@ export function isDeskId(value: unknown): value is DeskId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DESK_BY_ID, value)
 }
 
-/** Unknown or missing values stay on walnut, the desk this shipped with. */
+export const DEFAULT_DESK: DeskId = 'stone'
+
+/** Unknown or missing values default to limestone (stone). */
 export function deskIdOf(value: unknown): DeskId {
-  return isDeskId(value) ? value : 'walnut'
+  return isDeskId(value) ? value : DEFAULT_DESK
 }
 
 export function deskSurface(id: DeskId): DeskSurface {
@@ -153,7 +155,7 @@ const defaults: Prefs = {
   tilt: TILT_DEFAULT,
   turnHintSeen: false,
   tiltHintSeen: false,
-  desk: 'walnut',
+  desk: DEFAULT_DESK,
   endpaper: DEFAULT_ENDPAPER,
   screenAwakeMinutes: DEFAULT_SCREEN_AWAKE_MINUTES,
   showSpineDouban: true,

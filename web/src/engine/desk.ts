@@ -25,7 +25,7 @@ export function createDesk(): DeskHandle {
     uniforms.uDeskMaterial.value = materials[surface.material]
     uniforms.uDeskRoughness.value = surface.roughness
   }
-  apply(deskSurface('walnut'))
+  apply(deskSurface('stone'))
 
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 })
   mat.customProgramCacheKey = () => 'desk-materials-v2'

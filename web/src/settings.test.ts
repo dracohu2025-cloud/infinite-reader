@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DESK_IDS, deskIdOf, deskSurface, loadPrefs, savePrefs, screenAwakeMinutesOf } from './settings.ts'
 
-test('desk surfaces preserve saved IDs and fall back to walnut', () => {
+test('desk surfaces preserve saved IDs and fall back to limestone (stone)', () => {
   assert.deepEqual(DESK_IDS, ['walnut', 'ash', 'ink', 'baize', 'stone'])
-  assert.equal(deskIdOf(undefined), 'walnut')
-  assert.equal(deskIdOf('oak'), 'walnut')
+  assert.equal(deskIdOf(undefined), 'stone')
+  assert.equal(deskIdOf('oak'), 'stone')
   assert.equal(deskIdOf('ink'), 'ink')
   for (const id of DESK_IDS) {
     assert.equal(deskIdOf(id), id)

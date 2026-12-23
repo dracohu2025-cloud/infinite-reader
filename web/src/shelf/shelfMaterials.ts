@@ -125,7 +125,7 @@ const CABINET_THEMES: Record<DeskId, CabinetTheme> = {
 }
 
 export function cabinetThemeForDesk(desk: DeskId): CabinetTheme {
-  return CABINET_THEMES[desk] ?? CABINET_THEMES.walnut
+  return CABINET_THEMES[desk] ?? CABINET_THEMES.stone
 }
 
 function seededRng(seed: number): () => number {
