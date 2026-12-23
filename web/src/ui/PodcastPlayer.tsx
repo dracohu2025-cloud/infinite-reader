@@ -119,7 +119,7 @@ export function PodcastPlayer({
   const triggerRegenerate = () => {
     const msg = result?.version === 2
       ? t('确定重新生成这一章的漫谈与配套幻灯片吗？将按实际字数重新计费。')
-      : t('升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 80 Credits）？')
+      : t('升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 160 Credits）？')
     if (!window.confirm(msg)) return
     setError('')
     setState({ status: 'running', stage: 'draft' })

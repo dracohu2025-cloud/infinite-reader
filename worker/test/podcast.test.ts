@@ -257,6 +257,48 @@ describe('slide theme, V2 script, and deck validation', () => {
       shortScript,
     );
     expect(variedDeck.slides.map((s) => s.layout)).toEqual([...layouts]);
+
+    // Resilient V2 parsing avoids discarding paid drafts on minor LLM formatting quirks.
+    const fencedScript = parsePodcastScriptV2(
+      '```json\n' + JSON.stringify({
+        theme: 'History',
+        groups: [
+          { heading: '开场', summary: '概览' },
+          { heading: '收尾', summary: '总结' },
+        ],
+        turns: [
+          { speaker: 'Host', group: '0', text: '欢迎来到今天的章节漫谈。' },
+          { speaker: 'guest', group: 0, text: '对啊。' },
+          { speaker: 'host', group: 0, text: '[curious]' }, // stripped empty -> skipped safely
+          { speaker: 'host', group: 0, text: '让我们先看开篇的线索。' },
+          { speaker: 'guest', group: 1, text: '这些细节非常值得留意。' },
+          { speaker: 'host', group: 1, text: '下期我们继续聊下一章。' },
+        ],
+      }) + '\n```',
+      '第一章',
+      'zh',
+    );
+    expect(fencedScript.theme).toBe('history');
+    expect(fencedScript.turns).toHaveLength(5);
+    expect(fencedScript.turns[1]!.text).toBe('对啊。');
+    expect(parsePodcastScriptV2(JSON.stringify({
+      theme: null,
+      groups: v2Groups,
+      turns: makeV2Turns(false),
+    }), '第一章', 'zh').theme).toBe('editorial');
+    expect(() => parsePodcastScriptV2('{"broken":true}', '第一章', 'zh')).toThrow();
+
+    const resilientDeck = parsePodcastDeck(
+      '```json\n' + JSON.stringify({
+        theme: 'UNKNOWN_THEME',
+        extra: true,
+        slides: [{ layout: 'overview', title: '标题', takeaway: '摘要', items: [{ heading: '要点', text: '说明', note: 'ignored' }] }],
+        focusItems: ['0', 'bad', 99],
+      }) + '\n```',
+      fencedScript,
+    );
+    expect(resilientDeck.theme).toBe('history');
+    expect(resilientDeck.focusItems.slice(0, 3)).toEqual([0, null, null]);
   });
 });
 

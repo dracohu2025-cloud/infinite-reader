@@ -170,58 +170,86 @@ export function parsePodcastScript(content: string, title: string, language: 'zh
   return { version: 1, title, language, turns };
 }
 
+const SLIDE_THEME_SET = new Set<string>(SLIDE_THEME_VALUES);
+
+function normalizeSlideTheme(raw: unknown): SlideTheme | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  return SLIDE_THEME_SET.has(normalized) ? (normalized as SlideTheme) : undefined;
+}
+
+function stripJsonCodeFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  return fenced ? fenced[1]! : trimmed;
+}
+
+function summarizeValidationError(err: unknown): string {
+  if (err instanceof z.ZodError) {
+    return err.issues
+      .slice(0, 8)
+      .map((i) => `${i.path.join('.') || '<root>'}:${i.code}`)
+      .join(', ');
+  }
+  return err instanceof Error ? err.name : 'unknown';
+}
+
 const rawScriptV2Schema = z.object({
-  theme: z.enum(SLIDE_THEME_VALUES).optional(),
+  theme: z.unknown().optional().transform(normalizeSlideTheme),
   groups: z
     .array(
       z.object({
-        heading: z.string().trim().min(1).max(60),
-        summary: z.string().trim().min(1).max(260),
+        heading: z.string().trim().min(1).max(120),
+        summary: z.string().trim().min(1).max(500),
       }),
     )
-    .min(3)
-    .max(6),
+    .min(2)
+    .max(8),
   turns: z
     .array(
       z.object({
-        speaker: z.enum(['host', 'guest']),
-        group: z.number().int().min(0),
-        text: z.string().trim().min(4).max(900),
+        speaker: z.string().transform((s) => s.trim().toLowerCase()).pipe(z.enum(['host', 'guest'])),
+        group: z.coerce.number().int().min(0),
+        text: z.string().trim().min(1).max(1600),
       }),
     )
-    .min(10)
-    .max(26),
+    .min(6)
+    .max(36),
 });
 
 export function parsePodcastScriptV2(content: string, title: string, language: 'zh' | 'en'): PodcastScript {
   let parsed: z.infer<typeof rawScriptV2Schema>;
   try {
-    parsed = rawScriptV2Schema.parse(JSON.parse(content));
-  } catch {
+    parsed = rawScriptV2Schema.parse(JSON.parse(stripJsonCodeFence(content)));
+  } catch (err) {
+    console.warn(JSON.stringify({ message: 'podcast_script_v2 validation failed', detail: summarizeValidationError(err) }));
     throw new HttpError(502, 'podcast_script_invalid', 'The generated podcast script could not be validated.');
   }
   const cast = PODCAST_CAST[language];
   const maxGroup = parsed.groups.length - 1;
   let lastGroup = 0;
-  const turns: ScriptTurn[] = parsed.turns.map((turn) => {
+  const turns: ScriptTurn[] = [];
+  for (const turn of parsed.turns) {
     const bounded = Math.min(Math.max(0, turn.group), maxGroup);
     const slideIndex = Math.max(lastGroup, bounded);
     lastGroup = slideIndex;
     const actor = cast[turn.speaker];
     const ttsText = sanitizeTtsText(turn.text);
     const cleanText = stripAudioTags(ttsText);
-    if (cleanText.length < 2) {
-      throw new HttpError(502, 'podcast_script_invalid', 'Podcast turn became empty after sanitization.');
-    }
-    return {
+    if (cleanText.length < 1) continue;
+    turns.push({
       speaker: actor.speaker,
       speakerName: actor.speakerName,
       voice: actor.voice,
       text: cleanText,
       ttsText,
       slideIndex,
-    };
-  });
+    });
+  }
+  if (turns.length < 4) {
+    console.warn(JSON.stringify({ message: 'podcast_script_v2 too few valid turns after sanitization', count: turns.length }));
+    throw new HttpError(502, 'podcast_script_invalid', 'Podcast script had too few valid turns after sanitization.');
+  }
   return {
     version: 2,
     title,
@@ -442,34 +470,41 @@ export async function polishAndExpandScriptV2(
 }
 
 const rawDeckSchema = z.object({
-  theme: z.enum(SLIDE_THEME_VALUES).optional(),
+  theme: z.unknown().optional().transform(normalizeSlideTheme),
   slides: z
     .array(
       z.object({
         layout: z.enum(SLIDE_LAYOUTS),
-        title: z.string().trim().min(1).max(90),
-        takeaway: z.string().trim().min(1).max(240),
+        title: z.string().trim().min(1).max(120),
+        takeaway: z.string().trim().min(1).max(360),
         items: z
           .array(
             z.object({
-              heading: z.string().trim().min(1).max(60),
-              text: z.string().trim().min(1).max(360),
-            }).strict(),
+              heading: z.string().trim().min(1).max(90),
+              text: z.string().trim().min(1).max(500),
+            }),
           )
           .min(1)
           .max(4),
-      }).strict(),
+      }),
     )
     .min(1)
     .max(10),
-  focusItems: z.array(z.number().int().min(0).max(3).nullable()),
-}).strict();
+  focusItems: z.array(
+    z.unknown().transform((v) => {
+      if (v === null || v === undefined) return null;
+      const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN;
+      return Number.isInteger(n) && n >= 0 && n <= 3 ? n : null;
+    }),
+  ).optional().default([]),
+});
 
 export function parsePodcastDeck(content: string, script: PodcastScript): PodcastDeckPayload {
   let parsed: z.infer<typeof rawDeckSchema>;
   try {
-    parsed = rawDeckSchema.parse(JSON.parse(content));
-  } catch {
+    parsed = rawDeckSchema.parse(JSON.parse(stripJsonCodeFence(content)));
+  } catch (err) {
+    console.warn(JSON.stringify({ message: 'podcast_deck validation failed', detail: summarizeValidationError(err) }));
     throw new HttpError(502, 'podcast_deck_invalid', 'The synchronized slide deck could not be validated.');
   }
   const slideCount = parsed.slides.length;

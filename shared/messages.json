@@ -5003,7 +5003,7 @@
   "重新生成漫谈与配套幻灯片": ["重新生成漫谈与配套幻灯片", "Regenerate podcast and synced deck"],
   "升级为新版 4–5 分钟音画一体漫谈": ["升级为新版 4–5 分钟音画一体漫谈", "Upgrade to V2 synced 4–5 min podcast"],
   "确定重新生成这一章的漫谈与配套幻灯片吗？将按实际字数重新计费。": ["确定重新生成这一章的漫谈与配套幻灯片吗？将按实际字数重新计费。", "Regenerate this chapter podcast and synced slide deck? Credits will be billed by actual usage."],
-  "升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 80 Credits）？": ["升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 80 Credits）？", "Upgrade to V2 synced podcast (~4–5 min, full-chapter overview & card spotlight, ~80 Credits)?"],
+  "升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 160 Credits）？": ["升级为新版音画一体漫谈（约 4–5 分钟，含开篇综述与卡片高亮，约 160 Credits）？", "Upgrade to V2 synced podcast (~4–5 min, full-chapter overview & card spotlight, ~160 Credits)?"],
   "正在合成语音（已完成 {0}/{1} 句）…": ["正在合成语音（已完成 {0}/{1} 句）…", "Synthesizing voice ({0}/{1} turns)…"],
   "正在打磨脚本节奏与细节…": ["正在打磨脚本节奏与细节…", "Polishing script pacing and details…"],
   "正在生成 1:1 配套主题幻灯片…": ["正在生成 1:1 配套主题幻灯片…", "Generating 1:1 synced themed slides…"],
