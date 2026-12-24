@@ -5096,5 +5096,19 @@
   "用我的书生成播客": ["用我的书生成播客", "Try with your own book"],
   "用我的书试试": ["用我的书试试", "Try it"],
   "前往 Infinite Reader 书架": ["前往 Infinite Reader 书架", "Open Infinite Reader"],
-  "由 Infinite Reader 生成 · 前往书架": ["由 Infinite Reader 生成 · 前往书架", "Made with Infinite Reader · Open Shelf"]
+  "由 Infinite Reader 生成 · 前往书架": ["由 Infinite Reader 生成 · 前往书架", "Made with Infinite Reader · Open Shelf"],
+  "书签": ["书签", "Bookmark"],
+  "夹入书签": ["夹入书签", "Add bookmark"],
+  "已夹入书签": ["已夹入书签", "Bookmark tucked into this page"],
+  "已取下书签": ["已取下书签", "Bookmark removed"],
+  "取下书签": ["取下书签", "Remove bookmark"],
+  "移到当前页": ["移到当前页", "Move to this page"],
+  "翻到书签页": ["翻到书签页", "Go to bookmarked page"],
+  "抽出放到桌边": ["抽出放到桌边", "Pull out onto desk"],
+  "插回书页边缘": ["插回书页边缘", "Tuck back into page edge"],
+  "书签（按 B 快捷操作）": ["书签（按 B 快捷操作）", "Bookmark (press B)"],
+  "夹入黄腰太阳鸟书签（B）": ["夹入黄腰太阳鸟书签（B）", "Place Crimson Sunbird bookmark (B)"],
+  "可拖拽书签至书页顶边、外切口或木桌上摆放。": ["可拖拽书签至书页顶边、外切口或木桌上摆放。", "Drag to tuck along the top/outer edge or rest anywhere on the desk."],
+  "黄腰太阳鸟": ["黄腰太阳鸟", "Crimson Sunbird"],
+  "查看黄腰太阳鸟书签": ["查看黄腰太阳鸟书签", "View Crimson Sunbird bookmark"]
 }

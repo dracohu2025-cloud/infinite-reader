@@ -1,6 +1,7 @@
 import { DeskView } from './DeskView'
 import { PdfScanNotice } from './PdfControls'
 import { Toolbar } from './Toolbar'
+import { PhoneBookmark } from './PhoneBookmark'
 import { LibraryDrawer, TocDrawer } from './Drawers'
 import { MarkPopover, NoteEditor, SelectionPopover } from './Popovers'
 import { AskPanel } from './AskPanel'
@@ -56,6 +57,7 @@ export default function ReaderWorkspace() {
     <DeskView excludedPlaceIds={excludedPlaceIds} recentTextMaps={savedTextMap?.owner === owner ? savedTextMap.results : undefined}
       atlasDockRef={atlasDock} onPlaceDeleted={placeDeleted} />
     <PdfScanNotice />
+    <PhoneBookmark />
     <Toolbar />
     {panel === 'library' && <LibraryDrawer />}
     {panel === 'toc' && <TocDrawer />}

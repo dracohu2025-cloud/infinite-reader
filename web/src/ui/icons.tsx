@@ -197,4 +197,9 @@ export const Icon = {
       <path d="M16 3v4M8 3v4M3 10h18" />
     </I>
   ),
+  bookmark: (p: { size?: number; filled?: boolean }) => (
+    <svg {...base} width={p.size ?? 18} height={p.size ?? 18} fill={p.filled ? 'currentColor' : 'none'} aria-hidden>
+      <path d="M6.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2V21l-5.5-3.8L6.5 21V4.5Z" />
+    </svg>
+  ),
 }

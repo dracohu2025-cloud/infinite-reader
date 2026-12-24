@@ -7,18 +7,24 @@ interface Schema extends DBSchema {
   books: { key: string; value: BookMeta }
   files: { key: string; value: Blob }
   annotations: { key: string; value: Annotation; indexes: { byBook: string } }
+  states: { key: string; value: Record<string, unknown> }
 }
 
 export class IndexedDbAdapter implements StorageAdapter {
   private db: Promise<IDBPDatabase<Schema>>
 
   constructor(name = 'infinite-reader') {
-    this.db = openDB<Schema>(name, 1, {
-      upgrade(db) {
-        db.createObjectStore('books', { keyPath: 'id' })
-        db.createObjectStore('files')
-        const ann = db.createObjectStore('annotations', { keyPath: 'id' })
-        ann.createIndex('byBook', 'bookId')
+    this.db = openDB<Schema>(name, 2, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          db.createObjectStore('books', { keyPath: 'id' })
+          db.createObjectStore('files')
+          const ann = db.createObjectStore('annotations', { keyPath: 'id' })
+          ann.createIndex('byBook', 'bookId')
+        }
+        if (oldVersion < 2) {
+          db.createObjectStore('states')
+        }
       },
     })
   }
@@ -49,9 +55,10 @@ export class IndexedDbAdapter implements StorageAdapter {
 
   async deleteBook(id: string) {
     const db = await this.db
-    const tx = db.transaction(['books', 'files', 'annotations'], 'readwrite')
+    const tx = db.transaction(['books', 'files', 'annotations', 'states'], 'readwrite')
     await tx.objectStore('books').delete(id)
     await tx.objectStore('files').delete(id)
+    await tx.objectStore('states').delete(id)
     const keys = await tx.objectStore('annotations').index('byBook').getAllKeys(id)
     for (const k of keys) await tx.objectStore('annotations').delete(k)
     await tx.done
@@ -68,5 +75,19 @@ export class IndexedDbAdapter implements StorageAdapter {
   async deleteAnnotation(id: string, _bookId?: string) {
     void _bookId
     await (await this.db).delete('annotations', id)
+  }
+
+  async getBookState(bookId: string): Promise<Record<string, unknown> | null> {
+    const raw = await (await this.db).get('states', bookId)
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : null
+  }
+
+  async putBookState(bookId: string, patch: Record<string, unknown>): Promise<void> {
+    const db = await this.db
+    const tx = db.transaction('states', 'readwrite')
+    const cur = await tx.store.get(bookId)
+    const next = { ...(cur && typeof cur === 'object' && !Array.isArray(cur) ? cur : {}), ...patch }
+    await tx.store.put(next, bookId)
+    await tx.done
   }
 }

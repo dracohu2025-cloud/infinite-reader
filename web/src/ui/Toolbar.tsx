@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { BOOKMARK_DESIGNS } from '../book/bookmark'
 import { TILT_MAX, TILT_MIN, TILT_PRESETS } from '../settings'
 import { useReader } from '../store/useReader'
 import { FullscreenControl } from './FullscreenControl'
@@ -82,6 +83,82 @@ export function Toolbar() {
 
 const IDLE_DELAY = 4000
 
+function BookmarkControl({ openMenu, onOpenChange }: { openMenu: boolean; onOpenChange: (open: boolean) => void }) {
+  const bookmark = useReader((s) => s.bookmark)
+  const scene = useReader((s) => s.scene)
+  // Re-evaluate whether the bookmark sits on the current spread when page turns settle.
+  useReader((s) => s.turned)
+  const placeBookmarkHere = useReader((s) => s.placeBookmarkHere)
+  const removeBookmark = useReader((s) => s.removeBookmark)
+  const jumpToBookmark = useReader((s) => s.jumpToBookmark)
+  const toggleBookmarkDesk = useReader((s) => s.toggleBookmarkDesk)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!openMenu) return
+    const away = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onOpenChange(false)
+    }
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onOpenChange(false)
+    window.addEventListener('pointerdown', away)
+    window.addEventListener('keydown', esc)
+    return () => {
+      window.removeEventListener('pointerdown', away)
+      window.removeEventListener('keydown', esc)
+    }
+  }, [openMenu, onOpenChange])
+
+  const onCurrent = Boolean(bookmark && scene?.isBookmarkOnCurrentSpread(bookmark))
+  const design = bookmark ? BOOKMARK_DESIGNS[bookmark.designId] : null
+
+  return (
+    <div className="bookmark-wrap" ref={ref}>
+      <button
+        type="button"
+        className={'ib' + (bookmark ? ' bookmark-active' : '') + (openMenu ? ' on' : '')}
+        aria-label={bookmark ? t('书签') : t('夹入书签')}
+        aria-expanded={bookmark ? openMenu : undefined}
+        title={bookmark ? t('书签（按 B 快捷操作）') : t('夹入黄腰太阳鸟书签（B）')}
+        onClick={() => {
+          if (!bookmark) placeBookmarkHere()
+          else onOpenChange(!openMenu)
+        }}
+      >
+        <Icon.bookmark filled={Boolean(bookmark)} />
+      </button>
+      {openMenu && bookmark && design && (
+        <div className="tilt-pop bookmark-pop" data-ui role="dialog" aria-label={t('书签')} onMouseDown={(e) => e.stopPropagation()}>
+          <div className="bookmark-pop-head">
+            <strong>{t(design.zhName)}</strong>
+            <span>{design.latinName}</span>
+          </div>
+          <div className="bookmark-pop-actions">
+            {!onCurrent && (
+              <button type="button" className="bookmark-action" onClick={() => { jumpToBookmark(); onOpenChange(false) }}>
+                {t('翻到书签页')}
+              </button>
+            )}
+            {!onCurrent && (
+              <button type="button" className="bookmark-action" onClick={() => { placeBookmarkHere(); onOpenChange(false) }}>
+                {t('移到当前页')}
+              </button>
+            )}
+            {onCurrent && (
+              <button type="button" className="bookmark-action" onClick={() => { toggleBookmarkDesk(); onOpenChange(false) }}>
+                {bookmark.placement === 'desk' ? t('插回书页边缘') : t('抽出放到桌边')}
+              </button>
+            )}
+            <button type="button" className="bookmark-action danger" onClick={() => { removeBookmark(); onOpenChange(false) }}>
+              {t('取下书签')}
+            </button>
+          </div>
+          <div className="tilt-tip">{t('可拖拽书签至书页顶边、外切口或木桌上摆放。')}</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ReadingToolbar() {
   const { current, open, turned, leafCount, panel, setPanel, scene, zoom, loading, showLogin } = useReader()
   // Reveal the controls on every reading session so readers can discover them.
@@ -90,11 +167,12 @@ function ReadingToolbar() {
   const [focused, setFocused] = useState(false)
   const [pressing, setPressing] = useState(false)
   const unavailable = !!loading || showLogin
-  const [menu, setMenu] = useState<'tilt' | 'appearance' | 'pdf' | null>(null)
+  const [menu, setMenu] = useState<'tilt' | 'appearance' | 'pdf' | 'bookmark' | null>(null)
   const tiltMenu = menu === 'tilt'
   const setTiltMenu = useCallback((value: boolean) => setMenu(current => value ? 'tilt' : current === 'tilt' ? null : current), [])
   const setAppearanceMenu = useCallback((value: boolean) => setMenu(current => value ? 'appearance' : current === 'appearance' ? null : current), [])
   const setPdfMenu = useCallback((value: boolean) => setMenu(current => value ? 'pdf' : current === 'pdf' ? null : current), [])
+  const setBookmarkMenu = useCallback((value: boolean) => setMenu(current => value ? 'bookmark' : current === 'bookmark' ? null : current), [])
   const root = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
   const indicator = useRef<HTMLButtonElement>(null)
@@ -183,7 +261,7 @@ function ReadingToolbar() {
           event.preventDefault(); event.stopPropagation()
           if (menu) {
             setMenu(null)
-            const selector = menu === 'tilt' ? '.tilt-wrap > button' : menu === 'pdf' ? '.pdf-layout-btn' : '.appearance-menu > button'
+            const selector = menu === 'tilt' ? '.tilt-wrap > button' : menu === 'pdf' ? '.pdf-layout-btn' : menu === 'bookmark' ? '.bookmark-wrap > button' : '.appearance-menu > button'
             dock.current?.querySelector<HTMLButtonElement>(selector)?.focus()
           }
           else collapse()
@@ -195,6 +273,7 @@ function ReadingToolbar() {
       <button className={'ib' + (panel === 'toc' ? ' on' : '')} title={t("Contents & marks")} disabled={!hasBook} onClick={() => setPanel(panel === 'toc' ? 'none' : 'toc')}>
         <Icon.list />
       </button>
+      <BookmarkControl openMenu={menu === 'bookmark'} onOpenChange={setBookmarkMenu} />
       <span className="sep" />
       <button className="ib" title={t("Previous page ←")} disabled={!hasBook || (open && turned === 0 && false)} onClick={() => scene?.turn(-1)}>
         <Icon.left />

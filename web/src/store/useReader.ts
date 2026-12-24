@@ -33,6 +33,14 @@ import {
     type NoteTextColor
 } from '../book/annotations'
 import { sanitizeNoteTags } from '../book/noteTags'
+import {
+  BOOKMARK_STATE_KEY,
+  bookmarkEquals,
+  createBookmark,
+  extractBookmarkFromState,
+  suggestedBookmarkDeskSpot,
+  type Bookmark,
+} from '../book/bookmark'
 import type { BookMeta, ParsedBook } from '../book/types'
 import type { ReaderScene } from '../engine/scene'
 import { deskIdOf, endpaperIdOf, loadPrefs, savePrefs, screenAwakeMinutesOf, TILT_MAX, TILT_MIN, type DeskId, type EndpaperId, type ScreenAwakeMinutes } from '../settings'
@@ -107,6 +115,7 @@ interface ReaderState {
   loading: { progress: number; label: string } | null
   error: string | null
   annotations: Annotation[]
+  bookmark: Bookmark | null
   panel: Panel
   popover: Popover | null
   editingNote: { id: string; rect: { left: number; top: number; width: number; height: number } } | null
@@ -173,6 +182,12 @@ interface ReaderState {
   closeReadingStats(): void
   setScene(s: ReaderScene | null): void
   saveReadingProgress(): Promise<void>
+  placeBookmarkHere(): void
+  removeBookmark(): void
+  jumpToBookmark(): void
+  toggleBookmarkDesk(): void
+  toggleBookmarkQuick(): void
+  updateBookmarkFromScene(bookmark: Bookmark | null): void
   setTilt(rad: number, animate?: boolean): void
   setReaderFont(id: ReaderFontId): Promise<void>
   setQuoteFont(id: QuoteFontId): Promise<void>
@@ -386,6 +401,7 @@ export const useReader = create<ReaderState>((set, get) => ({
   loading: null,
   error: null,
   annotations: [],
+  bookmark: null,
   panel: 'none',
   popover: null,
   editingNote: null,
@@ -631,6 +647,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     set({
       current: null,
       annotations: [],
+      bookmark: null,
       open: false,
       loading: null,
       panel: 'none',
@@ -660,6 +677,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       authError: null,
       current: null,
       annotations: [],
+      bookmark: null,
       open: false,
       library: [],
       loading: pendingBookLoading(),
@@ -693,7 +711,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     const providers = await authApi.providers().catch(() => ({ email: true, google: false }))
     setStorageMode('local')
     // The book id stays in the address so the next sign-in can reopen it.
-    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, readingStatsOpen: false, readingStatsSummary: null, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null, pdfPasswordPrompt: null, pdfJumpHistory: [], pdfOcrOpen: false })
+    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, readingStatsOpen: false, readingStatsSummary: null, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, providers, current: null, annotations: [], bookmark: null, open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null, pdfPasswordPrompt: null, pdfJumpHistory: [], pdfOcrOpen: false })
   },
 
   async refreshOfflineBooks() {
@@ -1222,6 +1240,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       get().current?.pdfSession?.dispose()
       scene?.setAnnotations(annotations)
       scene?.setTextAtlasResults([], prepared.parsed.chapters)
+      scene?.setBookmark(null, true)
       // Choosing a book opens it, so the address can carry this book's existing id.
       scene?.loadBook({ ...prepared.loaded, id, turned, chapters: prepared.parsed.chapters }, true)
       set({
@@ -1233,6 +1252,7 @@ export const useReader = create<ReaderState>((set, get) => ({
           pdfPresentation: prepared.pdfSession ? { ...prepared.pdfSession.presentation } : undefined,
         },
         annotations,
+        bookmark: null,
         turned: scene?.turnedLeaves ?? turned,
         loading: null,
         leafCount: scene?.leafCount ?? 0,
@@ -1244,6 +1264,15 @@ export const useReader = create<ReaderState>((set, get) => ({
       })
       // Opening counts as reading, so a book that is never turned still leads the shelf.
       void get().saveReadingProgress().catch(() => undefined)
+      if (storage.getBookState) {
+        void storage.getBookState(id).then((state) => {
+          if (get().current?.meta.id !== id) return
+          const restored = extractBookmarkFromState(state)
+          if (!restored) return
+          set({ bookmark: restored })
+          get().scene?.setBookmark(restored, true)
+        }).catch(() => undefined)
+      }
       await get().refreshLibrary()
       // If a cloud PDF already has an OCR/canonical doc (online or offline cached), attach it in the background
       // so Original 3D scanned pages immediately gain DeepSeek OCR sourceBbox selection & annotation overlays.
@@ -1566,7 +1595,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     if (get().current?.meta.id === id) {
       get().current?.pdfSession?.dispose()
       get().scene?.clearBook()
-      set({ current: null, annotations: [], open: false, pdfJumpHistory: [] })
+      set({ current: null, annotations: [], bookmark: null, open: false, pdfJumpHistory: [] })
     }
     await get().refreshLibrary()
   },
@@ -1576,6 +1605,70 @@ export const useReader = create<ReaderState>((set, get) => ({
     set({ panel, popover: null })
   },
   setPopover: (popover) => set({ popover }),
+
+  placeBookmarkHere() {
+    const { current, scene, bookmark } = get()
+    if (!current || !scene) return
+    const anchor = scene.currentBookmarkAnchor(1)
+    if (!anchor) return
+    const next = createBookmark(anchor, {
+      designId: bookmark?.designId,
+      edge: bookmark?.edge ?? 'head',
+      edgePos: bookmark?.edgePos,
+      placement: 'tucked',
+    })
+    set({ bookmark: next })
+    scene.setBookmark(next, !bookmark)
+    void storage.putBookState?.(current.meta.id, { [BOOKMARK_STATE_KEY]: next }).catch(() => undefined)
+    get().say(t('已夹入书签'))
+  },
+
+  removeBookmark() {
+    const { current, scene, bookmark } = get()
+    if (!current || !bookmark) return
+    set({ bookmark: null })
+    scene?.setBookmark(null)
+    void storage.putBookState?.(current.meta.id, { [BOOKMARK_STATE_KEY]: null }).catch(() => undefined)
+    get().say(t('已取下书签'))
+  },
+
+  jumpToBookmark() {
+    const { scene, bookmark } = get()
+    if (!scene || !bookmark) return
+    const pageIdx = scene.bookmarkPageIndex(bookmark)
+    if (pageIdx === null) return
+    scene.goToLeaf(scene.pageToLeafTurned(pageIdx))
+  },
+
+  toggleBookmarkDesk() {
+    const { current, scene, bookmark } = get()
+    if (!current || !scene || !bookmark) return
+    const nextPlacement = bookmark.placement === 'desk' ? 'tucked' : 'desk'
+    const spot = suggestedBookmarkDeskSpot(1, 6.4, 0, bookmark.designId)
+    const next: Bookmark = nextPlacement === 'desk'
+      ? { ...bookmark, placement: 'desk', x: spot.x, y: spot.y, rot: spot.rot, updatedAt: Date.now() }
+      : { ...bookmark, placement: 'tucked', updatedAt: Date.now() }
+    set({ bookmark: next })
+    scene.setBookmark(next, false)
+    void storage.putBookState?.(current.meta.id, { [BOOKMARK_STATE_KEY]: next }).catch(() => undefined)
+  },
+
+  toggleBookmarkQuick() {
+    const { current, scene, bookmark } = get()
+    if (!current || !scene) return
+    if (!bookmark || !scene.isBookmarkOnCurrentSpread(bookmark)) {
+      get().placeBookmarkHere()
+      return
+    }
+    get().toggleBookmarkDesk()
+  },
+
+  updateBookmarkFromScene(next) {
+    const { current, bookmark } = get()
+    if (!current || bookmarkEquals(bookmark, next)) return
+    set({ bookmark: next })
+    void storage.putBookState?.(current.meta.id, { [BOOKMARK_STATE_KEY]: next }).catch(() => undefined)
+  },
 
   async mark(kind, color, withNote) {
     const { popover, current, scene } = get()

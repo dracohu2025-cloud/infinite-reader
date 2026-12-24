@@ -422,6 +422,10 @@ export class BookModel {
     return this.psiHeld
   }
 
+  isLeafFlying(k: number) {
+    return this.flyers.some((f) => f.k === k)
+  }
+
   /** a cover drag that was never completed: settle on the nearest rest angle instead of hovering half-open */
   abortCoverDrag() {
     if (!this.psiHeld) return

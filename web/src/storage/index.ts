@@ -45,6 +45,8 @@ export const storage: StorageAdapter = {
     }
   },
   deleteAnnotation: (id, b) => (b && isLocalBookId(b) ? local : active()).deleteAnnotation(id, b),
+  getBookState: (id) => (isLocalBookId(id) ? local : active()).getBookState?.(id) ?? Promise.resolve(null),
+  putBookState: (id, patch) => (isLocalBookId(id) ? local : active()).putBookState?.(id, patch) ?? Promise.resolve(),
 }
 
 function active(): StorageAdapter {

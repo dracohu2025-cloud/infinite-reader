@@ -291,6 +291,8 @@ export class ApiAdapter implements StorageAdapter {
   private chains = new Map<string, Promise<void>>()
   private progressTimer = 0
   private progressPatch: { id: string; leaf?: number; percent?: number; updatedAt: number } | null = null
+  private stateTimers = new Map<string, number>()
+  private statePending = new Map<string, Record<string, unknown>>()
   private userId: string | null = null
   private readonly offlineCache: CloudOfflineCache
 
@@ -564,6 +566,13 @@ export class ApiAdapter implements StorageAdapter {
       window.clearTimeout(this.progressTimer)
       this.progressPatch = null
     }
+    const stateTimer = this.stateTimers.get(id)
+    if (stateTimer !== undefined) {
+      window.clearTimeout(stateTimer)
+      this.stateTimers.delete(id)
+    }
+    this.statePending.delete(id)
+    this.removeLocalBookState(id)
     if (this.userId) {
       await this.offlineCache.deleteBook(this.userId, id).catch(() => undefined)
     }
@@ -685,9 +694,86 @@ export class ApiAdapter implements StorageAdapter {
     window.clearTimeout(this.progressTimer)
     await Promise.all([
       this.flushProgress(),
+      ...[...this.statePending.keys()].map((id) => this.flushBookState(id)),
       ...[...this.pending.keys()].map((id) => this.flushOne(id)),
       ...[...this.chains.values()].map((p) => p.catch(() => undefined)),
     ])
+  }
+
+  private stateStorageKey(bookId: string): string {
+    return `ir:book-state:${this.userId ?? 'anon'}:${bookId}`
+  }
+
+  private readLocalBookState(bookId: string): Record<string, unknown> | null {
+    try {
+      const raw = JSON.parse(localStorage.getItem(this.stateStorageKey(bookId)) ?? 'null')
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null
+    } catch {
+      return null
+    }
+  }
+
+  private writeLocalBookState(bookId: string, state: Record<string, unknown>) {
+    try {
+      localStorage.setItem(this.stateStorageKey(bookId), JSON.stringify(state))
+    } catch {
+      /* quota or private mode */
+    }
+  }
+
+  private removeLocalBookState(bookId: string) {
+    try {
+      localStorage.removeItem(this.stateStorageKey(bookId))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async getBookState(bookId: string): Promise<Record<string, unknown> | null> {
+    const localState = this.readLocalBookState(bookId)
+    if (this.statePending.has(bookId) || !isBrowserOnline()) return localState
+    try {
+      const res = await api<{ book: { state: unknown } }>(`/books/${enc(bookId)}`)
+      if (this.statePending.has(bookId)) return this.readLocalBookState(bookId)
+      const remote = res.book?.state && typeof res.book.state === 'object' && !Array.isArray(res.book.state)
+        ? res.book.state as Record<string, unknown>
+        : null
+      if (remote) {
+        this.writeLocalBookState(bookId, remote)
+        return { ...remote }
+      }
+      return localState
+    } catch {
+      return localState
+    }
+  }
+
+  async putBookState(bookId: string, patch: Record<string, unknown>): Promise<void> {
+    const merged = { ...(this.readLocalBookState(bookId) ?? {}), ...(this.statePending.get(bookId) ?? {}), ...patch }
+    this.writeLocalBookState(bookId, merged)
+    this.statePending.set(bookId, merged)
+    const prevTimer = this.stateTimers.get(bookId)
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer)
+    this.stateTimers.set(bookId, window.setTimeout(() => {
+      void this.flushBookState(bookId)
+    }, FLUSH_MS))
+  }
+
+  private async flushBookState(bookId: string): Promise<void> {
+    const timer = this.stateTimers.get(bookId)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      this.stateTimers.delete(bookId)
+    }
+    const payload = this.statePending.get(bookId)
+    if (!payload) return
+    this.statePending.delete(bookId)
+    if (!isBrowserOnline()) return
+    try {
+      await api(`/books/${enc(bookId)}/state`, { method: 'PUT', body: jsonBody(payload) })
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) this.report(error)
+    }
   }
 
   /** Done and manual retry flush only this note, including an interrupted earlier request. */

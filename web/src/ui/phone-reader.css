@@ -209,3 +209,40 @@
 .app[data-phone-reading] .pop .seg button.on { background: #516d5920; }
 .app[data-phone-reading] .pop .sw { width: 26px; height: 26px; }
 @media (prefers-reduced-motion: reduce) { .phone-top, .phone-bottom, .app[data-phone-reading] .agent-launcher { transition: none; } }
+.phone-bookmark-layer { position: fixed; inset: 0; pointer-events: none; z-index: 18; }
+.phone-bookmark-peek {
+  position: absolute; top: -54px; right: max(28px, calc(env(safe-area-inset-right) + 20px));
+  width: 48px; height: 92px; padding: 0; border-radius: 4px; overflow: hidden;
+  pointer-events: auto; background: #c8cfc0;
+  box-shadow: 0 4px 14px rgba(32, 22, 12, 0.26), inset 0 0 0 1px rgba(86, 68, 44, 0.28);
+  transition: transform 200ms var(--ease), box-shadow 200ms ease;
+}
+.phone-bookmark-peek.is-current { top: -44px; }
+.phone-bookmark-peek:active { transform: translateY(8px); }
+.phone-bookmark-peek img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.phone-bookmark-backdrop {
+  position: fixed; inset: 0; background: rgba(16, 12, 9, 0.56); backdrop-filter: blur(8px);
+  display: grid; place-items: center; padding: 24px; pointer-events: auto; z-index: 50;
+}
+.phone-bookmark-sheet {
+  position: relative; width: min(300px, calc(100vw - 40px)); padding: 22px 18px 18px;
+  border-radius: 18px; background: #f4efe4; color: #2b231b;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.38); display: flex; flex-direction: column; align-items: center; gap: 14px;
+}
+.phone-bookmark-close { position: absolute; top: 10px; right: 10px; color: #5b4c3d; }
+.phone-bookmark-card {
+  width: 152px; aspect-ratio: 480 / 922; border-radius: 6px; overflow: hidden;
+  box-shadow: 0 10px 26px rgba(38, 25, 12, 0.26), 0 0 0 1px rgba(86, 68, 44, 0.24);
+}
+.phone-bookmark-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.phone-bookmark-meta { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.phone-bookmark-meta strong { font-size: 15px; font-weight: 600; }
+.phone-bookmark-meta span { font-size: 12px; font-style: italic; color: #6e5c4a; }
+.phone-bookmark-actions { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.phone-bookmark-actions button {
+  width: 100%; padding: 10px 14px; border-radius: 10px; font-size: 14px;
+  background: rgba(43, 35, 27, 0.08); color: #2b231b;
+}
+.phone-bookmark-actions button.primary { background: #3b3026; color: #f6f1e7; }
+.phone-bookmark-actions button.danger { color: #b14a3a; background: rgba(177, 74, 58, 0.1); }
+@media (prefers-reduced-motion: reduce) { .phone-bookmark-peek { transition: none; } }

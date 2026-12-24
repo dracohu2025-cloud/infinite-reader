@@ -1,0 +1,337 @@
+export type BookmarkDesignId = 'crimson-sunbird'
+export type BookmarkPlacement = 'tucked' | 'desk'
+export type BookmarkEdge = 'head' | 'fore'
+
+export interface BookmarkDesign {
+  id: BookmarkDesignId
+  latinName: string
+  zhName: string
+  enName: string
+  /** World-space dimensions relative to BOOK (W=6.4, H=9.2). Matches 520×1118 crop. */
+  width: number
+  height: number
+  thickness: number
+  /** Length extending beyond the head (top) edge when tucked. */
+  peekHead: number
+  /** Length extending beyond the fore (outer) edge when tucked. */
+  peekFore: number
+  /** Extra outward slide distance on hover while tucked. */
+  hoverSlide: number
+}
+
+export const BOOKMARK_DESIGNS: Readonly<Record<BookmarkDesignId, BookmarkDesign>> = {
+  'crimson-sunbird': {
+    id: 'crimson-sunbird',
+    latinName: 'Aethopyga siparaja',
+    zhName: '黄腰太阳鸟',
+    enName: 'Crimson Sunbird',
+    width: 2.08,
+    height: 4.0,
+    thickness: 0.024,
+    peekHead: 1.48,
+    peekFore: 1.15,
+    hoverSlide: 0.68,
+  },
+}
+
+export const DEFAULT_BOOKMARK_DESIGN: BookmarkDesignId = 'crimson-sunbird'
+export const BOOKMARK_STATE_KEY = 'bookmark'
+
+export interface Bookmark {
+  designId: BookmarkDesignId
+  /** Stable logical content anchor (chapter index + character offset). */
+  chapter: number
+  start: number
+  /** Optional 1-based physical PDF page anchor for fixed-layout Original PDFs. */
+  pdfPage?: number
+  /** Whether tucked into the book edge (non-obstructing) or pulled out onto the page/desk. */
+  placement: BookmarkPlacement
+  /** Edge used when tucked ('head' = top edge, 'fore' = outer edge). */
+  edge: BookmarkEdge
+  /** Normalized position [0..1] along the tucked edge (0 = spine/top, 1 = outer/bottom). */
+  edgePos: number
+  /** World-space x, y, and subtle resting angle when pulled out (`placement === 'desk'`). */
+  x: number
+  y: number
+  rot: number
+  updatedAt: number
+}
+
+export interface BookmarkBookGeometry {
+  W: number
+  H: number
+  tb: number
+  t: number
+  N: number
+  nL: number
+  zh: number
+  psi: number
+  groupX: number
+  singlePage?: boolean
+  desktopSingleSheet?: boolean
+  profile?: (h: number, ax: number) => number
+}
+
+export interface BookmarkWorldPose {
+  x: number
+  y: number
+  z: number
+  rotZ: number
+  rotY: number
+  /** Whether the bookmark rides inside the resting stack (under upper leaves) vs flat in the open. */
+  tucked: boolean
+  /** Physical side (-1 = left stack, 1 = right stack). */
+  side: 1 | -1
+}
+
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+
+export function clampEdgePos(edge: BookmarkEdge, pos: number): number {
+  if (!Number.isFinite(pos)) return edge === 'head' ? 0.66 : 0.24
+  return edge === 'head' ? clamp(pos, 0.24, 0.82) : clamp(pos, 0.16, 0.84)
+}
+
+export function createBookmark(anchor: { chapter: number; start: number; pdfPage?: number }, opts?: Partial<Pick<Bookmark, 'edge' | 'edgePos' | 'placement' | 'x' | 'y' | 'rot' | 'designId'>>): Bookmark {
+  const edge = opts?.edge === 'fore' ? 'fore' : 'head'
+  return {
+    designId: opts?.designId && opts.designId in BOOKMARK_DESIGNS ? opts.designId : DEFAULT_BOOKMARK_DESIGN,
+    chapter: Math.max(0, Math.trunc(anchor.chapter)),
+    start: Math.max(0, Math.trunc(anchor.start)),
+    ...(typeof anchor.pdfPage === 'number' && Number.isInteger(anchor.pdfPage) && anchor.pdfPage >= 1 ? { pdfPage: anchor.pdfPage } : {}),
+    placement: opts?.placement === 'desk' ? 'desk' : 'tucked',
+    edge,
+    edgePos: clampEdgePos(edge, opts?.edgePos ?? (edge === 'head' ? 0.66 : 0.24)),
+    x: Number.isFinite(opts?.x) ? opts!.x! : 8.15,
+    y: Number.isFinite(opts?.y) ? opts!.y! : 0.2,
+    rot: Number.isFinite(opts?.rot) ? clamp(opts!.rot!, -Math.PI, Math.PI) : -0.06,
+    updatedAt: Date.now(),
+  }
+}
+
+export function normalizeBookmark(raw: unknown): Bookmark | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.chapter !== 'number' || !Number.isInteger(r.chapter) || r.chapter < 0) return null
+  if (typeof r.start !== 'number' || !Number.isInteger(r.start) || r.start < 0) return null
+  const designId: BookmarkDesignId = typeof r.designId === 'string' && r.designId in BOOKMARK_DESIGNS
+    ? r.designId as BookmarkDesignId
+    : DEFAULT_BOOKMARK_DESIGN
+  const edge: BookmarkEdge = r.edge === 'fore' ? 'fore' : 'head'
+  const placement: BookmarkPlacement = r.placement === 'desk' ? 'desk' : 'tucked'
+  const pdfPage = typeof r.pdfPage === 'number' && Number.isInteger(r.pdfPage) && r.pdfPage >= 1 ? r.pdfPage : undefined
+  return {
+    designId,
+    chapter: r.chapter,
+    start: r.start,
+    ...(pdfPage !== undefined ? { pdfPage } : {}),
+    placement,
+    edge,
+    edgePos: clampEdgePos(edge, typeof r.edgePos === 'number' ? r.edgePos : edge === 'head' ? 0.66 : 0.24),
+    x: typeof r.x === 'number' && Number.isFinite(r.x) ? r.x : 8.15,
+    y: typeof r.y === 'number' && Number.isFinite(r.y) ? r.y : 0.2,
+    rot: typeof r.rot === 'number' && Number.isFinite(r.rot) ? clamp(r.rot, -Math.PI, Math.PI) : -0.06,
+    updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : Date.now(),
+  }
+}
+
+export function extractBookmarkFromState(state: Record<string, unknown> | null | undefined): Bookmark | null {
+  if (!state || typeof state !== 'object') return null
+  return normalizeBookmark(state[BOOKMARK_STATE_KEY])
+}
+
+export function bookmarkEquals(a: Bookmark | null, b: Bookmark | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.designId === b.designId
+    && a.chapter === b.chapter
+    && a.start === b.start
+    && a.pdfPage === b.pdfPage
+    && a.placement === b.placement
+    && a.edge === b.edge
+    && Math.abs(a.edgePos - b.edgePos) < 1e-4
+    && Math.abs(a.x - b.x) < 1e-3
+    && Math.abs(a.y - b.y) < 1e-3
+    && Math.abs(a.rot - b.rot) < 1e-4
+}
+
+/** Map a logical page index to its physical leaf index and resting side when open. */
+export function bookmarkLeafForPage(
+  pageIndex: number,
+  leafCount: number,
+  options: { singleSheet?: boolean; rtl?: boolean; settledTurned?: number } = {},
+): { leaf: number; side: 1 | -1 } {
+  const maxLeaf = Math.max(0, leafCount - 1)
+  const clampedPage = Math.max(0, Math.trunc(pageIndex))
+  if (options.singleSheet) {
+    return { leaf: clamp(clampedPage, 0, maxLeaf), side: 1 }
+  }
+  const logicalMaxPage = Math.max(0, leafCount * 2 - 1)
+  const logicalPage = clamp(clampedPage, 0, logicalMaxPage)
+  const physicalPage = options.rtl ? logicalMaxPage - logicalPage : logicalPage
+  const leaf = clamp(Math.floor(physicalPage / 2), 0, maxLeaf)
+  if (typeof options.settledTurned === 'number') {
+    return { leaf, side: leaf < options.settledTurned ? -1 : 1 }
+  }
+  return { leaf, side: physicalPage % 2 === 1 ? -1 : 1 }
+}
+
+/**
+ * Determine a resting desk spot beside the book spread so a single click or pull-out
+ * always places the bird card clearly off the printed text.
+ */
+export function suggestedBookmarkDeskSpot(side: 1 | -1, bookW: number, bookGroupX = 0, designId: BookmarkDesignId = DEFAULT_BOOKMARK_DESIGN): { x: number; y: number; rot: number } {
+  const d = BOOKMARK_DESIGNS[designId]
+  return {
+    x: bookGroupX + side * (bookW + d.width * 0.98),
+    y: 0.15,
+    rot: side === 1 ? -0.065 : 0.065,
+  }
+}
+
+/**
+ * Decide whether a dropped bookmark snaps back tucked into the head/fore edge of the open book
+ * or rests flat wherever the user released it (desk or page margin).
+ */
+export function resolveBookmarkDrop(
+  worldX: number,
+  worldY: number,
+  geom: Pick<BookmarkBookGeometry, 'W' | 'H' | 'groupX' | 'desktopSingleSheet'>,
+  isOpen: boolean,
+  designId: BookmarkDesignId = DEFAULT_BOOKMARK_DESIGN,
+): { placement: 'tucked'; edge: BookmarkEdge; edgePos: number; side: 1 | -1 } | { placement: 'desk'; x: number; y: number } {
+  if (!isOpen) return { placement: 'desk', x: worldX, y: worldY }
+  void designId
+  const bx = worldX - geom.groupX
+  const halfH = geom.H / 2
+  const side: 1 | -1 = geom.desktopSingleSheet ? 1 : (bx >= 0 ? 1 : -1)
+  const ax = geom.desktopSingleSheet ? bx + geom.W * 0.5 : Math.abs(bx)
+  const nearHead = worldY >= halfH - 0.75 && worldY <= halfH + 1.15 && ax >= 0.45 && ax <= geom.W + 0.35
+  if (nearHead) {
+    return {
+      placement: 'tucked',
+      edge: 'head',
+      edgePos: clampEdgePos('head', ax / geom.W),
+      side,
+    }
+  }
+  const nearFore = ax >= geom.W - 0.65 && ax <= geom.W + 0.85 && Math.abs(worldY) <= halfH + 0.25
+  if (nearFore) {
+    return {
+      placement: 'tucked',
+      edge: 'fore',
+      edgePos: clampEdgePos('fore', (halfH - worldY) / geom.H),
+      side,
+    }
+  }
+  return { placement: 'desk', x: worldX, y: worldY }
+}
+
+/**
+ * Compute the 3D world pose of a tucked bookmark tucked under its owning leaf,
+ * smoothly following the left cover/stack hinge during opening and closing.
+ */
+export function bookmarkTuckedWorldPose(
+  bookmark: Bookmark,
+  leaf: number,
+  geom: BookmarkBookGeometry,
+  hoverAmount = 0,
+): BookmarkWorldPose {
+  const d = BOOKMARK_DESIGNS[bookmark.designId]
+  const maxLeaf = Math.max(0, geom.N - 1)
+  const k = clamp(leaf, 0, maxLeaf)
+  const onLeft = !geom.singlePage && k < geom.nL
+  const side: 1 | -1 = onLeft ? -1 : 1
+  const halfH = geom.H / 2
+  const slide = clamp(hoverAmount, 0, 1) * d.hoverSlide
+  const baseHalf = d.height / 2
+  const zFn = geom.profile ?? ((h: number) => h)
+  const halfThickness = d.thickness * 0.5
+
+  // Local coordinates relative to right stack (onLeft=false) or leftContent (onLeft=true).
+  let lx: number
+  let ly: number
+  let localRotZ: number
+  let ax: number
+  if (bookmark.edge === 'fore') {
+    const pos = clampEdgePos('fore', bookmark.edgePos)
+    const protrusion = d.peekFore + slide
+    ax = Math.max(0, geom.W + protrusion - baseHalf)
+    lx = side * ax
+    ly = halfH - pos * geom.H
+    localRotZ = side === 1 ? -Math.PI / 2 : Math.PI / 2
+  } else {
+    const pos = clampEdgePos('head', bookmark.edgePos)
+    const protrusion = d.peekHead + slide
+    ax = pos * geom.W
+    lx = side * ax
+    ly = halfH + protrusion - baseHalf
+    localRotZ = 0
+  }
+
+  // Tuck slightly beneath the owning leaf's outer surface so the lower body disappears
+  // cleanly inside the page stack with zero text obstruction.
+  const rawHeight = onLeft
+    ? geom.tb + geom.t * (k + 1)
+    : geom.tb + geom.t * (geom.N - k)
+  const surfaceZ = zFn(rawHeight, ax)
+  // Keep ample clearance below the covering leaf mesh so its beveled edge never z-fights through paper.
+  const clearance = 0.028
+  const minZ = geom.tb + halfThickness + 0.002
+  const maxZ = geom.tb + geom.t * geom.N - halfThickness - 0.024
+  const lz = clamp(surfaceZ - halfThickness - clearance, minZ, Math.max(minZ, maxZ))
+
+  if (!onLeft) {
+    return {
+      x: geom.groupX + lx,
+      y: ly,
+      z: lz,
+      rotZ: localRotZ,
+      rotY: 0,
+      tucked: true,
+      side: 1,
+    }
+  }
+
+  // Left stack is mounted on leftContent (shifted by -zh) inside leftPivot (shifted by +zh, rotated by theta=pi-psi).
+  const theta = Math.PI - geom.psi
+  const relZ = lz - geom.zh
+  const cos = Math.cos(theta)
+  const sin = Math.sin(theta)
+  return {
+    x: geom.groupX + lx * cos + relZ * sin,
+    y: ly,
+    z: geom.zh - lx * sin + relZ * cos,
+    rotZ: localRotZ,
+    rotY: theta,
+    tucked: true,
+    side: -1,
+  }
+}
+
+/** Smooth desk elevation above either the wooden table or the open/closed book stack. */
+export function bookmarkDeskZ(
+  worldX: number,
+  worldY: number,
+  geom: Pick<BookmarkBookGeometry, 'W' | 'H' | 'tb' | 't' | 'N' | 'nL' | 'groupX' | 'psi' | 'profile'>,
+  designId: BookmarkDesignId = DEFAULT_BOOKMARK_DESIGN,
+): number {
+  const d = BOOKMARK_DESIGNS[designId]
+  const halfCard = d.height * 0.5
+  const halfW = d.width * 0.5
+  const zFn = geom.profile ?? ((h: number) => h)
+  const isClosed = geom.psi < Math.PI * 0.45
+  const bx = worldX - geom.groupX
+  if (isClosed) {
+    const overClosed = bx >= -halfCard * 0.45 && bx <= geom.W + halfCard * 0.5 && Math.abs(worldY) <= geom.H / 2 + halfCard * 0.5
+    if (overClosed) return geom.tb * 2 + geom.t * geom.N + d.thickness * 0.5 + 0.024
+    return d.thickness * 0.5 + 0.014
+  }
+  const overBook = Math.abs(bx) < geom.W + halfW * 0.7 && Math.abs(worldY) < geom.H / 2 + halfW * 0.7
+  if (overBook) {
+    const side: 1 | -1 = bx >= 0 ? 1 : -1
+    const count = side === 1 ? geom.N - geom.nL : geom.nL
+    const ax = clamp(Math.abs(bx), 0, geom.W)
+    return zFn(geom.tb + geom.t * count, ax) + d.thickness * 0.5 + 0.022
+  }
+  return d.thickness * 0.5 + 0.014
+}

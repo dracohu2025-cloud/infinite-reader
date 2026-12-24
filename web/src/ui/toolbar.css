@@ -62,3 +62,21 @@
   .reader-dock[data-expanded] .dock, .dock-indicator-pill, .dock-indicator-pill > span { transition: none; }
   .reader-dock .tilt-pop { animation: none; }
 }
+.reader-dock .bookmark-wrap { position: relative; display: inline-flex; }
+.reader-dock .bookmark-wrap > .ib.bookmark-active { color: #d9a066; }
+.reader-dock .bookmark-pop { width: 224px; right: 0; bottom: calc(100% + 12px); }
+.reader-dock .bookmark-pop-head { display: flex; flex-direction: column; gap: 2px; padding: 2px 4px 10px; border-bottom: 1px solid var(--hair); margin-bottom: 8px; }
+.reader-dock .bookmark-pop-head strong { font-size: 13px; font-weight: 500; color: var(--ink); }
+.reader-dock .bookmark-pop-head span { font-size: 11px; font-style: italic; color: var(--muted); }
+.reader-dock .bookmark-pop-actions { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.reader-dock .bookmark-action {
+  width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--ink);
+  background: transparent; transition: background 140ms ease;
+}
+.reader-dock .bookmark-action:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.reader-dock .bookmark-action.danger { color: #c96859; }
+.reader-dock .bookmark-action.danger:hover { background: rgba(201, 104, 89, 0.14); }
+@media (max-width: 540px) {
+  .reader-dock .bookmark-wrap { position: static; }
+  .reader-dock .bookmark-pop { right: 0; max-width: 100%; }
+}

@@ -21,6 +21,18 @@ import { isPhoneBrowser, phoneLayout } from '../book/phoneLayout'
 import { PhoneGestures } from './phoneGestures'
 import { rangeRects, contentOrigin } from '../book/pageRender'
 import { BOOK, BookModel } from './book'
+import { BookmarkObject } from './bookmark'
+import {
+  BOOKMARK_DESIGNS,
+  bookmarkDeskZ,
+  bookmarkLeafForPage,
+  bookmarkTuckedWorldPose,
+  clampEdgePos,
+  resolveBookmarkDrop,
+  suggestedBookmarkDeskSpot,
+  type Bookmark,
+  type BookmarkBookGeometry,
+} from '../book/bookmark'
 import type { CoverSet } from './cover'
 import { createDesk } from './desk'
 import { NOTE_SIZE, NOTE_REST_CURL, NOTE_CURL_HEIGHT, TAB_H, TAB_W, NoteObject, type Pose } from './notes'
@@ -73,6 +85,9 @@ export interface SceneHooks {
   onNoteTagClick?(tag: string, anchor: HTMLButtonElement): void
   onNoteClick(id: string, rect: DOMRect): void
   onNoteMoved(id: string, x: number, y: number, rot: number): void
+  onBookmarkChange?(bookmark: Bookmark | null): void
+  onBookmarkJump?(): void
+  onToggleBookmark?(): void
   onBlankDeskClick(): void
   onOpenChange(open: boolean): void
   onZoom(zoom: number): void
@@ -88,7 +103,7 @@ const TILT_PER_PX = (TILT_MAX - TILT_MIN) / 330
 const DRAG_START_PX = 4
 
 interface DragState {
-  kind: 'pan' | 'page' | 'cover' | 'note' | 'note-tab' | 'pinch' | 'tilt'
+  kind: 'pan' | 'page' | 'cover' | 'note' | 'note-tab' | 'bookmark' | 'pinch' | 'tilt'
   id: number
   startX: number
   startY: number
@@ -149,6 +164,9 @@ export class ReaderScene {
   private noteHandles: NoteHandleLayer | null = null
   private interactionSuspended = false
   private notes = new Map<string, NoteObject>()
+  private bookmark: Bookmark | null = null
+  private bookmarkObj: BookmarkObject | null = null
+  private bookmarkHover = false
   private editingNoteId: string | null = null
   private rawAnnotations: Annotation[] = []
   private annotations: Annotation[] = []
@@ -502,6 +520,12 @@ export class ReaderScene {
       n.dispose()
     }
     this.notes.clear()
+    if (this.bookmarkObj) {
+      this.scene.remove(this.bookmarkObj.group, this.bookmarkObj.shadow)
+      this.bookmarkObj.dispose()
+      this.bookmarkObj = null
+    }
+    this.bookmarkHover = false
     this.text?.dispose()
     this.text = null
     this.tex?.dispose()
@@ -648,6 +672,7 @@ export class ReaderScene {
     this.tex.prefetchAround(singleSheet ? logicalTurned / 2 : logicalTurned)
     this.book.update(0)
     this.syncNotes(true)
+    this.syncBookmark(true)
     this.computeFit()
     this.frameBook(false)
     this.needsRender = true
@@ -884,6 +909,160 @@ export class ReaderScene {
   setSelectedTextPlace(id: string | null) {
     this.selectedTextPlaceId = id
     this.text?.setSelectedPlace(id)
+  }
+
+  setBookmark(bookmark: Bookmark | null, instant = false) {
+    this.bookmark = bookmark ? { ...bookmark } : null
+    if (!this.bookmark && this.bookmarkObj) {
+      this.bookmarkObj.setVisible(false)
+      this.bookmarkHover = false
+    }
+    this.syncBookmark(instant)
+    this.needsRender = true
+  }
+
+  getBookmark(): Bookmark | null {
+    return this.bookmark ? { ...this.bookmark } : null
+  }
+
+  /** Logical page index corresponding to the bookmark's stable content anchor. */
+  bookmarkPageIndex(bookmark: Bookmark | null = this.bookmark): number | null {
+    const pag = this.loaded?.pag
+    if (!bookmark || !pag) return null
+    if (pag.fixedLayout && typeof bookmark.pdfPage === 'number') {
+      const idx = pag.pages.findIndex((p) => !p.special && p.pdfSpec?.pdfPage === bookmark.pdfPage)
+      if (idx >= 0) return idx
+    }
+    return pag.pageForOffset(bookmark.chapter, bookmark.start)
+  }
+
+  /** Stable anchor for the visible page on the requested side (defaults to the right/active page). */
+  currentBookmarkAnchor(preferredSide?: 1 | -1): { chapter: number; start: number; pdfPage?: number } | null {
+    const pag = this.loaded?.pag
+    if (!pag) return null
+    const vis = this.visiblePages
+    const left = vis.left >= 0 ? pag.pages[vis.left] : undefined
+    const right = vis.right >= 0 ? pag.pages[vis.right] : undefined
+    const page = preferredSide === -1
+      ? (left ?? right)
+      : (right ?? left)
+    if (!page) return null
+    const pdfPage = page.pdfSpec?.pdfPage
+    return {
+      chapter: Math.max(0, page.chapter),
+      start: Math.max(0, page.start),
+      ...(typeof pdfPage === 'number' && pdfPage >= 1 ? { pdfPage } : {}),
+    }
+  }
+
+  /** Whether the bookmark's physical leaf is currently visible on the open spread. */
+  isBookmarkOnCurrentSpread(bookmark: Bookmark | null = this.bookmark): boolean {
+    const b = this.book
+    if (!b?.fullyOpen || !bookmark) return false
+    const pageIdx = this.bookmarkPageIndex(bookmark)
+    if (pageIdx === null) return false
+    const vis = this.visiblePages
+    const target = bookmarkLeafForPage(pageIdx, b.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: b.settledTurned })
+    const leftLeaf = vis.left >= 0 ? bookmarkLeafForPage(vis.left, b.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: b.settledTurned }).leaf : -1
+    const rightLeaf = vis.right >= 0 ? bookmarkLeafForPage(vis.right, b.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: b.settledTurned }).leaf : -1
+    return target.leaf === leftLeaf || target.leaf === rightLeaf
+  }
+
+  private bookmarkGeom(): BookmarkBookGeometry | null {
+    const b = this.book
+    if (!b) return null
+    return {
+      W: b.W,
+      H: b.H,
+      tb: b.tb,
+      t: b.t,
+      N: b.N,
+      nL: b.settledTurned,
+      zh: b.zh,
+      psi: b.psi,
+      groupX: b.group.position.x,
+      singlePage: b.singlePage,
+      desktopSingleSheet: b.desktopSingleSheet,
+      profile: (h, ax) => b.profile(h, ax),
+    }
+  }
+
+  private ensureBookmarkObject(): BookmarkObject | null {
+    if (this.phone || !this.bookmark) return null
+    if (this.bookmarkObj && this.bookmarkObj.designId !== this.bookmark.designId) {
+      this.scene.remove(this.bookmarkObj.group, this.bookmarkObj.shadow)
+      this.bookmarkObj.dispose()
+      this.bookmarkObj = null
+    }
+    if (!this.bookmarkObj) {
+      this.bookmarkObj = new BookmarkObject(this.bookmark.designId, () => {
+        this.needsRender = true
+      })
+      this.scene.add(this.bookmarkObj.group, this.bookmarkObj.shadow)
+    }
+    return this.bookmarkObj
+  }
+
+  private syncBookmark(instant = false) {
+    if (this.phone || !this.book || !this.loaded || !this.bookmark) {
+      if (this.bookmarkObj) this.bookmarkObj.setVisible(false)
+      return
+    }
+    if (this.drag?.kind === 'bookmark') return
+    const obj = this.ensureBookmarkObject()
+    if (!obj) return
+    const geom = this.bookmarkGeom()!
+    const pageIdx = this.bookmarkPageIndex(this.bookmark)
+    if (pageIdx === null) {
+      obj.setVisible(false)
+      return
+    }
+    const { leaf } = bookmarkLeafForPage(pageIdx, geom.N, {
+      singleSheet: this.isSingleSheet,
+      rtl: this.isRtl,
+      settledTurned: geom.nL,
+    })
+    if (this.bookmark.placement === 'desk') {
+      obj.hoverTarget = 0
+      obj.liftTarget = 0
+      obj.setVisible(true)
+      const z = bookmarkDeskZ(this.bookmark.x, this.bookmark.y, geom, this.bookmark.designId)
+      obj.setTarget({ x: this.bookmark.x, y: this.bookmark.y, z, rotZ: this.bookmark.rot, rotY: 0, tucked: false }, instant)
+      return
+    }
+    // Hide briefly while its owning leaf is flying between stacks so it never clips through the arc.
+    if (this.book.isLeafFlying(leaf)) {
+      obj.setVisible(false)
+      return
+    }
+    obj.hoverTarget = this.bookmarkHover && this.book.fullyOpen ? 1 : 0
+    obj.liftTarget = 0
+    const design = BOOKMARK_DESIGNS[this.bookmark.designId]
+    const peek = (this.bookmark.edge === 'fore' ? design.peekFore : design.peekHead) + obj.hover * design.hoverSlide
+    const clipLocalY = design.height * 0.5 - peek - 0.02
+    const pose = bookmarkTuckedWorldPose(this.bookmark, leaf, geom, obj.hover)
+    obj.setVisible(true)
+    obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY }, instant)
+  }
+
+  private pickBookmark(clientX: number, clientY: number): BookmarkObject | null {
+    if (this.phone || !this.book || !this.bookmark || !this.bookmarkObj?.group.visible || this.interactionSuspended) return null
+    const r = this.el.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1)
+    this.raycaster.setFromCamera(ndc, this.camera)
+    this.bookmarkObj.group.updateWorldMatrix(true, true)
+    const hits = this.raycaster.intersectObject(this.bookmarkObj.mesh, false)
+    if (!hits.length) return null
+    // Only admit clicks on the exposed portion; portions tucked beneath book pages or covers stay unclickable.
+    const meshes: THREE.Mesh[] = []
+    this.book.group.traverseVisible((object) => {
+      if (!(object instanceof THREE.Mesh)) return
+      if (!object.frustumCulled) object.geometry.computeBoundingSphere()
+      meshes.push(object)
+    })
+    const bookHit = this.raycaster.intersectObjects(meshes, false)[0]
+    if (bookHit && bookHit.distance < hits[0].distance - 0.002) return null
+    return this.bookmarkObj
   }
 
   private refreshPlaceMarks() {
@@ -1393,11 +1572,12 @@ export class ReaderScene {
     const handle = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('.note-drag-handle') : null
     if (this.isUiTarget(e.target) && !handle) return
     if (this.isTiltPress(e)) return
-    const note = e.button === 0 ? (handle ? this.notes.get(handle.dataset.noteId!) : this.pickNote(e.clientX, e.clientY)) : null
+    const bookmarkHit = e.button === 0 && !handle ? this.pickBookmark(e.clientX, e.clientY) : null
+    const note = e.button === 0 && !bookmarkHit ? (handle ? this.notes.get(handle.dataset.noteId!) : this.pickNote(e.clientX, e.clientY)) : null
     if (handle && (!note?.mesh.visible || note.state !== 'free' || !this.book?.fullyOpen || this.book.busy)) return
     // An uncovered word still belongs to native text selection, never to the desk's pan gesture.
-    if (e.target !== this.canvas && !handle && (!this.isDeskTarget(e.target) || !note)) return
-    if (note) {
+    if (e.target !== this.canvas && !handle && (!this.isDeskTarget(e.target) || (!note && !bookmarkHit))) return
+    if (note || bookmarkHit) {
       e.preventDefault()
       e.stopPropagation()
       this.clearPageHint()
@@ -1418,8 +1598,8 @@ export class ReaderScene {
       /* synthetic or already-released pointer */
     }
     if (this.pointers.size === 2) {
-      // A second finger takes ownership without leaving the first note lifted or held.
-      if (this.drag?.kind === 'note') this.finishDrag(this.drag.lastX, this.drag.lastY)
+      // A second finger takes ownership without leaving the first note or bookmark lifted or held.
+      if (this.drag?.kind === 'note' || this.drag?.kind === 'bookmark') this.finishDrag(this.drag.lastX, this.drag.lastY)
       const [a, b] = [...this.pointers.values()]
       this.pinch = {
         dist: Math.hypot(a.x - b.x, a.y - b.y),
@@ -1458,6 +1638,22 @@ export class ReaderScene {
       const r = this.el.getBoundingClientRect()
       this.panAnchor = this.unproject(e.clientX - r.left, e.clientY - r.top, 0)
       this.panVel = { x: 0, y: 0, t: now }
+    }
+
+    // physical bird bookmark?
+    if (bookmarkHit && this.bookmark) {
+      const p = this.localPoint(e.clientX, e.clientY, Math.max(0.08, bookmarkHit.pose.z))
+      base.kind = 'bookmark'
+      base.grabDX = bookmarkHit.pose.x - p.wx
+      base.grabDY = bookmarkHit.pose.y - p.wy
+      bookmarkHit.held = true
+      bookmarkHit.liftTarget = 1
+      bookmarkHit.hoverTarget = 0
+      this.bookmarkHover = false
+      this.drag = base
+      this.canvas.style.cursor = 'grabbing'
+      this.needsRender = true
+      return
     }
 
     // sticky note?
@@ -1529,6 +1725,10 @@ export class ReaderScene {
   }
 
   private onPointerLeave = () => {
+    if (this.bookmarkHover) {
+      this.bookmarkHover = false
+      this.needsRender = true
+    }
     if (this.drag) return
     if (this.book?.peelAmount && !this.flutter) {
       this.book.setPeel(0, 1, 0.5)
@@ -1592,6 +1792,25 @@ export class ReaderScene {
       }
       this.view.tx = this.view.x
       this.view.ty = this.view.y
+      this.needsRender = true
+    } else if (d.kind === 'bookmark' && this.bookmarkObj && this.bookmark && b) {
+      if (!d.moved) return
+      const geom = this.bookmarkGeom()!
+      const zPlane = Math.max(0.2, bookmarkDeskZ(this.bookmarkObj.pose.x, this.bookmarkObj.pose.y, geom, this.bookmark.designId))
+      const p = this.localPoint(e.clientX, e.clientY, zPlane)
+      const nextX = p.wx + (d.grabDX ?? 0)
+      const nextY = p.wy + (d.grabDY ?? 0)
+      const targetZ = bookmarkDeskZ(nextX, nextY, geom, this.bookmark.designId)
+      const unitVel = (d.vx / Math.max(1, this.h)) * 2
+      const swing = clamp(-unitVel * 0.045, -0.22, 0.22)
+      this.bookmarkObj.setTarget({
+        x: nextX,
+        y: nextY,
+        z: targetZ,
+        rotZ: swing,
+        rotY: 0,
+        tucked: false,
+      })
       this.needsRender = true
     } else if (d.kind === 'note') {
       const n = this.notes.get(d.noteId!)
@@ -1679,6 +1898,62 @@ export class ReaderScene {
         const a = this.annotations.find((a) => a.id === d.noteId)
         if (a) this.revealLocator(a.locator)
       }
+    } else if (d.kind === 'bookmark') {
+      const obj = this.bookmarkObj
+      const cur = this.bookmark
+      if (obj && cur && b) {
+        obj.held = false
+        obj.liftTarget = 0
+        if (!d.moved && e?.type === 'pointerup' && e.button === 0) {
+          if (cur.placement === 'tucked') {
+            if (!this.isBookmarkOnCurrentSpread(cur)) {
+              this.hooks.onBookmarkJump?.()
+            } else {
+              const geom = this.bookmarkGeom()!
+              const pageIdx = this.bookmarkPageIndex(cur) ?? 0
+              const { side } = bookmarkLeafForPage(pageIdx, geom.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: geom.nL })
+              const deskSide: 1 | -1 = this.isSingleSheet ? 1 : side
+              const spot = suggestedBookmarkDeskSpot(deskSide, geom.W, geom.groupX, cur.designId)
+              const next: Bookmark = { ...cur, placement: 'desk', x: spot.x, y: spot.y, rot: spot.rot, updatedAt: Date.now() }
+              this.bookmark = next
+              this.syncBookmark(false)
+              this.hooks.onBookmarkChange?.(next)
+            }
+          } else {
+            const next: Bookmark = { ...cur, placement: 'tucked', edge: cur.edge, edgePos: clampEdgePos(cur.edge, cur.edgePos), updatedAt: Date.now() }
+            this.bookmark = next
+            this.syncBookmark(false)
+            this.hooks.onBookmarkChange?.(next)
+          }
+        } else if (d.moved) {
+          const geom = this.bookmarkGeom()!
+          const drop = resolveBookmarkDrop(obj.target.x, obj.target.y, geom, b.fullyOpen, cur.designId)
+          if (drop.placement === 'tucked') {
+            const anchor = this.currentBookmarkAnchor(drop.side) ?? { chapter: cur.chapter, start: cur.start, ...(cur.pdfPage ? { pdfPage: cur.pdfPage } : {}) }
+            const next: Bookmark = {
+              ...cur,
+              chapter: anchor.chapter,
+              start: anchor.start,
+              ...(anchor.pdfPage ? { pdfPage: anchor.pdfPage } : {}),
+              placement: 'tucked',
+              edge: drop.edge,
+              edgePos: drop.edgePos,
+              updatedAt: Date.now(),
+            }
+            this.bookmark = next
+            this.syncBookmark(false)
+            this.hooks.onBookmarkChange?.(next)
+          } else {
+            const restRot = clamp(obj.pose.rotZ * 0.45, -0.14, 0.14)
+            const next: Bookmark = { ...cur, placement: 'desk', x: drop.x, y: drop.y, rot: restRot, updatedAt: Date.now() }
+            this.bookmark = next
+            this.syncBookmark(false)
+            this.hooks.onBookmarkChange?.(next)
+          }
+        } else {
+          this.syncBookmark(false)
+        }
+      }
     } else if (d.kind === 'note') {
       const n = this.notes.get(d.noteId!)
       if (n) {
@@ -1743,7 +2018,7 @@ export class ReaderScene {
     this.hooks.onSelection(null)
     if (!this.editingNoteId || !this.book || e.type !== 'pointerup' || e.button !== 0) return
     // Pointer capture can retarget a release over UI to the canvas; check the actual element below it.
-    if (document.elementFromPoint(e.clientX, e.clientY) !== this.canvas || this.pickNote(e.clientX, e.clientY)) return
+    if (document.elementFromPoint(e.clientX, e.clientY) !== this.canvas || this.pickBookmark(e.clientX, e.clientY) || this.pickNote(e.clientX, e.clientY)) return
     // pickNote set the pointer ray. Test the visible book geometry so paper margins are not "blank desk".
     const meshes: THREE.Mesh[] = []
     this.book.group.traverseVisible((object) => {
@@ -1772,8 +2047,26 @@ export class ReaderScene {
       return
     }
     if (e.target !== this.canvas) {
+      if (this.bookmarkHover) {
+        this.bookmarkHover = false
+        this.needsRender = true
+      }
       if (b.peelAmount && !this.flutter) b.setPeel(0, 1, 0.5)
       return
+    }
+    const bmHit = this.pickBookmark(e.clientX, e.clientY)
+    if (bmHit) {
+      this.clearPageHint()
+      if (!this.bookmarkHover) {
+        this.bookmarkHover = true
+        this.needsRender = true
+      }
+      this.canvas.style.cursor = this.bookmark?.placement === 'tucked' && !this.isBookmarkOnCurrentSpread(this.bookmark) ? 'pointer' : 'grab'
+      return
+    }
+    if (this.bookmarkHover) {
+      this.bookmarkHover = false
+      this.needsRender = true
     }
     const note = this.pickNote(e.clientX, e.clientY)
     if (note) {
@@ -2010,6 +2303,10 @@ export class ReaderScene {
       case 'T':
         this.cycleTilt()
         break
+      case 'b':
+      case 'B':
+        if (!e.repeat) this.hooks.onToggleBookmark?.()
+        break
     }
   }
 
@@ -2136,6 +2433,7 @@ export class ReaderScene {
   renderNow() {
     this.updateCamera()
     this.book?.setLightDir(this.viewLightDir())
+    this.syncBookmark(false)
     this.syncTextLayer()
     this.syncNoteOverlays()
     this.renderer.render(this.scene, this.camera)
@@ -2277,6 +2575,13 @@ export class ReaderScene {
         }
         if (n.animating) {
           n.update(dt)
+          active = true
+        }
+      }
+      if (this.bookmark && !this.phone) {
+        this.syncBookmark(false)
+        if (this.bookmarkObj?.animating) {
+          this.bookmarkObj.update(dt)
           active = true
         }
       }

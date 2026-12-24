@@ -139,6 +139,15 @@ export function DeskView({ recentTextMaps, excludedPlaceIds, atlasDockRef, onPla
       onNoteMoved(id, x, y, rot) {
         st().moveNote(id, x, y, rot)
       },
+      onBookmarkChange(bm) {
+        st().updateBookmarkFromScene(bm)
+      },
+      onBookmarkJump() {
+        st().jumpToBookmark()
+      },
+      onToggleBookmark() {
+        st().toggleBookmarkQuick()
+      },
       onBlankDeskClick() {
         st().finishNoteEditing(false)
       },

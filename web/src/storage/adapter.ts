@@ -16,4 +16,8 @@ export interface StorageAdapter {
   /** Upsert. May be debounced/queued by the implementation. */
   putAnnotation(a: Annotation): Promise<void>
   deleteAnnotation(id: string, bookId: string): Promise<void>
+  /** Read arbitrary per-book client state (e.g. physical bookmark pose/anchor). */
+  getBookState?(bookId: string): Promise<Record<string, unknown> | null>
+  /** Merge and persist a per-book client state patch without clobbering unrelated keys. */
+  putBookState?(bookId: string, patch: Record<string, unknown>): Promise<void>
 }
