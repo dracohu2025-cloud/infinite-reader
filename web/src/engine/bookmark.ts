@@ -280,9 +280,9 @@ export class BookmarkObject {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', '#include <common>\nvarying float vCardLocalY;\nuniform float uClipLocalY;\nuniform float uFadeLocalY;\nuniform float uFadeAlpha;')
           .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCardLocalY < uClipLocalY) discard;')
-          .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\nif (uFadeAlpha < 0.999) {\n  float _bmFade = smoothstep(uFadeLocalY + 0.04, uFadeLocalY - 0.24, vCardLocalY);\n  diffuseColor.a *= mix(1.0, uFadeAlpha, _bmFade);\n}')
+          .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\nif (uFadeAlpha < 0.999) {\n  // Wide single smoothstep feather across the top margin down into text lines (no hard cut).\n  float _bmFade = smoothstep(uFadeLocalY + 0.12, uFadeLocalY - 1.75, vCardLocalY);\n  diffuseColor.a *= mix(1.0, uFadeAlpha, _bmFade);\n}')
       }
-      mat.customProgramCacheKey = () => `bookmark-clip-v2-${key}`
+      mat.customProgramCacheKey = () => `bookmark-clip-v3-${key}`
       return mat
     }
     this.frontMat = applyClip(new THREE.MeshStandardMaterial({

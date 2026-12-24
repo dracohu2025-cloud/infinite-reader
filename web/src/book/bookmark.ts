@@ -28,7 +28,7 @@ export const BOOKMARK_DESIGNS: Readonly<Record<BookmarkDesignId, BookmarkDesign>
     width: 2.08,
     height: 4.0,
     thickness: 0.024,
-    peekHead: 1.38,
+    peekHead: 1.46,
     peekFore: 1.15,
     hoverSlide: 0.42,
   },
@@ -87,8 +87,8 @@ export interface BookmarkWorldPose {
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
 export const DEFAULT_BOOKMARK_HEAD_POS = 0.165
-/** Resting opacity for the portion of the bookmark draped over active page text. */
-export const BOOKMARK_PAGE_GHOST_ALPHA = 0.17
+/** Resting opacity for the lower portion of the bookmark draped over active page text. */
+export const BOOKMARK_PAGE_GHOST_ALPHA = 0.15
 
 export function clampEdgePos(edge: BookmarkEdge, pos: number): number {
   if (!Number.isFinite(pos)) return edge === 'head' ? DEFAULT_BOOKMARK_HEAD_POS : 0.24
