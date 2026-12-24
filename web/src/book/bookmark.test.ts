@@ -4,6 +4,8 @@ import {
   BOOKMARK_DESIGNS,
   BOOKMARK_ON_PAGE_ALPHA,
   BOOKMARK_PAGE_GHOST_ALPHA,
+  BOOKMARK_RETURN_APPROACH_S,
+  BOOKMARK_RETURN_DURATION_S,
   DEFAULT_BOOKMARK_HEAD_POS,
   bookmarkDeskZ,
   bookmarkEquals,
@@ -14,6 +16,7 @@ import {
   isBookmarkOverOpenPages,
   normalizeBookmark,
   resolveBookmarkDrop,
+  sampleBookmarkReturnPose,
   suggestedBookmarkDeskSpot,
 } from './bookmark.ts'
 
@@ -145,4 +148,35 @@ test('desk height clears both the wooden desk and stacked book pages', () => {
   assert.equal(isBookmarkOverOpenPages(0.5, -1, thickGeom), true)
   assert.equal(isBookmarkOverOpenPages(spot.x, spot.y, thickGeom), false)
   assert.ok(BOOKMARK_ON_PAGE_ALPHA > 0.15 && BOOKMARK_ON_PAGE_ALPHA < 0.4)
+})
+
+test('return animation flies above the head/fore edge before sliding cleanly into the slot', () => {
+  const geom = { W: 6.4, H: 9.2, tb: 0.11, t: 0.015, N: 40, nL: 12, zh: 0.41, psi: Math.PI, groupX: 0 }
+  const bm = createBookmark({ chapter: 0, start: 0 }, { placement: 'desk', x: 8.3, y: 0.15 })
+  const slot = bookmarkTuckedWorldPose(bm, 12, geom, 0, { overlay: true })
+  const from = { x: 8.3, y: 0.15, z: 0.03, rotZ: -0.065, rotY: 0, fadeAlpha: 1 }
+
+  const start = sampleBookmarkReturnPose(from, slot, bm, 0, geom)
+  assert.equal(start.done, false)
+  assert.ok(Math.abs(start.x - from.x) < 1e-4)
+
+  const hover = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S, geom)
+  assert.equal(hover.done, false)
+  assert.ok(Math.abs(hover.x - slot.x) < 1e-4)
+  assert.ok(hover.y > geom.H * 0.5 + BOOKMARK_DESIGNS['crimson-sunbird'].height * 0.5)
+  assert.equal(hover.fadeAlpha, 1)
+
+  const end = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_DURATION_S, geom)
+  assert.equal(end.done, true)
+  assert.ok(Math.abs(end.x - slot.x) < 1e-4)
+  assert.ok(Math.abs(end.y - slot.y) < 1e-4)
+  assert.ok(Math.abs(end.z - slot.z) < 1e-4)
+  assert.ok(Math.abs(end.fadeAlpha - BOOKMARK_PAGE_GHOST_ALPHA) < 1e-4)
+
+  // Fore-edge return hovers outside the fore edge along the horizontal axis.
+  const foreBm = createBookmark({ chapter: 0, start: 0 }, { placement: 'desk', edge: 'fore', edgePos: 0.3 })
+  const foreSlot = bookmarkTuckedWorldPose(foreBm, 12, geom, 0)
+  const foreHover = sampleBookmarkReturnPose(from, foreSlot, foreBm, BOOKMARK_RETURN_APPROACH_S, geom)
+  assert.ok(foreHover.x > geom.W + BOOKMARK_DESIGNS['crimson-sunbird'].height * 0.5)
+  assert.ok(Math.abs(foreHover.y - foreSlot.y) < 1e-4)
 })

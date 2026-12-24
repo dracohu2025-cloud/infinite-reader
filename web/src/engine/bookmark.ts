@@ -323,6 +323,10 @@ export class BookmarkObject {
     this.group.visible = false
   }
 
+  get fadeAlpha(): number {
+    return this.curFadeAlpha
+  }
+
   setTarget(pose: BookmarkObjectPose, instant = false) {
     this.target = { ...pose }
     if (instant || !this.initialized) {
@@ -331,6 +335,19 @@ export class BookmarkObject {
       this.initialized = true
       this.apply()
     }
+  }
+
+  /** Apply an exact externally sampled animation frame (e.g. the return-to-slot sequence). */
+  setPoseImmediate(pose: BookmarkObjectPose, lift: number) {
+    this.pose = { ...pose }
+    this.target = { ...pose }
+    this.curFadeAlpha = pose.fadeAlpha ?? 1
+    this.lift = lift
+    this.liftTarget = lift
+    this.hover = 0
+    this.hoverTarget = 0
+    this.initialized = true
+    this.apply()
   }
 
   setVisible(visible: boolean) {

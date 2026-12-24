@@ -402,3 +402,96 @@ export function bookmarkDeskZ(
   if (highest !== null) return highest + d.thickness * 0.5 + 0.024
   return d.thickness * 0.5 + 0.014
 }
+
+export const BOOKMARK_RETURN_APPROACH_S = 0.28
+export const BOOKMARK_RETURN_SLIDE_S = 0.28
+export const BOOKMARK_RETURN_HOLD_S = 0.06
+export const BOOKMARK_RETURN_DURATION_S = BOOKMARK_RETURN_APPROACH_S + BOOKMARK_RETURN_SLIDE_S + BOOKMARK_RETURN_HOLD_S
+
+export interface BookmarkReturnSample {
+  x: number
+  y: number
+  z: number
+  rotZ: number
+  rotY: number
+  lift: number
+  clipLocalY: number
+  fadeLocalY: number
+  fadeAlpha: number
+  done: boolean
+}
+
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2)
+
+/**
+ * Sample the two-stage "fly above the slot -> slide down into the spine/fore edge" return animation
+ * played before turning away from or closing a bookmarked spread while the card is pulled out.
+ */
+export function sampleBookmarkReturnPose(
+  from: { x: number; y: number; z: number; rotZ: number; rotY: number; fadeAlpha: number },
+  slot: BookmarkWorldPose,
+  bookmark: Pick<Bookmark, 'designId' | 'edge'>,
+  elapsedS: number,
+  geom: Pick<BookmarkBookGeometry, 'W' | 'H'>,
+): BookmarkReturnSample {
+  const d = BOOKMARK_DESIGNS[bookmark.designId]
+  const halfH = d.height * 0.5
+  const peek = bookmark.edge === 'fore' ? d.peekFore : d.peekHead
+  const pageTopLocalY = halfH - peek
+  // Stage-1 hover target: cleanly outside the book edge, lined up with the insertion slot.
+  const clearOffset = halfH + 0.06
+  const hoverX = bookmark.edge === 'fore' ? slot.side * (geom.W + clearOffset) : slot.x
+  const hoverY = bookmark.edge === 'fore' ? slot.y : geom.H * 0.5 + clearOffset
+  const hoverZ = slot.z + 0.14
+  const startAlpha = clamp(from.fadeAlpha, 0, 1)
+
+  if (elapsedS <= BOOKMARK_RETURN_APPROACH_S) {
+    const t = easeOutCubic(clamp(elapsedS / BOOKMARK_RETURN_APPROACH_S, 0, 1))
+    // Slight upward arc while swinging over the page/desk toward the slot opening.
+    const arc = Math.sin(t * Math.PI) * 0.32
+    return {
+      x: from.x + (hoverX - from.x) * t,
+      y: from.y + (hoverY - from.y) * t,
+      z: from.z + (hoverZ - from.z) * t + arc,
+      rotZ: from.rotZ + (slot.rotZ - from.rotZ) * t,
+      rotY: from.rotY + (slot.rotY - from.rotY) * t,
+      lift: 0.55 * t,
+      clipLocalY: -100,
+      fadeLocalY: -100,
+      fadeAlpha: startAlpha + (1 - startAlpha) * t,
+      done: false,
+    }
+  }
+
+  if (elapsedS <= BOOKMARK_RETURN_APPROACH_S + BOOKMARK_RETURN_SLIDE_S) {
+    const t = easeInOutCubic(clamp((elapsedS - BOOKMARK_RETURN_APPROACH_S) / BOOKMARK_RETURN_SLIDE_S, 0, 1))
+    const isHead = bookmark.edge === 'head'
+    return {
+      x: hoverX + (slot.x - hoverX) * t,
+      y: hoverY + (slot.y - hoverY) * t,
+      z: hoverZ + (slot.z - hoverZ) * t,
+      rotZ: slot.rotZ,
+      rotY: slot.rotY,
+      lift: 0.55 * (1 - t),
+      clipLocalY: isHead ? -100 : pageTopLocalY - 0.02,
+      fadeLocalY: isHead ? pageTopLocalY : -100,
+      fadeAlpha: isHead ? 1 + (BOOKMARK_PAGE_GHOST_ALPHA - 1) * t : 1,
+      done: false,
+    }
+  }
+
+  const isHead = bookmark.edge === 'head'
+  return {
+    x: slot.x,
+    y: slot.y,
+    z: slot.z,
+    rotZ: slot.rotZ,
+    rotY: slot.rotY,
+    lift: 0,
+    clipLocalY: isHead ? -100 : pageTopLocalY - 0.02,
+    fadeLocalY: isHead ? pageTopLocalY : -100,
+    fadeAlpha: isHead ? BOOKMARK_PAGE_GHOST_ALPHA : 1,
+    done: elapsedS >= BOOKMARK_RETURN_DURATION_S,
+  }
+}

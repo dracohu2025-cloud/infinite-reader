@@ -32,9 +32,11 @@ import {
   clampEdgePos,
   isBookmarkOverOpenPages,
   resolveBookmarkDrop,
+  sampleBookmarkReturnPose,
   suggestedBookmarkDeskSpot,
   type Bookmark,
   type BookmarkBookGeometry,
+  type BookmarkWorldPose,
 } from '../book/bookmark'
 import type { CoverSet } from './cover'
 import { createDesk } from './desk'
@@ -170,6 +172,13 @@ export class ReaderScene {
   private bookmark: Bookmark | null = null
   private bookmarkObj: BookmarkObject | null = null
   private bookmarkHover = false
+  private bookmarkReturn: {
+    elapsed: number
+    from: { x: number; y: number; z: number; rotZ: number; rotY: number; fadeAlpha: number }
+    slot: BookmarkWorldPose
+    bookmark: Bookmark
+    onComplete: () => void
+  } | null = null
   private editingNoteId: string | null = null
   private rawAnnotations: Annotation[] = []
   private annotations: Annotation[] = []
@@ -529,6 +538,7 @@ export class ReaderScene {
       this.bookmarkObj = null
     }
     this.bookmarkHover = false
+    this.bookmarkReturn = null
     this.text?.dispose()
     this.text = null
     this.tex?.dispose()
@@ -753,6 +763,10 @@ export class ReaderScene {
     // compare the rest angle, not just the side of the midpoint: a half-open target must still be completed
     if (b.isOpen === open && b.psiTarget === want && !b.coverHeld) return
     if (!open) {
+      if (!b.busy && this.needsBookmarkReturn()) {
+        this.startBookmarkReturn(() => this.setOpen(false))
+        return
+      }
       // collapse free notes into the book
       this.clearSelection()
       b.setOpen(false)
@@ -777,6 +791,7 @@ export class ReaderScene {
   private performTurn(dir: 1 | -1, count = 1, quick = false): boolean {
     const b = this.book
     if (!b) return false
+    if (this.bookmarkReturn) return false
     if (!b.isOpen) {
       if (b.busy) return false
       if (dir === 1) this.setOpen(true)
@@ -789,6 +804,14 @@ export class ReaderScene {
       return true
     }
     const physDir: 1 | -1 = this.isRtl ? (dir === 1 ? -1 : 1) : dir
+    const canTurn = physDir === 1 ? b.settledTurned < b.N : b.settledTurned > 0
+    if (!b.busy && canTurn && this.needsBookmarkReturn()) {
+      this.startBookmarkReturn(() => {
+        this.performTurn(dir, count, quick)
+        this.drainKeyTurns()
+      })
+      return true
+    }
     const started = b.turn(physDir, count, quick ? 'quick' : 'natural')
     if (!started) return !b.busy && b.fullyOpen
     this.canvas.style.cursor = ''
@@ -823,6 +846,10 @@ export class ReaderScene {
     this.clearSelection()
     const diff = physTarget - b.turned
     if (diff === 0) return
+    if (!b.busy && this.needsBookmarkReturn()) {
+      this.startBookmarkReturn(() => this.goToLeaf(targetTurned))
+      return
+    }
     const dir: 1 | -1 = diff > 0 ? 1 : -1
     const n = Math.abs(diff)
     const fan = Math.min(n, 6)
@@ -916,6 +943,7 @@ export class ReaderScene {
 
   setBookmark(bookmark: Bookmark | null, instant = false) {
     this.bookmark = bookmark ? { ...bookmark } : null
+    if (!this.bookmark || this.bookmark.placement !== 'desk') this.bookmarkReturn = null
     if (!this.bookmark && this.bookmarkObj) {
       this.bookmarkObj.setVisible(false)
       this.bookmarkHover = false
@@ -1006,12 +1034,109 @@ export class ReaderScene {
     return this.bookmarkObj
   }
 
+  private needsBookmarkReturn(): boolean {
+    if (this.phone || !this.book?.fullyOpen || !this.bookmark || this.bookmark.placement !== 'desk') return false
+    return this.isBookmarkOnCurrentSpread(this.bookmark)
+  }
+
+  /**
+   * Play the two-stage "fly above the slot -> slide into the spine/fore edge" animation
+   * before executing a deferred page turn or book close.
+   */
+  private startBookmarkReturn(onComplete: () => void) {
+    if (this.bookmarkReturn) {
+      this.bookmarkReturn.onComplete = onComplete
+      return
+    }
+    const cur = this.bookmark
+    const b = this.book
+    const obj = this.ensureBookmarkObject()
+    const geom = this.bookmarkGeom()
+    if (!cur || !b || !obj || !geom) {
+      onComplete()
+      return
+    }
+    const pageIdx = this.bookmarkPageIndex(cur)
+    if (pageIdx === null) {
+      onComplete()
+      return
+    }
+    const { leaf } = bookmarkLeafForPage(pageIdx, geom.N, {
+      singleSheet: this.isSingleSheet,
+      rtl: this.isRtl,
+      settledTurned: geom.nL,
+    })
+    const onCurrentHead = b.fullyOpen && cur.edge === 'head'
+    const slot = bookmarkTuckedWorldPose(cur, leaf, geom, 0, { overlay: onCurrentHead })
+    this.bookmarkHover = false
+    obj.held = false
+    obj.hoverTarget = 0
+    obj.setVisible(true)
+    this.clearSelection()
+    this.canvas.style.cursor = ''
+    this.bookmarkReturn = {
+      elapsed: 0,
+      from: {
+        x: obj.pose.x,
+        y: obj.pose.y,
+        z: obj.pose.z,
+        rotZ: obj.pose.rotZ,
+        rotY: obj.pose.rotY,
+        fadeAlpha: obj.fadeAlpha,
+      },
+      slot,
+      bookmark: { ...cur },
+      onComplete,
+    }
+    this.needsRender = true
+  }
+
+  private stepBookmarkReturn(dt: number): boolean {
+    const r = this.bookmarkReturn
+    if (!r) return false
+    const obj = this.bookmarkObj
+    const b = this.book
+    if (!obj || !b || !this.bookmark) {
+      this.bookmarkReturn = null
+      return false
+    }
+    r.elapsed += dt
+    const sample = sampleBookmarkReturnPose(r.from, r.slot, r.bookmark, r.elapsed, { W: b.W, H: b.H })
+    obj.setPoseImmediate({
+      x: sample.x,
+      y: sample.y,
+      z: sample.z,
+      rotZ: sample.rotZ,
+      rotY: sample.rotY,
+      tucked: false,
+      clipLocalY: sample.clipLocalY,
+      fadeLocalY: sample.fadeLocalY,
+      fadeAlpha: sample.fadeAlpha,
+    }, sample.lift)
+    if (!sample.done) return true
+
+    const cb = r.onComplete
+    this.bookmarkReturn = null
+    const next: Bookmark = {
+      ...this.bookmark,
+      placement: 'tucked',
+      edge: r.bookmark.edge,
+      edgePos: clampEdgePos(r.bookmark.edge, r.bookmark.edgePos),
+      updatedAt: Date.now(),
+    }
+    this.bookmark = next
+    this.syncBookmark(true)
+    this.hooks.onBookmarkChange?.(next)
+    cb()
+    return true
+  }
+
   private syncBookmark(instant = false) {
     if (this.phone || !this.book || !this.loaded || !this.bookmark) {
       if (this.bookmarkObj) this.bookmarkObj.setVisible(false)
       return
     }
-    if (this.drag?.kind === 'bookmark') return
+    if (this.drag?.kind === 'bookmark' || this.bookmarkReturn) return
     const obj = this.ensureBookmarkObject()
     if (!obj) return
     const geom = this.bookmarkGeom()!
@@ -1668,6 +1793,7 @@ export class ReaderScene {
 
     // physical bird bookmark?
     if (bookmarkHit && this.bookmark) {
+      this.bookmarkReturn = null
       const p = this.localPoint(e.clientX, e.clientY, Math.max(0.08, bookmarkHit.pose.z))
       base.kind = 'bookmark'
       base.grabDX = bookmarkHit.pose.x - p.wx
@@ -1717,11 +1843,22 @@ export class ReaderScene {
         return
       }
       if (zone?.zone === 'page' && this.inGrabZone(zone.u, zone.v) && !this.pickImage(e.clientX, e.clientY)) {
+        if (this.bookmarkReturn) return
         if (zone.side === -1 && b.settledTurned === 0 && !b.busy) {
+          if (this.needsBookmarkReturn()) {
+            this.startBookmarkReturn(() => this.setOpen(false))
+            return
+          }
           base.kind = 'cover'
           base.side = -1
           b.beginCoverDrag()
           this.drag = base
+          return
+        }
+        const canTurnSide = zone.side === 1 ? b.settledTurned < b.N : b.settledTurned > 0
+        if (canTurnSide && !b.busy && this.needsBookmarkReturn()) {
+          const dir: 1 | -1 = this.isRtl ? (zone.side === 1 ? -1 : 1) : zone.side
+          this.startBookmarkReturn(() => this.performTurn(dir, 1, true))
           return
         }
         if (b.beginDrag(zone.side, zone.u, zone.v)) {
@@ -2608,10 +2745,14 @@ export class ReaderScene {
         }
       }
       if (this.bookmark && !this.phone) {
-        this.syncBookmark(false)
-        if (this.bookmarkObj?.animating) {
-          this.bookmarkObj.update(dt)
-          active = true
+        if (this.bookmarkReturn) {
+          if (this.stepBookmarkReturn(dt)) active = true
+        } else {
+          this.syncBookmark(false)
+          if (this.bookmarkObj?.animating) {
+            this.bookmarkObj.update(dt)
+            active = true
+          }
         }
       }
     }
