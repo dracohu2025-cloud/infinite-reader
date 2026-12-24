@@ -14,6 +14,10 @@ import { ApiError, onBillingError } from '../api/http'
 import { authApi, type User } from '../api/auth'
 import { billingApi, formatBillingNotice } from '../api/billing'
 import type { BillingStatus } from '../../../shared/billing'
+import { localMonthKey, type ReadingStatsSummary } from '../../../shared/readingStats'
+import { readingStatsApi } from '../readingStats/api'
+import { overlayPendingOnMonth, readLocalReadingSummary, readPendingReadingEvents } from '../readingStats/localStore'
+import { drainPendingReadingEvents, flushReadingStats, setReadingStatsListener } from '../readingStats/runtime'
 import {
     DEFAULT_NOTE_TEXT_COLOR,
     JUDOU_DEFAULT_SYMBOL,
@@ -134,6 +138,8 @@ interface ReaderState {
   billingOpen: boolean
   billingTab: 'plans' | 'topup' | 'history'
   billingNotice: string | null
+  readingStatsOpen: boolean
+  readingStatsSummary: ReadingStatsSummary | null
   providers: { email: boolean; google: boolean }
   showLogin: boolean
   authError: string | null
@@ -162,6 +168,9 @@ interface ReaderState {
   refreshBilling(): Promise<BillingStatus | null>
   openBilling(opts?: { tab?: 'plans' | 'topup' | 'history'; notice?: string | null }): void
   closeBilling(): void
+  refreshReadingStatsSummary(): Promise<void>
+  openReadingStats(): void
+  closeReadingStats(): void
   setScene(s: ReaderScene | null): void
   saveReadingProgress(): Promise<void>
   setTilt(rad: number, animate?: boolean): void
@@ -408,6 +417,8 @@ export const useReader = create<ReaderState>((set, get) => ({
   billingOpen: false,
   billingTab: 'plans',
   billingNotice: null,
+  readingStatsOpen: false,
+  readingStatsSummary: null,
   providers: { email: true, google: false },
   showLogin: false,
   authError: null,
@@ -614,6 +625,7 @@ export const useReader = create<ReaderState>((set, get) => ({
   },
 
   returnToShelf() {
+    flushReadingStats(false)
     get().current?.pdfSession?.dispose()
     get().scene?.clearBook()
     set({
@@ -631,6 +643,7 @@ export const useReader = create<ReaderState>((set, get) => ({
       pdfJumpHistory: [],
       pdfOcrOpen: false,
     })
+    void get().refreshReadingStatsSummary()
   },
 
   async loggedIn(user) {
@@ -653,6 +666,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     })
     try {
       void get().refreshBilling()
+      void get().refreshReadingStatsSummary()
       await get().refreshOfflineBooks()
       await get().refreshLibrary()
       await get().resolveRoute()
@@ -663,9 +677,11 @@ export const useReader = create<ReaderState>((set, get) => ({
 
   async logout() {
     clearBillingTimers()
+    flushReadingStats(true)
     get().cancelOfflineDownloads()
     const currentSession = get().session
     const prevUserId = currentSession.status === 'user' ? currentSession.user.id : null
+    if (prevUserId) await drainPendingReadingEvents(prevUserId, { keepalive: true }).catch(() => undefined)
     await flushStorage().catch(() => undefined)
     await authApi.logout().catch(() => undefined)
     clearOfflineUser()
@@ -677,7 +693,7 @@ export const useReader = create<ReaderState>((set, get) => ({
     const providers = await authApi.providers().catch(() => ({ email: true, google: false }))
     setStorageMode('local')
     // The book id stays in the address so the next sign-in can reopen it.
-    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null, pdfPasswordPrompt: null, pdfJumpHistory: [], pdfOcrOpen: false })
+    set({ session: { status: 'anon' }, billing: null, billingOpen: false, billingNotice: null, readingStatsOpen: false, readingStatsSummary: null, offlineBooks: {}, offlineDownloads: {}, bulkOfflineDownloading: false, pendingSyncCount: 0, providers, current: null, annotations: [], open: false, library: [], panel: 'none', popover: null, ask: null, editingNote: null, urlLock: 'none', loading: null, pdfPasswordPrompt: null, pdfJumpHistory: [], pdfOcrOpen: false })
   },
 
   async refreshOfflineBooks() {
@@ -874,6 +890,73 @@ export const useReader = create<ReaderState>((set, get) => ({
 
   closeBilling() {
     set({ billingOpen: false, billingNotice: null })
+  },
+
+  async refreshReadingStatsSummary() {
+    const month = localMonthKey()
+    const session = get().session
+    if (session.status !== 'user' || getStorageMode() !== 'api') {
+      if (session.status === 'local') {
+        set({ readingStatsSummary: readLocalReadingSummary(month) })
+      } else {
+        set({ readingStatsSummary: null })
+      }
+      return
+    }
+    const userId = session.user.id
+    const pending = readPendingReadingEvents(userId)
+    if (!isBrowserOnline()) {
+      const localPending = overlayPendingOnMonth(
+        {
+          month,
+          totalSeconds: 0,
+          prevMonthSeconds: 0,
+          readingDays: 0,
+          longestDaySeconds: 0,
+          bookCount: 0,
+          days: [],
+          books: [],
+          highlightsCount: 0,
+          notesCount: 0,
+        },
+        pending,
+      )
+      set({
+        readingStatsSummary: {
+          month: localPending.month,
+          totalSeconds: localPending.totalSeconds,
+          readingDays: localPending.readingDays,
+        },
+      })
+      return
+    }
+    try {
+      await drainPendingReadingEvents(userId)
+      const server = await readingStatsApi.month(month, new Date().getTimezoneOffset(), AbortSignal.timeout(8000))
+      const merged = overlayPendingOnMonth(server, readPendingReadingEvents(userId))
+      const latest = get().session
+      if (latest.status === 'user' && latest.user.id === userId) {
+        set({
+          readingStatsSummary: {
+            month: merged.month,
+            totalSeconds: merged.totalSeconds,
+            readingDays: merged.readingDays,
+          },
+        })
+      }
+    } catch {
+      /* keep previous summary on transient error */
+    }
+  },
+
+  openReadingStats() {
+    flushReadingStats(false)
+    set({ readingStatsOpen: true })
+    void get().refreshReadingStatsSummary()
+  },
+
+  closeReadingStats() {
+    set({ readingStatsOpen: false })
   },
 
   setScene: (scene) => {
@@ -1848,6 +1931,15 @@ export function colorOf(c: MarkColor) {
 }
 
 if (typeof window !== 'undefined') {
+  setReadingStatsListener(({ month }) => {
+    if (month !== localMonthKey()) return
+    const st = useReader.getState()
+    if (st.session.status === 'local' || getStorageMode() !== 'api') {
+      useReader.setState({ readingStatsSummary: readLocalReadingSummary(month) })
+    } else if (!st.current) {
+      void st.refreshReadingStatsSummary()
+    }
+  })
   subscribeCloudOfflineCache(() => {
     void useReader.getState().refreshOfflineBooks()
   })
@@ -1878,10 +1970,12 @@ if (typeof window !== 'undefined') {
         saveOfflineUser(user)
         setCloudUserId(user.id)
         await replayCloudStorage()
+        await drainPendingReadingEvents(user.id)
         const after = await getPendingCloudSyncCount()
         await useReader.getState().refreshOfflineBooks()
         void useReader.getState().refreshLibrary()
         void useReader.getState().refreshBilling()
+        void useReader.getState().refreshReadingStatsSummary()
         if (before > 0 && after < before) {
           useReader.getState().say(t("已恢复联网，离线更改已同步"))
         }

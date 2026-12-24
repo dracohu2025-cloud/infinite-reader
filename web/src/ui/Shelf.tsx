@@ -8,6 +8,8 @@ import { shouldShowDoubanSpineSeal, type DoubanSummary } from '../../../shared/d
 import { ShelfControls } from './ShelfControls'
 import { BookInfoDialog } from './BookInfoDialog'
 import { DoubanCompactPill, DoubanCoverSeal } from './DoubanBadge'
+import { READING_STATS_MIN_BADGE_SECONDS } from '../../../shared/readingStats'
+import { formatDurationShort } from '../readingStats/format'
 import { getStorageMode, isLocalBookId } from '../storage/mode'
 import { isVirtualSampleId, mergeGuestShelfSamples, sampleKeyFromBookId } from '../shelf/samples'
 
@@ -334,8 +336,16 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
     removeBookOffline,
     downloadAllOffline,
     cancelOfflineDownloads,
+    readingStatsSummary,
+    openReadingStats,
+    refreshReadingStatsSummary,
     desk,
   } = useReader()
+  useEffect(() => {
+    if (session.status === 'user' || session.status === 'local') {
+      void refreshReadingStatsSummary()
+    }
+  }, [session.status, refreshReadingStatsSummary])
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(SHELF_BATCH)
   const [layout, setLayout] = useState<ShelfLayout>(readShelfLayout)
@@ -430,9 +440,29 @@ export function Shelf({ onOpenCosts }: { onOpenCosts?: () => void }) {
           </div>
         </div>
         <div className="shelf-summary">
-          <p className="shelf-count" role="status" aria-live="polite" aria-atomic="true">
-            {normalizedQuery ? t('{0} of {1} books', matches.length, shelfBooks.length) : t(shelfBooks.length === 1 ? '{0} book' : '{0} books', shelfBooks.length)}
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 10px' }}>
+            <p className="shelf-count" role="status" aria-live="polite" aria-atomic="true">
+              {normalizedQuery ? t('{0} of {1} books', matches.length, shelfBooks.length) : t(shelfBooks.length === 1 ? '{0} book' : '{0} books', shelfBooks.length)}
+            </p>
+            {readingStatsSummary && readingStatsSummary.totalSeconds >= READING_STATS_MIN_BADGE_SECONDS && (
+              <button
+                type="button"
+                className="shelf-stats-pill"
+                aria-label={t('阅读统计')}
+                onClick={() => openReadingStats()}
+              >
+                <span className="shelf-stats-dot" aria-hidden="true" />
+                <span>
+                  {t(
+                    '本月 {0} · {1} 天',
+                    formatDurationShort(readingStatsSummary.totalSeconds),
+                    readingStatsSummary.readingDays,
+                  )}
+                </span>
+                <Icon.right size={12} />
+              </button>
+            )}
+          </div>
           {!canAdd && <p className="note">{t("Sign in to add a book.")}</p>}
           {isCloud && (
             <div className="shelf-offline-bar">

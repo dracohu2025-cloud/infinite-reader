@@ -2,8 +2,12 @@ import { t, getLocale } from '../i18n'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { BookBibliography, MetadataSource, MetadataValue } from '../../../shared/bibliography'
 import { needsOcrProfile } from '../../../shared/pdfProfile.ts'
+import { localMonthKey, type BookReadingStatsResponse } from '../../../shared/readingStats'
 import type { BookMeta } from '../book/types'
 import { api, ApiError } from '../api/http'
+import { readingStatsApi } from '../readingStats/api'
+import { formatDayHeading, formatDurationLong } from '../readingStats/format'
+import { readLocalBookReadingStats, readPendingReadingEvents } from '../readingStats/localStore'
 import { useReader } from '../store/useReader'
 import { Icon } from './icons'
 import { DoubanInfoSection } from './DoubanInfoSection'
@@ -48,6 +52,42 @@ export function BookInfoDialog({ book, cloud, anchor, onClose }: {
   const [request, setRequest] = useState({ method: 'GET', sequence: 0 })
   const [waiting, setWaiting] = useState(false)
   const [rawOpen, setRawOpen] = useState(false)
+  const [readingStats, setReadingStats] = useState<BookReadingStatsResponse | null>(null)
+  const sessionUserId = useReader((s) => (s.session.status === 'user' ? s.session.user.id : null))
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    const month = localMonthKey()
+    if (!cloud || !sessionUserId) {
+      void Promise.resolve().then(() => {
+        if (active && !controller.signal.aborted) {
+          setReadingStats(readLocalBookReadingStats(book.id, month))
+        }
+      })
+      return () => { active = false; controller.abort() }
+    }
+    void readingStatsApi.book(book.id, month, controller.signal)
+      .then((res) => {
+        if (!active || controller.signal.aborted) return
+        const pending = readPendingReadingEvents(sessionUserId).filter((e) => e.bookId === book.id)
+        if (pending.length === 0) {
+          setReadingStats(res)
+          return
+        }
+        const pendingTotal = pending.reduce((sum, e) => sum + e.seconds, 0)
+        const pendingMonth = pending.filter((e) => e.day.startsWith(month)).reduce((sum, e) => sum + e.seconds, 0)
+        const lastDay = pending.reduce<string | null>((best, e) => (!best || e.day > best ? e.day : best), res.lastReadDay)
+        setReadingStats({
+          ...res,
+          totalSeconds: res.totalSeconds + pendingTotal,
+          monthSeconds: res.monthSeconds + pendingMonth,
+          lastReadDay: lastDay,
+        })
+      })
+      .catch(() => { /* optional summary row */ })
+    return () => { active = false; controller.abort() }
+  }, [book.id, cloud, sessionUserId])
 
   useLayoutEffect(() => {
     const el = dialog.current!
@@ -152,6 +192,17 @@ export function BookInfoDialog({ book, cloud, anchor, onClose }: {
       <dl className="book-info-fields book-info-file"><div className="book-info-row"><dt>{t("文件名")}</dt><dd>{book.filename || t("未提供")}</dd></div>
         {book.format === 'pdf' && effectivePdfProfile && <div className="book-info-row"><dt>{t("PDF 文档类型")}</dt><dd>{t(PDF_PROFILE_LABELS[effectivePdfProfile] ?? effectivePdfProfile)}{book.hasOcrDoc ? ` · ${t("已完成 OCR 文字识别")}` : ''}</dd></div>}
         {book.format === 'pdf' && typeof book.pageCount === 'number' && <div className="book-info-row"><dt>{t("共 {0} 页", book.pageCount)}</dt><dd>{cloud && currentBookId === book.id && (needsOcrProfile(effectivePdfProfile) || book.hasOcrDoc) && <button type="button" className="btn small" onClick={() => { onClose(); openPdfOcr() }}>{book.hasOcrDoc ? t("管理 / 查看 OCR") : t("云端 OCR 识别文字")}</button>}</dd></div>}
+        {readingStats && readingStats.totalSeconds > 0 && (
+          <div className="book-info-row">
+            <dt>{t("阅读时长")}</dt>
+            <dd>
+              <strong>{formatDurationLong(readingStats.totalSeconds)}</strong>
+              <span className="book-info-muted">
+                {` · ${t("本月 {0}", formatDurationLong(readingStats.monthSeconds))}${readingStats.lastReadDay ? ` · ${t("最近阅读 {0}", formatDayHeading(readingStats.lastReadDay))}` : ''}`}
+              </span>
+            </dd>
+          </div>
+        )}
         {typeof book.size === 'number' && <div className="book-info-row"><dt>{t("文件大小")}</dt><dd>{(book.size / 1024 / 1024).toFixed(2)} MB</dd></div>}</dl>
     </div>
   </dialog>

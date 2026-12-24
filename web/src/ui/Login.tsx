@@ -2,6 +2,8 @@ import { LanguageSwitch } from '../i18n/LanguageSwitch'
 import { t, localeUrl, errorText } from '../i18n'
 import { TERMS_VERSION, TERMS_URL } from '../../../shared/terms'
 import { formatCredits } from '../../../shared/billing'
+import { READING_STATS_MIN_BADGE_SECONDS } from '../../../shared/readingStats'
+import { formatDurationShort } from '../readingStats/format'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { authApi } from '../api/auth'
 import { ApiError } from '../api/http'
@@ -192,7 +194,7 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
   onOpenChange?: (open: boolean) => void
   onOpenCosts?: () => void
 }) {
-  const { session, online, pendingSyncCount, billing, logout, setShowLogin, openBilling } = useReader()
+  const { session, online, pendingSyncCount, billing, readingStatsSummary, logout, setShowLogin, openBilling, openReadingStats } = useReader()
   const installable = useSyncExternalStore(subscribePwaInstall, canInstallPwa, () => false)
   const [localOpen, setLocalOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -285,6 +287,14 @@ export function AccountChip({ embedded = false, open, onOpenChange, onOpenCosts 
               {t("安装应用（离线阅读）")}
             </button>
           )}
+          <button type="button" style={{ display: 'flex', alignItems: 'center', gap: '8px' }} onClick={() => { changeMenu(false); openReadingStats() }}>
+            <span>{t("阅读统计")}</span>
+            {readingStatsSummary && readingStatsSummary.totalSeconds >= READING_STATS_MIN_BADGE_SECONDS && (
+              <span style={{ opacity: 0.65, fontSize: '12px', marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+                {formatDurationShort(readingStatsSummary.totalSeconds)}
+              </span>
+            )}
+          </button>
           {billing && billing.mode !== 'off' && (
             <button type="button" onClick={() => { changeMenu(false); openBilling() }}>
               {t('Subscription & Credits')}

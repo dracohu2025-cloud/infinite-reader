@@ -10,6 +10,7 @@ import { Shelf, ShelfUp } from './ui/Shelf'
 import { AccountChip, LoginCard } from './ui/Login'
 import { CostDebugWindow } from './ui/CostDebugWindow'
 import { BillingDialog } from './ui/BillingDialog'
+import { ReadingStatsDialog } from './ui/ReadingStatsDialog'
 import { PdfPasswordDialog } from './ui/PdfPasswordDialog'
 import { PdfOcrDialog } from './ui/PdfOcrDialog'
 import { useReader } from './store/useReader'
@@ -78,6 +79,7 @@ export default function App() {
       <Toast />
       <CostDebugWindow reading={!!current} open={costsOpen} onClose={() => setCostsOpen(false)} />
       <BillingDialog />
+      <ReadingStatsDialog />
       <PdfPasswordDialog />
       <PdfOcrDialog />
       <DropZone />

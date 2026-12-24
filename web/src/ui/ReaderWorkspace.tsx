@@ -5,6 +5,8 @@ import { LibraryDrawer, TocDrawer } from './Drawers'
 import { MarkPopover, NoteEditor, SelectionPopover } from './Popovers'
 import { AskPanel } from './AskPanel'
 import { useScreenWakeLock } from './useScreenWakeLock'
+import { useReadingStatsTracker } from '../readingStats/runtime'
+import { isLocalBookId } from '../storage'
 import { useReader } from '../store/useReader'
 import { useRef, useState } from 'react'
 import type { AtlasDockHandle } from './AtlasDock'
@@ -22,6 +24,15 @@ export default function ReaderWorkspace() {
   const screenAwakeMinutes = useReader(s => s.screenAwakeMinutes)
   const scene = useReader(s => s.scene)
   useScreenWakeLock(!!current && !loading && !showLogin, screenAwakeMinutes)
+  const readingActive = !!current && !loading && !showLogin
+  const isLocalCurrent = !current || isLocalBookId(current.meta.id) || session.status !== 'user'
+  useReadingStatsTracker({
+    active: readingActive,
+    bookId: current?.meta.id ?? null,
+    bookTitle: current?.meta.title ?? '',
+    isLocal: isLocalCurrent,
+    userId: session.status === 'user' ? session.user.id : null,
+  })
   const owner = `${current?.meta.id ?? ''}:${session.status === 'user' ? session.user.id : session.status}`
   const [textMap, setTextMap] = useState<{ owner: string; text: string; locator?: TextAtlasLocator } | null>(null)
   const [savedTextMap, setSavedTextMap] = useState<{ owner: string; results: TextAtlasResult[] } | null>(null)

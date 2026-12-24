@@ -191,4 +191,10 @@ export const Icon = {
       <path d="M16.5 18H7a4.5 4.5 0 0 1-.8-8.9" />
     </I>
   ),
+  calendar: (p: { size?: number }) => (
+    <I {...p}>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </I>
+  ),
 }
