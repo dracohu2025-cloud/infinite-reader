@@ -24,6 +24,7 @@ import { BOOK, BookModel } from './book'
 import { BookmarkObject } from './bookmark'
 import {
   BOOKMARK_DESIGNS,
+  BOOKMARK_PAGE_GHOST_ALPHA,
   bookmarkDeskZ,
   bookmarkLeafForPage,
   bookmarkTuckedWorldPose,
@@ -1027,7 +1028,7 @@ export class ReaderScene {
       obj.liftTarget = 0
       obj.setVisible(true)
       const z = bookmarkDeskZ(this.bookmark.x, this.bookmark.y, geom, this.bookmark.designId)
-      obj.setTarget({ x: this.bookmark.x, y: this.bookmark.y, z, rotZ: this.bookmark.rot, rotY: 0, tucked: false }, instant)
+      obj.setTarget({ x: this.bookmark.x, y: this.bookmark.y, z, rotZ: this.bookmark.rot, rotY: 0, tucked: false, clipLocalY: -100, fadeLocalY: -100, fadeAlpha: 1 }, instant)
       return
     }
     // Hide briefly while its owning leaf is flying between stacks so it never clips through the arc.
@@ -1038,11 +1039,20 @@ export class ReaderScene {
     obj.hoverTarget = this.bookmarkHover && this.book.fullyOpen ? 1 : 0
     obj.liftTarget = 0
     const design = BOOKMARK_DESIGNS[this.bookmark.designId]
+    const onCurrentHead = this.book.fullyOpen && this.bookmark.edge === 'head' && this.isBookmarkOnCurrentSpread(this.bookmark)
     const peek = (this.bookmark.edge === 'fore' ? design.peekFore : design.peekHead) + obj.hover * design.hoverSlide
-    const clipLocalY = design.height * 0.5 - peek - 0.02
-    const pose = bookmarkTuckedWorldPose(this.bookmark, leaf, geom, obj.hover)
+    const pageTopLocalY = design.height * 0.5 - peek
+    const pose = bookmarkTuckedWorldPose(this.bookmark, leaf, geom, obj.hover, { overlay: onCurrentHead })
     obj.setVisible(true)
-    obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY }, instant)
+    if (onCurrentHead) {
+      // Drape the full card over the spine margin: opaque above the page edge, translucent over text,
+      // and smoothly restored to solid on hover or drag.
+      const fadeAlpha = this.bookmarkHover ? 1 : BOOKMARK_PAGE_GHOST_ALPHA
+      obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY: -100, fadeLocalY: pageTopLocalY, fadeAlpha }, instant)
+    } else {
+      const clipLocalY = pageTopLocalY - 0.02
+      obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY, fadeLocalY: -100, fadeAlpha: 1 }, instant)
+    }
   }
 
   private pickBookmark(clientX: number, clientY: number): BookmarkObject | null {
@@ -1053,6 +1063,15 @@ export class ReaderScene {
     this.bookmarkObj.group.updateWorldMatrix(true, true)
     const hits = this.raycaster.intersectObject(this.bookmarkObj.mesh, false)
     if (!hits.length) return null
+    // On the active spread, keep the translucent lower portion over text click-through so readers
+    // can freely select/highlight underneath; only the exposed top tab (or a hovered/desk card) intercepts.
+    const onCurrentOverlay = this.book.fullyOpen
+      && this.bookmark.placement === 'tucked'
+      && this.bookmark.edge === 'head'
+      && this.isBookmarkOnCurrentSpread(this.bookmark)
+    if (onCurrentOverlay && !this.bookmarkHover && hits[0].point.y < this.book.H * 0.5 - 0.06) {
+      return null
+    }
     // Only admit clicks on the exposed portion; portions tucked beneath book pages or covers stay unclickable.
     const meshes: THREE.Mesh[] = []
     this.book.group.traverseVisible((object) => {
@@ -1810,6 +1829,9 @@ export class ReaderScene {
         rotZ: swing,
         rotY: 0,
         tucked: false,
+        clipLocalY: -100,
+        fadeLocalY: -100,
+        fadeAlpha: 1,
       })
       this.needsRender = true
     } else if (d.kind === 'note') {

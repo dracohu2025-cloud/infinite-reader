@@ -226,6 +226,10 @@ export interface BookmarkObjectPose {
   tucked: boolean
   /** Optional card-local Y cutoff; fragments below it are discarded while tucked inside the stack. */
   clipLocalY?: number
+  /** Optional card-local Y boundary where the bookmark enters the active page and begins fading. */
+  fadeLocalY?: number
+  /** Target opacity below fadeLocalY (1 = solid card, ~0.22 = translucent over page text). */
+  fadeAlpha?: number
 }
 
 /**
@@ -245,6 +249,9 @@ export class BookmarkObject {
   private backTex: THREE.CanvasTexture
   private shadowMat: THREE.MeshBasicMaterial
   private clipUniform = { value: -100 }
+  private fadeYUniform = { value: -100 }
+  private fadeAlphaUniform = { value: 1 }
+  private curFadeAlpha = 1
 
   pose: BookmarkObjectPose = { x: 0, y: 0, z: 0.05, rotZ: 0, rotY: 0, tucked: true }
   target: BookmarkObjectPose = { x: 0, y: 0, z: 0.05, rotZ: 0, rotY: 0, tucked: true }
@@ -265,33 +272,40 @@ export class BookmarkObject {
     const applyClip = (mat: THREE.MeshStandardMaterial, key: string) => {
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uClipLocalY = this.clipUniform
+        shader.uniforms.uFadeLocalY = this.fadeYUniform
+        shader.uniforms.uFadeAlpha = this.fadeAlphaUniform
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', '#include <common>\nvarying float vCardLocalY;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCardLocalY = position.y;')
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying float vCardLocalY;\nuniform float uClipLocalY;')
+          .replace('#include <common>', '#include <common>\nvarying float vCardLocalY;\nuniform float uClipLocalY;\nuniform float uFadeLocalY;\nuniform float uFadeAlpha;')
           .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCardLocalY < uClipLocalY) discard;')
+          .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\nif (uFadeAlpha < 0.999) {\n  float _bmFade = smoothstep(uFadeLocalY + 0.04, uFadeLocalY - 0.24, vCardLocalY);\n  diffuseColor.a *= mix(1.0, uFadeAlpha, _bmFade);\n}')
       }
-      mat.customProgramCacheKey = () => `bookmark-clip-${key}`
+      mat.customProgramCacheKey = () => `bookmark-clip-v2-${key}`
       return mat
     }
     this.frontMat = applyClip(new THREE.MeshStandardMaterial({
       map: this.frontTex,
       roughness: 0.9,
       metalness: 0,
+      transparent: true,
     }), 'front')
     this.backMat = applyClip(new THREE.MeshStandardMaterial({
       map: this.backTex,
       roughness: 0.92,
       metalness: 0,
+      transparent: true,
     }), 'back')
     this.edgeMat = applyClip(new THREE.MeshStandardMaterial({
       color: '#c9bba0',
       roughness: 0.95,
       metalness: 0,
+      transparent: true,
     }), 'edge')
     this.mesh = new THREE.Mesh(this.geo, [this.frontMat, this.backMat, this.edgeMat])
     this.mesh.name = 'bird-bookmark'
+    this.mesh.renderOrder = 2
     this.mesh.castShadow = true
     this.mesh.receiveShadow = true
     this.mesh.userData.bookmark = true
@@ -313,6 +327,7 @@ export class BookmarkObject {
     this.target = { ...pose }
     if (instant || !this.initialized) {
       this.pose = { ...pose }
+      this.curFadeAlpha = pose.fadeAlpha ?? 1
       this.initialized = true
       this.apply()
     }
@@ -332,7 +347,8 @@ export class BookmarkObject {
     const dr = Math.abs(this.target.rotZ - this.pose.rotZ) + Math.abs(this.target.rotY - this.pose.rotY)
     const dl = Math.abs(this.liftTarget - this.lift)
     const dh = Math.abs(this.hoverTarget - this.hover)
-    return dx > 0.002 || dy > 0.002 || dz > 0.001 || dr > 0.001 || dl > 0.004 || dh > 0.004
+    const da = Math.abs((this.target.fadeAlpha ?? 1) - this.curFadeAlpha)
+    return dx > 0.002 || dy > 0.002 || dz > 0.001 || dr > 0.001 || dl > 0.004 || dh > 0.004 || da > 0.005
   }
 
   update(dt: number) {
@@ -347,6 +363,11 @@ export class BookmarkObject {
     this.pose.rotY += (this.target.rotY - this.pose.rotY) * a
     this.pose.tucked = this.target.tucked
     this.pose.clipLocalY = this.target.clipLocalY
+    this.pose.fadeLocalY = this.target.fadeLocalY
+    this.pose.fadeAlpha = this.target.fadeAlpha
+    const targetAlpha = this.held ? 1 : (this.target.fadeAlpha ?? 1)
+    this.curFadeAlpha += (targetAlpha - this.curFadeAlpha) * (1 - Math.exp(-dt * 12))
+    if (Math.abs(targetAlpha - this.curFadeAlpha) <= 0.005) this.curFadeAlpha = targetAlpha
     this.lift += (this.liftTarget - this.lift) * la
     this.hover += (this.hoverTarget - this.hover) * ha
     if (Math.abs(this.target.x - this.pose.x) <= 0.002) this.pose.x = this.target.x
@@ -371,6 +392,15 @@ export class BookmarkObject {
     this.clipUniform.value = settledInSlot && typeof this.pose.clipLocalY === 'number'
       ? this.pose.clipLocalY
       : -100
+    const fadeActive = !this.held && typeof this.pose.fadeLocalY === 'number' && this.curFadeAlpha < 0.995
+    this.fadeYUniform.value = typeof this.pose.fadeLocalY === 'number' ? this.pose.fadeLocalY : -100
+    this.fadeAlphaUniform.value = this.held ? 1 : this.curFadeAlpha
+    // Disable depth writes while translucent over text so blending stays smooth; keep solid mode writing depth.
+    const writeDepth = !fadeActive
+    this.frontMat.depthWrite = writeDepth
+    this.backMat.depthWrite = writeDepth
+    this.edgeMat.depthWrite = writeDepth
+    this.mesh.castShadow = !fadeActive
 
     const showShadow = this.group.visible && (!this.pose.tucked || this.lift > 0.05)
     this.shadow.visible = showShadow

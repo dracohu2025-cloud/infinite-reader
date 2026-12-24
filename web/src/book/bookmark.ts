@@ -28,9 +28,9 @@ export const BOOKMARK_DESIGNS: Readonly<Record<BookmarkDesignId, BookmarkDesign>
     width: 2.08,
     height: 4.0,
     thickness: 0.024,
-    peekHead: 1.48,
+    peekHead: 1.38,
     peekFore: 1.15,
-    hoverSlide: 0.68,
+    hoverSlide: 0.42,
   },
 }
 
@@ -86,9 +86,13 @@ export interface BookmarkWorldPose {
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
+export const DEFAULT_BOOKMARK_HEAD_POS = 0.165
+/** Resting opacity for the portion of the bookmark draped over active page text. */
+export const BOOKMARK_PAGE_GHOST_ALPHA = 0.17
+
 export function clampEdgePos(edge: BookmarkEdge, pos: number): number {
-  if (!Number.isFinite(pos)) return edge === 'head' ? 0.66 : 0.24
-  return edge === 'head' ? clamp(pos, 0.24, 0.82) : clamp(pos, 0.16, 0.84)
+  if (!Number.isFinite(pos)) return edge === 'head' ? DEFAULT_BOOKMARK_HEAD_POS : 0.24
+  return edge === 'head' ? clamp(pos, 0.06, 0.82) : clamp(pos, 0.16, 0.84)
 }
 
 export function createBookmark(anchor: { chapter: number; start: number; pdfPage?: number }, opts?: Partial<Pick<Bookmark, 'edge' | 'edgePos' | 'placement' | 'x' | 'y' | 'rot' | 'designId'>>): Bookmark {
@@ -100,10 +104,10 @@ export function createBookmark(anchor: { chapter: number; start: number; pdfPage
     ...(typeof anchor.pdfPage === 'number' && Number.isInteger(anchor.pdfPage) && anchor.pdfPage >= 1 ? { pdfPage: anchor.pdfPage } : {}),
     placement: opts?.placement === 'desk' ? 'desk' : 'tucked',
     edge,
-    edgePos: clampEdgePos(edge, opts?.edgePos ?? (edge === 'head' ? 0.66 : 0.24)),
-    x: Number.isFinite(opts?.x) ? opts!.x! : 8.15,
-    y: Number.isFinite(opts?.y) ? opts!.y! : 0.2,
-    rot: Number.isFinite(opts?.rot) ? clamp(opts!.rot!, -Math.PI, Math.PI) : -0.06,
+    edgePos: clampEdgePos(edge, opts?.edgePos ?? (edge === 'head' ? DEFAULT_BOOKMARK_HEAD_POS : 0.24)),
+    x: Number.isFinite(opts?.x) ? opts!.x! : 8.32,
+    y: Number.isFinite(opts?.y) ? opts!.y! : 0.15,
+    rot: Number.isFinite(opts?.rot) ? clamp(opts!.rot!, -Math.PI, Math.PI) : -0.065,
     updatedAt: Date.now(),
   }
 }
@@ -126,7 +130,7 @@ export function normalizeBookmark(raw: unknown): Bookmark | null {
     ...(pdfPage !== undefined ? { pdfPage } : {}),
     placement,
     edge,
-    edgePos: clampEdgePos(edge, typeof r.edgePos === 'number' ? r.edgePos : edge === 'head' ? 0.66 : 0.24),
+    edgePos: clampEdgePos(edge, typeof r.edgePos === 'number' ? r.edgePos : edge === 'head' ? DEFAULT_BOOKMARK_HEAD_POS : 0.24),
     x: typeof r.x === 'number' && Number.isFinite(r.x) ? r.x : 8.15,
     y: typeof r.y === 'number' && Number.isFinite(r.y) ? r.y : 0.2,
     rot: typeof r.rot === 'number' && Number.isFinite(r.rot) ? clamp(r.rot, -Math.PI, Math.PI) : -0.06,
@@ -205,7 +209,7 @@ export function resolveBookmarkDrop(
   const halfH = geom.H / 2
   const side: 1 | -1 = geom.desktopSingleSheet ? 1 : (bx >= 0 ? 1 : -1)
   const ax = geom.desktopSingleSheet ? bx + geom.W * 0.5 : Math.abs(bx)
-  const nearHead = worldY >= halfH - 0.75 && worldY <= halfH + 1.15 && ax >= 0.45 && ax <= geom.W + 0.35
+  const nearHead = worldY >= halfH - 0.75 && worldY <= halfH + 1.15 && ax >= 0 && ax <= geom.W + 0.35
   if (nearHead) {
     return {
       placement: 'tucked',
@@ -235,6 +239,7 @@ export function bookmarkTuckedWorldPose(
   leaf: number,
   geom: BookmarkBookGeometry,
   hoverAmount = 0,
+  opts?: { overlay?: boolean },
 ): BookmarkWorldPose {
   const d = BOOKMARK_DESIGNS[bookmark.designId]
   const maxLeaf = Math.max(0, geom.N - 1)
@@ -263,17 +268,47 @@ export function bookmarkTuckedWorldPose(
     const pos = clampEdgePos('head', bookmark.edgePos)
     const protrusion = d.peekHead + slide
     ax = pos * geom.W
+    // Keep the card inside the hardcover spine edge when the book is closing or closed.
+    if (geom.psi < Math.PI * 0.85) {
+      const closedBlend = clamp((Math.PI * 0.85 - geom.psi) / (Math.PI * 0.5), 0, 1)
+      const safeAx = Math.max(ax, d.width * 0.5 + 0.06)
+      ax += (safeAx - ax) * closedBlend
+    }
     lx = side * ax
     ly = halfH + protrusion - baseHalf
     localRotZ = 0
   }
 
-  // Tuck slightly beneath the owning leaf's outer surface so the lower body disappears
-  // cleanly inside the page stack with zero text obstruction.
+  // When draped visibly over the active spread (`overlay`), hover keeps the top tucked just above the page
+  // while lifting slightly; otherwise ride snugly beneath the owning leaf inside the stack.
   const rawHeight = onLeft
     ? geom.tb + geom.t * (k + 1)
     : geom.tb + geom.t * (geom.N - k)
   const surfaceZ = zFn(rawHeight, ax)
+  if (opts?.overlay && bookmark.edge === 'head' && !onLeft) {
+    const coverTop = geom.tb + geom.t * Math.max(geom.N - geom.nL, geom.nL)
+    return {
+      x: geom.groupX + lx,
+      y: ly,
+      z: Math.max(surfaceZ, zFn(coverTop, Math.max(ax, geom.W * 0.22))) + halfThickness + 0.022,
+      rotZ: 0,
+      rotY: 0,
+      tucked: true,
+      side: 1,
+    }
+  }
+  if (opts?.overlay && bookmark.edge === 'head' && onLeft) {
+    const coverTop = geom.tb + geom.t * Math.max(geom.N - geom.nL, geom.nL)
+    return {
+      x: geom.groupX + lx,
+      y: ly,
+      z: Math.max(surfaceZ, zFn(coverTop, Math.max(ax, geom.W * 0.22))) + halfThickness + 0.022,
+      rotZ: 0,
+      rotY: 0,
+      tucked: true,
+      side: -1,
+    }
+  }
   // Keep ample clearance below the covering leaf mesh so its beveled edge never z-fights through paper.
   const clearance = 0.028
   const minZ = geom.tb + halfThickness + 0.002

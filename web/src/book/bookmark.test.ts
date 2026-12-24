@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BOOKMARK_DESIGNS,
+  BOOKMARK_PAGE_GHOST_ALPHA,
+  DEFAULT_BOOKMARK_HEAD_POS,
   bookmarkDeskZ,
   bookmarkEquals,
   bookmarkLeafForPage,
@@ -22,7 +24,8 @@ test('bookmark normalization, validation, and state extraction', () => {
   assert.equal(bm.designId, 'crimson-sunbird')
   assert.equal(bm.placement, 'tucked')
   assert.equal(bm.edge, 'head')
-  assert.ok(bm.edgePos > 0.24 && bm.edgePos < 0.82)
+  assert.equal(bm.edgePos, DEFAULT_BOOKMARK_HEAD_POS)
+  assert.ok(bm.edgePos >= 0.06 && bm.edgePos <= 0.82)
 
   const restored = extractBookmarkFromState({ bookmark: { ...bm, edgePos: 2 } })
   assert.ok(restored)
@@ -44,6 +47,14 @@ test('bookmark page-to-leaf mapping respects spread parity and rtl', () => {
 
 test('drop resolver snaps near head and fore edges and leaves desk free elsewhere', () => {
   const geom = { W: 6.4, H: 9.2, groupX: 0 }
+  const spine = resolveBookmarkDrop(0.55, 4.9, geom, true)
+  assert.equal(spine.placement, 'tucked')
+  if (spine.placement === 'tucked') {
+    assert.equal(spine.edge, 'head')
+    assert.equal(spine.side, 1)
+    assert.ok(spine.edgePos <= 0.2)
+  }
+
   const head = resolveBookmarkDrop(4.1, 4.9, geom, true)
   assert.equal(head.placement, 'tucked')
   if (head.placement === 'tucked') {
@@ -61,6 +72,12 @@ test('drop resolver snaps near head and fore edges and leaves desk free elsewher
 
   const desk = resolveBookmarkDrop(8.4, -0.5, geom, true)
   assert.deepEqual(desk, { placement: 'desk', x: 8.4, y: -0.5 })
+
+  // Overlay pose drapes above the top sheet so the page-fade shader reveals the full card cleanly.
+  const overlayGeom = { W: 6.4, H: 9.2, tb: 0.11, t: 0.015, N: 40, nL: 12, zh: 0.41, psi: Math.PI, groupX: 0 }
+  const overlay = bookmarkTuckedWorldPose(createBookmark({ chapter: 0, start: 0 }), 12, overlayGeom, 0, { overlay: true })
+  assert.ok(overlay.z > overlayGeom.tb + overlayGeom.t * (overlayGeom.N - overlayGeom.nL))
+  assert.ok(BOOKMARK_PAGE_GHOST_ALPHA > 0.1 && BOOKMARK_PAGE_GHOST_ALPHA < 0.4)
 
   const spot = suggestedBookmarkDeskSpot(1, geom.W, geom.groupX)
   assert.deepEqual(resolveBookmarkDrop(spot.x, spot.y, geom, true), { placement: 'desk', x: spot.x, y: spot.y })
@@ -94,6 +111,10 @@ test('tucked pose peeks cleanly outside the head and folds smoothly with the lef
   assert.ok(leftClosed.x > -3.241)
   assert.ok(Math.abs(leftClosed.rotY - Math.PI) < 1e-6)
   assert.ok(leftClosed.z > baseGeom.zh)
+
+  // Default spine position never pokes past the left hardcover spine when closed.
+  const defaultClosed = bookmarkTuckedWorldPose(createBookmark({ chapter: 0, start: 0 }), 4, { ...baseGeom, psi: 0, groupX: -3.241 }, 0)
+  assert.ok(defaultClosed.x - d.width * 0.5 >= -3.241)
 })
 
 test('desk height clears both the wooden desk and stacked book pages', () => {
