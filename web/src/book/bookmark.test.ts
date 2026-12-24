@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BOOKMARK_DESIGNS,
+  BOOKMARK_ON_PAGE_ALPHA,
   BOOKMARK_PAGE_GHOST_ALPHA,
   DEFAULT_BOOKMARK_HEAD_POS,
   bookmarkDeskZ,
@@ -10,6 +11,7 @@ import {
   bookmarkTuckedWorldPose,
   createBookmark,
   extractBookmarkFromState,
+  isBookmarkOverOpenPages,
   normalizeBookmark,
   resolveBookmarkDrop,
   suggestedBookmarkDeskSpot,
@@ -126,4 +128,21 @@ test('desk height clears both the wooden desk and stacked book pages', () => {
   assert.ok(onDesk < 0.05)
   assert.ok(onPage > geom.tb + geom.t * (geom.N - geom.nL))
   assert.ok(onClosed > geom.tb * 2 + geom.t * geom.N)
+
+  // Thick-book spine gutter regression: a card centered at x=0 must clear BOTH curved outer stacks,
+  // not sink to the deep gutter floor and get swallowed on its right/left halves.
+  const dipProfile = (h: number, ax: number) => h - 0.62 * Math.max(0, h - 0.12) * Math.exp(-ax / 0.95)
+  const thickGeom = { W: 6.4, H: 9.2, tb: 0.11, t: 0.006, N: 190, nL: 90, zh: 0.68, psi: Math.PI, groupX: 0, profile: dipProfile }
+  const d = BOOKMARK_DESIGNS['crimson-sunbird']
+  const rightOuterHeight = dipProfile(thickGeom.tb + thickGeom.t * (thickGeom.N - thickGeom.nL), d.width * 0.5)
+  const gutterCenterZ = bookmarkDeskZ(0, -1, thickGeom)
+  assert.ok(gutterCenterZ - d.thickness * 0.5 > rightOuterHeight, `expected ${gutterCenterZ - d.thickness * 0.5} > ${rightOuterHeight}`)
+
+  const spineOverlay = bookmarkTuckedWorldPose(createBookmark({ chapter: 0, start: 0 }), 90, thickGeom, 0, { overlay: true })
+  const overlayRightOuterHeight = dipProfile(thickGeom.tb + thickGeom.t * (thickGeom.N - thickGeom.nL), DEFAULT_BOOKMARK_HEAD_POS * thickGeom.W + d.width * 0.5)
+  assert.ok(spineOverlay.z - d.thickness * 0.5 > overlayRightOuterHeight, `expected ${spineOverlay.z - d.thickness * 0.5} > ${overlayRightOuterHeight}`)
+
+  assert.equal(isBookmarkOverOpenPages(0.5, -1, thickGeom), true)
+  assert.equal(isBookmarkOverOpenPages(spot.x, spot.y, thickGeom), false)
+  assert.ok(BOOKMARK_ON_PAGE_ALPHA > 0.15 && BOOKMARK_ON_PAGE_ALPHA < 0.4)
 })

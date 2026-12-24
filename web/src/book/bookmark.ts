@@ -89,6 +89,64 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 export const DEFAULT_BOOKMARK_HEAD_POS = 0.165
 /** Resting opacity for the lower portion of the bookmark draped over active page text. */
 export const BOOKMARK_PAGE_GHOST_ALPHA = 0.15
+/** Resting opacity when the user manually places the bookmark anywhere over an open spread. */
+export const BOOKMARK_ON_PAGE_ALPHA = 0.24
+
+/**
+ * Sample the highest point of both curved page stacks beneath the horizontal span of the card
+ * so a flat rigid bookmark never clips into thick books around the spine gutter dip.
+ */
+function maxStackSurfaceUnderCard(
+  worldX: number,
+  worldY: number,
+  cardSpanX: number,
+  cardSpanY: number,
+  geom: Pick<BookmarkBookGeometry, 'W' | 'H' | 'tb' | 't' | 'N' | 'nL' | 'groupX' | 'psi' | 'profile'>,
+): number | null {
+  const zFn = geom.profile ?? ((h: number) => h)
+  const bx = worldX - geom.groupX
+  const halfX = cardSpanX * 0.5
+  const halfY = cardSpanY * 0.5
+  const isClosed = geom.psi < Math.PI * 0.45
+  if (isClosed) {
+    const overClosed = bx + halfX > -0.1 && bx - halfX < geom.W + 0.1 && Math.abs(worldY) < geom.H / 2 + halfY
+    if (!overClosed) return null
+    return geom.tb * 2 + geom.t * geom.N
+  }
+  if (Math.abs(worldY) >= geom.H / 2 + halfY || bx + halfX <= -geom.W - 0.1 || bx - halfX >= geom.W + 0.1) {
+    return null
+  }
+  const minBx = bx - halfX
+  const maxBx = bx + halfX
+  let highest = 0
+  let found = false
+  // Page height rises monotonically away from the spine gutter, so checking the outermost overlapped X
+  // on each stack bounds the entire curved surface beneath the bookmark.
+  if (maxBx > 0) {
+    const rightOuter = clamp(maxBx, 0, geom.W)
+    highest = Math.max(highest, zFn(geom.tb + geom.t * (geom.N - geom.nL), rightOuter))
+    found = true
+  }
+  if (minBx < 0) {
+    const leftOuter = clamp(-minBx, 0, geom.W)
+    highest = Math.max(highest, zFn(geom.tb + geom.t * geom.nL, leftOuter))
+    found = true
+  }
+  return found ? highest : null
+}
+
+/** Whether a flat-placed bookmark overlaps the visible open pages (rather than sitting off on the desk). */
+export function isBookmarkOverOpenPages(
+  worldX: number,
+  worldY: number,
+  geom: Pick<BookmarkBookGeometry, 'W' | 'H' | 'groupX' | 'psi'>,
+  designId: BookmarkDesignId = DEFAULT_BOOKMARK_DESIGN,
+): boolean {
+  if (geom.psi < Math.PI * 0.85) return false
+  const d = BOOKMARK_DESIGNS[designId]
+  const bx = worldX - geom.groupX
+  return Math.abs(bx) < geom.W + d.width * 0.35 && Math.abs(worldY) < geom.H * 0.5 + d.height * 0.25
+}
 
 export function clampEdgePos(edge: BookmarkEdge, pos: number): number {
   if (!Number.isFinite(pos)) return edge === 'head' ? DEFAULT_BOOKMARK_HEAD_POS : 0.24
@@ -279,34 +337,23 @@ export function bookmarkTuckedWorldPose(
     localRotZ = 0
   }
 
-  // When draped visibly over the active spread (`overlay`), hover keeps the top tucked just above the page
-  // while lifting slightly; otherwise ride snugly beneath the owning leaf inside the stack.
+  // When draped visibly over the active spread (`overlay`), clear the highest curved stack surface
+  // beneath the ENTIRE card width so thick books never clip the outer edge at the spine gutter.
   const rawHeight = onLeft
     ? geom.tb + geom.t * (k + 1)
     : geom.tb + geom.t * (geom.N - k)
   const surfaceZ = zFn(rawHeight, ax)
-  if (opts?.overlay && bookmark.edge === 'head' && !onLeft) {
-    const coverTop = geom.tb + geom.t * Math.max(geom.N - geom.nL, geom.nL)
+  if (opts?.overlay && bookmark.edge === 'head') {
+    const worldX = geom.groupX + lx
+    const maxUnder = maxStackSurfaceUnderCard(worldX, ly, d.width, d.height, geom) ?? surfaceZ
     return {
-      x: geom.groupX + lx,
+      x: worldX,
       y: ly,
-      z: Math.max(surfaceZ, zFn(coverTop, Math.max(ax, geom.W * 0.22))) + halfThickness + 0.022,
+      z: Math.max(surfaceZ, maxUnder) + halfThickness + 0.024,
       rotZ: 0,
       rotY: 0,
       tucked: true,
-      side: 1,
-    }
-  }
-  if (opts?.overlay && bookmark.edge === 'head' && onLeft) {
-    const coverTop = geom.tb + geom.t * Math.max(geom.N - geom.nL, geom.nL)
-    return {
-      x: geom.groupX + lx,
-      y: ly,
-      z: Math.max(surfaceZ, zFn(coverTop, Math.max(ax, geom.W * 0.22))) + halfThickness + 0.022,
-      rotZ: 0,
-      rotY: 0,
-      tucked: true,
-      side: -1,
+      side,
     }
   }
   // Keep ample clearance below the covering leaf mesh so its beveled edge never z-fights through paper.
@@ -343,7 +390,7 @@ export function bookmarkTuckedWorldPose(
   }
 }
 
-/** Smooth desk elevation above either the wooden table or the open/closed book stack. */
+/** Smooth desk elevation above either the wooden table or the highest curved page stack underneath the card. */
 export function bookmarkDeskZ(
   worldX: number,
   worldY: number,
@@ -351,22 +398,7 @@ export function bookmarkDeskZ(
   designId: BookmarkDesignId = DEFAULT_BOOKMARK_DESIGN,
 ): number {
   const d = BOOKMARK_DESIGNS[designId]
-  const halfCard = d.height * 0.5
-  const halfW = d.width * 0.5
-  const zFn = geom.profile ?? ((h: number) => h)
-  const isClosed = geom.psi < Math.PI * 0.45
-  const bx = worldX - geom.groupX
-  if (isClosed) {
-    const overClosed = bx >= -halfCard * 0.45 && bx <= geom.W + halfCard * 0.5 && Math.abs(worldY) <= geom.H / 2 + halfCard * 0.5
-    if (overClosed) return geom.tb * 2 + geom.t * geom.N + d.thickness * 0.5 + 0.024
-    return d.thickness * 0.5 + 0.014
-  }
-  const overBook = Math.abs(bx) < geom.W + halfW * 0.7 && Math.abs(worldY) < geom.H / 2 + halfW * 0.7
-  if (overBook) {
-    const side: 1 | -1 = bx >= 0 ? 1 : -1
-    const count = side === 1 ? geom.N - geom.nL : geom.nL
-    const ax = clamp(Math.abs(bx), 0, geom.W)
-    return zFn(geom.tb + geom.t * count, ax) + d.thickness * 0.5 + 0.022
-  }
+  const highest = maxStackSurfaceUnderCard(worldX, worldY, d.width, d.height, geom)
+  if (highest !== null) return highest + d.thickness * 0.5 + 0.024
   return d.thickness * 0.5 + 0.014
 }

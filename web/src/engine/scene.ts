@@ -24,11 +24,13 @@ import { BOOK, BookModel } from './book'
 import { BookmarkObject } from './bookmark'
 import {
   BOOKMARK_DESIGNS,
+  BOOKMARK_ON_PAGE_ALPHA,
   BOOKMARK_PAGE_GHOST_ALPHA,
   bookmarkDeskZ,
   bookmarkLeafForPage,
   bookmarkTuckedWorldPose,
   clampEdgePos,
+  isBookmarkOverOpenPages,
   resolveBookmarkDrop,
   suggestedBookmarkDeskSpot,
   type Bookmark,
@@ -1028,7 +1030,12 @@ export class ReaderScene {
       obj.liftTarget = 0
       obj.setVisible(true)
       const z = bookmarkDeskZ(this.bookmark.x, this.bookmark.y, geom, this.bookmark.designId)
-      obj.setTarget({ x: this.bookmark.x, y: this.bookmark.y, z, rotZ: this.bookmark.rot, rotY: 0, tucked: false, clipLocalY: -100, fadeLocalY: -100, fadeAlpha: 1 }, instant)
+      const overPages = isBookmarkOverOpenPages(this.bookmark.x, this.bookmark.y, geom, this.bookmark.designId)
+      // When manually placed over active pages, keep it softly translucent unless hovered/dragged;
+      // on the desk outside the book it stays 100% solid.
+      const fadeLocalY = overPages && !this.bookmarkHover ? 100 : -100
+      const fadeAlpha = overPages && !this.bookmarkHover ? BOOKMARK_ON_PAGE_ALPHA : 1
+      obj.setTarget({ x: this.bookmark.x, y: this.bookmark.y, z, rotZ: this.bookmark.rot, rotY: 0, tucked: false, clipLocalY: -100, fadeLocalY, fadeAlpha }, instant)
       return
     }
     // Hide briefly while its owning leaf is flying between stacks so it never clips through the arc.

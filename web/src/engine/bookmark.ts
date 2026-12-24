@@ -402,7 +402,7 @@ export class BookmarkObject {
     this.edgeMat.depthWrite = writeDepth
     this.mesh.castShadow = !fadeActive
 
-    const showShadow = this.group.visible && (!this.pose.tucked || this.lift > 0.05)
+    const showShadow = this.group.visible && !fadeActive && (!this.pose.tucked || this.lift > 0.05)
     this.shadow.visible = showShadow
     if (showShadow) {
       const shScale = 1 + this.lift * 0.1
