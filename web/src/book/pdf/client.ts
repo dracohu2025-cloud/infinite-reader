@@ -36,12 +36,36 @@ export interface PdfInspection {
 
 let pdfjsPromise: Promise<typeof import('pdfjs-dist')> | null = null
 
-/** Lazily load pdfjs-dist only when a PDF book is actually imported or opened. */
+export function pdfWorkerUrl(version: string): string {
+  return `/pdfjs/pdf.worker.min.mjs?v=${encodeURIComponent(version)}-legacy`
+}
+
+function ensurePdfJsRuntimePolyfills(): void {
+  const promiseCtor = Promise as PromiseConstructor & { withResolvers?: unknown }
+  if (typeof promiseCtor.withResolvers !== 'function') {
+    Object.defineProperty(Promise, 'withResolvers', {
+      configurable: true,
+      writable: true,
+      value: function withResolvers<T>() {
+        let resolve!: (value: T | PromiseLike<T>) => void
+        let reject!: (reason?: unknown) => void
+        const promise = new Promise<T>((res, rej) => {
+          resolve = res
+          reject = rej
+        })
+        return { promise, resolve, reject }
+      },
+    })
+  }
+}
+
+/** Lazily load pdfjs-dist legacy build only when a PDF book is actually imported or opened. */
 export async function loadPdfJs(): Promise<typeof import('pdfjs-dist')> {
   if (!pdfjsPromise) {
-    pdfjsPromise = import('pdfjs-dist').then((mod) => {
+    ensurePdfJsRuntimePolyfills()
+    pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs').then((mod) => {
       if (typeof window !== 'undefined') {
-        mod.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs'
+        mod.GlobalWorkerOptions.workerSrc = pdfWorkerUrl(mod.version || 'legacy')
       }
       return mod
     })

@@ -235,7 +235,9 @@ try {
   check(fileDownloads['cloud-zh'] === 1 && fileDownloads['cloud-alice'] === 1,
     'Cache all offline downloads only uncached books and skips already-cached EPUBs')
   await page.waitForFunction(async () => {
-    const cache = await caches.open('ir-assets-v1')
+    const cacheName = (await caches.keys()).find((k) => k.startsWith('ir-assets-'))
+    if (!cacheName) return false
+    const cache = await caches.open(cacheName)
     const keys = await cache.keys()
     return keys.some((req) => req.url.includes('lxgw-wenkai') && req.url.endsWith('.woff2'))
   }, { timeout: 15_000 })

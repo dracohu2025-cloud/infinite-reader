@@ -763,7 +763,11 @@ export const useReader = create<ReaderState>((set, get) => ({
       try {
         const head = new Uint8Array(await blob.slice(0, 1024).arrayBuffer())
         if (isPdfBytes(head)) {
-          warmServiceWorkerUrls(['/pdfjs/pdf.worker.min.mjs'])
+          const { loadPdfJs } = await import('../book/pdf/client')
+          const pdfjs = await loadPdfJs()
+          if (pdfjs.GlobalWorkerOptions.workerSrc) {
+            warmServiceWorkerUrls([pdfjs.GlobalWorkerOptions.workerSrc])
+          }
         } else {
           const [{ parseEpub }, { ensureBookFonts }, { ensureFonts }] = await Promise.all([
             import('../book/epub'),
