@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BOOKMARK_DESIGNS,
+  BOOKMARK_LAY_DURATION_S,
+  BOOKMARK_LAY_MOVE_S,
   BOOKMARK_ON_PAGE_ALPHA,
   BOOKMARK_PAGE_GHOST_ALPHA,
   BOOKMARK_RETURN_APPROACH_S,
@@ -142,16 +144,23 @@ test('tucked pose peeks cleanly outside the head and folds smoothly with the lef
   assert.ok(Math.abs(rightHover.y - rightRest.y - d.hoverSlide) < 1e-4)
   assert.ok(rightRest.z >= baseGeom.tb + d.thickness / 2 && rightRest.z <= baseGeom.tb + baseGeom.t * baseGeom.N)
 
-  // Left stack leaf lies on x < 0 when open, and folds cleanly across onto the closed right stack when psi = 0.
+  // Left stack leaf lies on x < 0 when open with its mirror-symmetric back face up (rotY = -PI),
+  // and folds back onto the closed right stack face-up (rotY = 0) when psi = 0.
   const leftOpen = bookmarkTuckedWorldPose(bm, 4, baseGeom, 0)
   assert.equal(leftOpen.side, -1)
   assert.ok(leftOpen.x < 0)
-  assert.ok(Math.abs(leftOpen.rotY) < 1e-6)
+  assert.ok(Math.abs(leftOpen.rotY + Math.PI) < 1e-6)
 
   const leftClosed = bookmarkTuckedWorldPose(bm, 4, { ...baseGeom, psi: 0, groupX: -3.241 }, 0)
   assert.ok(leftClosed.x > -3.241)
-  assert.ok(Math.abs(leftClosed.rotY - Math.PI) < 1e-6)
+  assert.ok(Math.abs(leftClosed.rotY) < 1e-6)
   assert.ok(leftClosed.z > baseGeom.zh)
+
+  // Left fore-edge keeps localRotZ = -PI/2 so R_y(-PI) * R_z(-PI/2) points local +Y outward (-X).
+  const leftFore = bookmarkTuckedWorldPose(createBookmark({ chapter: 0, start: 0 }, { edge: 'fore', edgePos: 0.3 }), 4, baseGeom, 0)
+  assert.equal(leftFore.side, -1)
+  assert.ok(Math.abs(leftFore.rotZ + Math.PI / 2) < 1e-6)
+  assert.ok(Math.abs(leftFore.rotY + Math.PI) < 1e-6)
 
   // Default spine position never pokes past the left hardcover spine when closed.
   const defaultClosed = bookmarkTuckedWorldPose(createBookmark({ chapter: 0, start: 0 }), 4, { ...baseGeom, psi: 0, groupX: -3.241 }, 0)
@@ -193,19 +202,37 @@ test('desk height clears both the wooden desk and stacked book pages', () => {
   assert.ok(BOOKMARK_ON_PAGE_ALPHA > 0.15 && BOOKMARK_ON_PAGE_ALPHA < 0.4)
 })
 
-test('return animation flies above the head/fore edge before sliding cleanly into the seam', () => {
+test('return animation lays directly onto an open spread and slides into the seam for buried pages', () => {
   const geom = { W: 6.4, H: 9.2, tb: 0.11, t: 0.015, N: 40, nL: 12, zh: 0.41, psi: Math.PI, groupX: 0 }
   const d = BOOKMARK_DESIGNS['crimson-sunbird']
   const bm = createBookmark({ chapter: 0, start: 0 }, { placement: 'desk', x: 8.3, y: 0.15 })
-  const slot = bookmarkTuckedWorldPose(bm, 12, geom, 0, { overlay: false })
   const from = { x: 8.3, y: 0.15, z: 0.03, rotZ: -0.065, rotY: 0, fadeAlpha: BOOKMARK_ON_PAGE_ALPHA }
 
-  const start = sampleBookmarkReturnPose(from, slot, bm, 0, { ...geom, clearZ: 0.72 })
+  // Mode 'lay' (bookmark belongs to the currently open spread): arcs straight onto the open page, unclipped & opaque.
+  const openSlot = bookmarkTuckedWorldPose(bm, 12, geom, 0, { overlay: true })
+  const layMid = sampleBookmarkReturnPose(from, openSlot, bm, BOOKMARK_LAY_MOVE_S * 0.5, { ...geom, clearZ: 0.72 }, 'lay')
+  assert.equal(layMid.done, false)
+  assert.equal(layMid.clipLocalY, -100)
+  assert.ok(layMid.y < geom.H * 0.5 + d.height * 0.5, 'lay mode must arc directly onto the open page instead of flying above the top edge')
+  assert.ok(layMid.z > openSlot.z)
+
+  const layEnd = sampleBookmarkReturnPose(from, openSlot, bm, BOOKMARK_LAY_DURATION_S, { ...geom, clearZ: 0.72 }, 'lay')
+  assert.equal(layEnd.done, true)
+  assert.equal(layEnd.tucked, true)
+  assert.equal(layEnd.clipLocalY, -100)
+  assert.equal(layEnd.fadeAlpha, 1)
+  assert.ok(Math.abs(layEnd.x - openSlot.x) < 1e-4)
+  assert.ok(Math.abs(layEnd.y - openSlot.y) < 1e-4)
+  assert.ok(Math.abs(layEnd.z - openSlot.z) < 1e-4)
+
+  // Mode 'seam' (bookmark belongs to a buried stack page): hovers outside the edge, then slides into the seam.
+  const slot = bookmarkTuckedWorldPose(bm, 4, geom, 0, { overlay: false })
+  const start = sampleBookmarkReturnPose(from, slot, bm, 0, { ...geom, clearZ: 0.72 }, 'seam')
   assert.equal(start.done, false)
   assert.equal(start.tucked, false)
   assert.ok(Math.abs(start.x - from.x) < 1e-4)
 
-  const hover = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S, { ...geom, clearZ: 0.72 })
+  const hover = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S, { ...geom, clearZ: 0.72 }, 'seam')
   assert.equal(hover.done, false)
   assert.equal(hover.tucked, false)
   assert.ok(Math.abs(hover.x - slot.x) < 1e-4)
@@ -214,13 +241,13 @@ test('return animation flies above the head/fore edge before sliding cleanly int
   assert.equal(hover.fadeAlpha, 1)
   assert.equal(hover.clipLocalY, -100)
 
-  const midSlide = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S + 0.14, { ...geom, clearZ: 0.72 })
+  const midSlide = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S + 0.14, { ...geom, clearZ: 0.72 }, 'seam')
   assert.equal(midSlide.done, false)
   assert.equal(midSlide.tucked, true)
   assert.equal(midSlide.fadeAlpha, 1)
   assert.ok(Math.abs(midSlide.clipLocalY - (geom.H * 0.5 - midSlide.y - 0.015)) < 1e-4)
 
-  const end = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_DURATION_S, { ...geom, clearZ: 0.72 })
+  const end = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_DURATION_S, { ...geom, clearZ: 0.72 }, 'seam')
   assert.equal(end.done, true)
   assert.equal(end.tucked, true)
   assert.ok(Math.abs(end.x - slot.x) < 1e-4)
@@ -229,10 +256,10 @@ test('return animation flies above the head/fore edge before sliding cleanly int
   assert.equal(end.fadeAlpha, 1)
   assert.ok(Math.abs(end.clipLocalY - (d.height * 0.5 - d.peekHead - 0.02)) < 1e-4)
 
-  // Fore-edge return hovers outside the fore edge along the horizontal axis.
+  // Fore-edge seam return hovers outside the fore edge along the horizontal axis.
   const foreBm = createBookmark({ chapter: 0, start: 0 }, { placement: 'desk', edge: 'fore', edgePos: 0.3 })
   const foreSlot = bookmarkTuckedWorldPose(foreBm, 12, geom, 0, { overlay: false })
-  const foreHover = sampleBookmarkReturnPose(from, foreSlot, foreBm, BOOKMARK_RETURN_APPROACH_S, geom)
+  const foreHover = sampleBookmarkReturnPose(from, foreSlot, foreBm, BOOKMARK_RETURN_APPROACH_S, geom, 'seam')
   assert.ok(foreHover.x > geom.W + d.height * 0.5)
   assert.ok(Math.abs(foreHover.y - foreSlot.y) < 1e-4)
 })

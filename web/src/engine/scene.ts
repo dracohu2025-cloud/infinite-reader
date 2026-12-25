@@ -37,6 +37,7 @@ import {
   suggestedBookmarkDeskSpot,
   type Bookmark,
   type BookmarkBookGeometry,
+  type BookmarkReturnMode,
   type BookmarkWorldPose,
 } from '../book/bookmark'
 import type { CoverSet } from './cover'
@@ -175,6 +176,7 @@ export class ReaderScene {
   private bookmarkHover = false
   private bookmarkReturn: {
     elapsed: number
+    mode: BookmarkReturnMode
     from: { x: number; y: number; z: number; rotZ: number; rotY: number; fadeAlpha: number }
     slot: BookmarkWorldPose
     bookmark: Bookmark
@@ -1045,8 +1047,9 @@ export class ReaderScene {
   }
 
   /**
-   * Play the two-stage "fly above the slot -> slide into the page seam" animation
-   * before executing a deferred page turn or book close.
+   * Play the return-to-book animation before executing a deferred page turn or book close:
+   * - On the bookmarked spread: lays the card smoothly directly ON TOP of the open page so the turning page flips with it.
+   * - On another spread: flies above the buried stack edge and slides into the page seam.
    */
   private startBookmarkReturn(onComplete: () => void) {
     if (this.bookmarkReturn) {
@@ -1071,8 +1074,9 @@ export class ReaderScene {
       rtl: this.isRtl,
       settledTurned: geom.nL,
     })
-    // Always tuck physically behind the stack's covering leaf before turning away or closing.
-    const slot = bookmarkTuckedWorldPose(cur, leaf, geom, 0, { overlay: false })
+    const onCurrent = b.fullyOpen && this.isBookmarkOnCurrentSpread(cur)
+    const mode: BookmarkReturnMode = onCurrent ? 'lay' : 'seam'
+    const slot = bookmarkTuckedWorldPose(cur, leaf, geom, 0, { overlay: onCurrent })
     this.bookmarkHover = false
     obj.held = false
     obj.hoverTarget = 0
@@ -1081,6 +1085,7 @@ export class ReaderScene {
     this.canvas.style.cursor = ''
     this.bookmarkReturn = {
       elapsed: 0,
+      mode,
       from: {
         x: obj.pose.x,
         y: obj.pose.y,
@@ -1112,7 +1117,7 @@ export class ReaderScene {
       H: b.H,
       groupX: b.group.position.x,
       clearZ,
-    })
+    }, r.mode)
     obj.setPoseImmediate({
       x: sample.x,
       y: sample.y,
@@ -1156,7 +1161,7 @@ export class ReaderScene {
       obj.setVisible(false)
       return
     }
-    const { leaf } = bookmarkLeafForPage(pageIdx, geom.N, {
+    const { leaf, side } = bookmarkLeafForPage(pageIdx, geom.N, {
       singleSheet: this.isSingleSheet,
       rtl: this.isRtl,
       settledTurned: geom.nL,
@@ -1174,24 +1179,76 @@ export class ReaderScene {
       obj.setTarget({ x: this.bookmark.x, y: this.bookmark.y, z, rotZ: this.bookmark.rot, rotY: 0, tucked: false, clipLocalY: -100, fadeLocalY, fadeAlpha }, instant)
       return
     }
-    // Hide briefly while its owning leaf is flying between stacks so it never clips through the arc.
+    const design = BOOKMARK_DESIGNS[this.bookmark.designId]
+    // Ride directly on the bookmarked leaf as it turns across the spine so the card flips over
+    // with the page and smoothly reveals its mirror-symmetric back face.
     if (this.book.isLeafFlying(leaf)) {
-      obj.setVisible(false)
+      const pos = clampEdgePos(this.bookmark.edge, this.bookmark.edgePos)
+      const halfH = design.height * 0.5
+      const peek = this.bookmark.edge === 'fore' ? design.peekFore : design.peekHead
+      const pageTopLocalY = halfH - peek
+      const uCenter = this.bookmark.edge === 'fore'
+        ? clamp((geom.W + peek - halfH) / geom.W, 0.5, 0.96)
+        : pos
+      const halfU = this.bookmark.edge === 'fore'
+        ? 0.08
+        : (design.width * 0.5) / geom.W
+      const ly = this.bookmark.edge === 'fore'
+        ? geom.H * 0.5 - pos * geom.H
+        : geom.H * 0.5 + peek - halfH
+      const vCenter = clamp((ly + geom.H * 0.5) / geom.H, 0.08, 0.96)
+      const frame = this.book.flyingLeafFrame(leaf, uCenter, vCenter, halfU)
+      if (!frame) {
+        obj.setVisible(false)
+        return
+      }
+      const offset = frame.bowFront + design.thickness * 0.5 + 0.022
+      const alongFore = peek - halfH
+      const worldX = this.bookmark.edge === 'fore'
+        ? frame.foreX + frame.tx * alongFore + frame.nx * offset
+        : frame.x + frame.nx * offset
+      const worldZ = this.bookmark.edge === 'fore'
+        ? frame.foreZ + frame.tz * alongFore + frame.nz * offset
+        : frame.z + frame.nz * offset
+      // Once past vertical (angle >= pi/2), the leaf's back face faces the reader so clip the
+      // buried lower card cleanly behind the page while keeping the mirror-symmetric top exposed.
+      const behindLeaf = frame.angle >= Math.PI * 0.5
+      obj.setVisible(true)
+      obj.setPoseImmediate({
+        x: worldX,
+        y: ly,
+        z: worldZ,
+        rotZ: this.bookmark.edge === 'fore' ? -Math.PI / 2 : 0,
+        rotY: -frame.angle,
+        tucked: true,
+        clipLocalY: behindLeaf ? pageTopLocalY - 0.02 : -100,
+        fadeLocalY: -100,
+        fadeAlpha: 1,
+      }, 0)
       return
     }
     obj.hoverTarget = this.bookmarkHover && this.book.fullyOpen ? 1 : 0
     obj.liftTarget = 0
-    const design = BOOKMARK_DESIGNS[this.bookmark.designId]
-    const onCurrentHead = this.book.fullyOpen && !this.book.busy && this.bookmark.edge === 'head' && this.isBookmarkOnCurrentSpread(this.bookmark)
+    const onSpread = this.isBookmarkOnCurrentSpread(this.bookmark)
+    const onCurrentHead = this.book.fullyOpen && !this.book.busy && this.bookmark.edge === 'head' && onSpread
+    // While another leaf is turning onto our side (or the cover is starting to close), keep the
+    // card visibly resting flat on the open spread until the incoming page/cover sweeps over it.
+    const restingOnOpenDuringMotion = onSpread && this.book.busy
+      && this.book.psi > Math.PI * 0.45
+      && !this.book.isSideCoveredByLandingLeaf(side)
     const peek = (this.bookmark.edge === 'fore' ? design.peekFore : design.peekHead) + obj.hover * design.hoverSlide
     const pageTopLocalY = design.height * 0.5 - peek
-    const pose = bookmarkTuckedWorldPose(this.bookmark, leaf, geom, obj.hover, { overlay: onCurrentHead })
+    const pose = bookmarkTuckedWorldPose(this.bookmark, leaf, geom, obj.hover, {
+      overlay: onCurrentHead || restingOnOpenDuringMotion,
+    })
     obj.setVisible(true)
     if (onCurrentHead) {
       // Drape the full card over the spine margin: opaque above the page edge, translucent over text,
       // and smoothly restored to solid on hover or drag.
       const fadeAlpha = this.bookmarkHover ? 1 : BOOKMARK_PAGE_GHOST_ALPHA
       obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY: -100, fadeLocalY: pageTopLocalY, fadeAlpha }, instant)
+    } else if (restingOnOpenDuringMotion) {
+      obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY: -100, fadeLocalY: -100, fadeAlpha: 1 }, instant)
     } else {
       const clipLocalY = pageTopLocalY - 0.02
       // Ride in lockstep with the hinged page stack while opening or closing the cover.

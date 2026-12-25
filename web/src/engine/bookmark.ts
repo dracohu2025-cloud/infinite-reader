@@ -69,30 +69,11 @@ function drawRectCardBorder(g: CanvasRenderingContext2D, w: number, h: number) {
   g.restore()
 }
 
-function drawBackPlateLabel(g: CanvasRenderingContext2D, w: number, h: number, designId: BookmarkDesignId) {
-  const design = BOOKMARK_DESIGNS[designId]
-  const pillW = w * 0.62
-  const pillH = h * 0.095
-  const px = (w - pillW) / 2
-  const py = h * 0.72
-  g.save()
-  g.fillStyle = 'rgba(244, 236, 220, 0.84)'
-  g.strokeStyle = 'rgba(104, 80, 50, 0.34)'
-  g.lineWidth = 1.2
-  g.beginPath()
-  g.roundRect(px, py, pillW, pillH, 8)
-  g.fill()
-  g.stroke()
-
-  g.fillStyle = 'rgba(72, 54, 34, 0.84)'
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  g.font = 'italic 23px "EB Garamond", Georgia, serif'
-  g.fillText(design.latinName, w / 2, py + pillH * 0.38)
-  g.fillStyle = 'rgba(78, 58, 38, 0.72)'
-  g.font = '19px "Noto Serif SC", "Songti SC", serif'
-  g.fillText(design.zhName, w / 2, py + pillH * 0.7)
-  g.restore()
+function shortestAngleDelta(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2)
+  if (d > Math.PI) d -= Math.PI * 2
+  if (d < -Math.PI) d += Math.PI * 2
+  return d
 }
 
 function createBookmarkTextures(designId: BookmarkDesignId, onReady?: () => void): { frontTex: THREE.CanvasTexture; backTex: THREE.CanvasTexture } {
@@ -112,7 +93,6 @@ function createBookmarkTextures(designId: BookmarkDesignId, onReady?: () => void
   const bg = bc.getContext('2d')!
   drawCottonPaperBase(bg, TEX_W, TEX_H, 83)
   drawRectCardBorder(bg, TEX_W, TEX_H)
-  drawBackPlateLabel(bg, TEX_W, TEX_H, designId)
   const backTex = new THREE.CanvasTexture(bc)
   backTex.colorSpace = THREE.SRGBColorSpace
   backTex.anisotropy = 8
@@ -126,14 +106,15 @@ function createBookmarkTextures(designId: BookmarkDesignId, onReady?: () => void
     drawRectCardBorder(fg, TEX_W, TEX_H)
     frontTex.needsUpdate = true
 
-    // Back: full-bleed matching botanical artwork (slightly softened) so the peeking edge is rich
-    // even when folded from the left stack on a closed book, paired with a small museum plate label.
+    // Back: true double-sided mirror-symmetric full-bleed artwork registered back-to-back with the front,
+    // so flipping the card over with a turning page reveals an exact mirror image.
     bg.clearRect(0, 0, TEX_W, TEX_H)
+    bg.save()
+    bg.translate(TEX_W, 0)
+    bg.scale(-1, 1)
     bg.drawImage(img, 0, 0, TEX_W, TEX_H)
-    bg.fillStyle = 'rgba(232, 222, 200, 0.14)'
-    bg.fillRect(0, 0, TEX_W, TEX_H)
+    bg.restore()
     drawRectCardBorder(bg, TEX_W, TEX_H)
-    drawBackPlateLabel(bg, TEX_W, TEX_H, designId)
     backTex.needsUpdate = true
 
     onReady?.()
@@ -361,7 +342,8 @@ export class BookmarkObject {
     const dx = Math.abs(this.target.x - this.pose.x)
     const dy = Math.abs(this.target.y - this.pose.y)
     const dz = Math.abs(this.target.z - this.pose.z)
-    const dr = Math.abs(this.target.rotZ - this.pose.rotZ) + Math.abs(this.target.rotY - this.pose.rotY)
+    const dr = Math.abs(shortestAngleDelta(this.pose.rotZ, this.target.rotZ))
+      + Math.abs(shortestAngleDelta(this.pose.rotY, this.target.rotY))
     const dl = Math.abs(this.liftTarget - this.lift)
     const dh = Math.abs(this.hoverTarget - this.hover)
     const da = Math.abs((this.target.fadeAlpha ?? 1) - this.curFadeAlpha)
@@ -376,8 +358,10 @@ export class BookmarkObject {
     this.pose.x += (this.target.x - this.pose.x) * a
     this.pose.y += (this.target.y - this.pose.y) * a
     this.pose.z += (this.target.z - this.pose.z) * a
-    this.pose.rotZ += (this.target.rotZ - this.pose.rotZ) * a
-    this.pose.rotY += (this.target.rotY - this.pose.rotY) * a
+    const dRotZ = shortestAngleDelta(this.pose.rotZ, this.target.rotZ)
+    const dRotY = shortestAngleDelta(this.pose.rotY, this.target.rotY)
+    this.pose.rotZ += dRotZ * a
+    this.pose.rotY += dRotY * a
     this.pose.tucked = this.target.tucked
     this.pose.clipLocalY = this.target.clipLocalY
     this.pose.fadeLocalY = this.target.fadeLocalY
@@ -390,8 +374,8 @@ export class BookmarkObject {
     if (Math.abs(this.target.x - this.pose.x) <= 0.002) this.pose.x = this.target.x
     if (Math.abs(this.target.y - this.pose.y) <= 0.002) this.pose.y = this.target.y
     if (Math.abs(this.target.z - this.pose.z) <= 0.001) this.pose.z = this.target.z
-    if (Math.abs(this.target.rotZ - this.pose.rotZ) <= 0.001) this.pose.rotZ = this.target.rotZ
-    if (Math.abs(this.target.rotY - this.pose.rotY) <= 0.001) this.pose.rotY = this.target.rotY
+    if (Math.abs(shortestAngleDelta(this.pose.rotZ, this.target.rotZ)) <= 0.001) this.pose.rotZ = this.target.rotZ
+    if (Math.abs(shortestAngleDelta(this.pose.rotY, this.target.rotY)) <= 0.001) this.pose.rotY = this.target.rotY
     if (Math.abs(this.liftTarget - this.lift) <= 0.004) this.lift = this.liftTarget
     if (Math.abs(this.hoverTarget - this.hover) <= 0.004) this.hover = this.hoverTarget
     this.apply()

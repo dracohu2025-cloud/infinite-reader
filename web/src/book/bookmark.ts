@@ -332,7 +332,8 @@ export function bookmarkTuckedWorldPose(
     ax = Math.max(0, geom.W + protrusion - baseHalf)
     lx = side * ax
     ly = halfH - pos * geom.H
-    localRotZ = side === 1 ? -Math.PI / 2 : Math.PI / 2
+    // With rotY = -Math.PI on the left stack, localRotZ = -Math.PI/2 points local +Y outward on both stacks.
+    localRotZ = -Math.PI / 2
   } else {
     const pos = clampEdgePos('head', bookmark.edgePos)
     const protrusion = d.peekHead + slide
@@ -354,15 +355,17 @@ export function bookmarkTuckedWorldPose(
     ? geom.tb + geom.t * (k + 1)
     : geom.tb + geom.t * (geom.N - k)
   const surfaceZ = zFn(rawHeight, ax)
-  if (opts?.overlay && bookmark.edge === 'head') {
+  if (opts?.overlay) {
     const worldX = geom.groupX + lx
-    const maxUnder = maxStackSurfaceUnderCard(worldX, ly, d.width, d.height, geom) ?? surfaceZ
+    const spanX = bookmark.edge === 'fore' ? d.height : d.width
+    const spanY = bookmark.edge === 'fore' ? d.width : d.height
+    const maxUnder = maxStackSurfaceUnderCard(worldX, ly, spanX, spanY, geom) ?? surfaceZ
     return {
       x: worldX,
       y: ly,
       z: Math.max(surfaceZ, maxUnder) + halfThickness + 0.024,
-      rotZ: 0,
-      rotY: 0,
+      rotZ: localRotZ,
+      rotY: onLeft ? -Math.PI : 0,
       tucked: true,
       side,
     }
@@ -386,6 +389,8 @@ export function bookmarkTuckedWorldPose(
   }
 
   // Left stack is mounted on leftContent (shifted by -zh) inside leftPivot (shifted by +zh, rotated by theta=pi-psi).
+  // A leaf turned onto the left stack flipped by -pi around the spine, so its back face faces up when open
+  // (`rotY = -pi`) and folds back face-up (`rotY = 0`) when the front cover closes (`theta = pi`).
   const theta = Math.PI - geom.psi
   const relZ = lz - geom.zh
   const cos = Math.cos(theta)
@@ -395,7 +400,7 @@ export function bookmarkTuckedWorldPose(
     y: ly,
     z: geom.zh - lx * sin + relZ * cos,
     rotZ: localRotZ,
-    rotY: theta,
+    rotY: -Math.PI + theta,
     tucked: true,
     side: -1,
   }
@@ -419,6 +424,12 @@ export const BOOKMARK_RETURN_SLIDE_S = 0.28
 export const BOOKMARK_RETURN_HOLD_S = 0.06
 export const BOOKMARK_RETURN_DURATION_S = BOOKMARK_RETURN_APPROACH_S + BOOKMARK_RETURN_SLIDE_S + BOOKMARK_RETURN_HOLD_S
 
+export const BOOKMARK_LAY_MOVE_S = 0.36
+export const BOOKMARK_LAY_HOLD_S = 0.1
+export const BOOKMARK_LAY_DURATION_S = BOOKMARK_LAY_MOVE_S + BOOKMARK_LAY_HOLD_S
+
+export type BookmarkReturnMode = 'lay' | 'seam'
+
 export interface BookmarkReturnSample {
   x: number
   y: number
@@ -436,9 +447,19 @@ export interface BookmarkReturnSample {
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2)
 
+function shortestAngleDiff(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2)
+  if (d > Math.PI) d -= Math.PI * 2
+  if (d < -Math.PI) d += Math.PI * 2
+  return d
+}
+
 /**
- * Sample the two-stage "fly above the slot -> slide down into the page seam" return animation
- * played before turning away from or closing a spread while the card is pulled out.
+ * Sample the return-to-book animation played before turning or closing while the card is pulled out:
+ * - `mode: 'lay'` (bookmark belongs to the currently open spread): arcs smoothly from the desk/page
+ *   and lays directly ON TOP of the open page (solid & unclipped), ready for the page to flip over with it.
+ * - `mode: 'seam'` (bookmark belongs to a buried stack page): flies above the stack edge and slides
+ *   cleanly into the closed page seam.
  */
 export function sampleBookmarkReturnPose(
   from: { x: number; y: number; z: number; rotZ: number; rotY: number; fadeAlpha: number },
@@ -446,7 +467,47 @@ export function sampleBookmarkReturnPose(
   bookmark: Pick<Bookmark, 'designId' | 'edge'>,
   elapsedS: number,
   geom: Pick<BookmarkBookGeometry, 'W' | 'H'> & { groupX?: number; clearZ?: number },
+  mode: BookmarkReturnMode = 'seam',
 ): BookmarkReturnSample {
+  const startAlpha = clamp(from.fadeAlpha, 0, 1)
+  const dRotZ = shortestAngleDiff(from.rotZ, slot.rotZ)
+  const dRotY = shortestAngleDiff(from.rotY, slot.rotY)
+
+  if (mode === 'lay') {
+    const clearZ = Math.max(slot.z, geom.clearZ ?? from.z)
+    if (elapsedS <= BOOKMARK_LAY_MOVE_S) {
+      const t = easeInOutCubic(clamp(elapsedS / BOOKMARK_LAY_MOVE_S, 0, 1))
+      const arc = Math.sin(t * Math.PI) * 0.42
+      const baseZ = from.z + (slot.z - from.z) * t
+      return {
+        x: from.x + (slot.x - from.x) * t,
+        y: from.y + (slot.y - from.y) * t,
+        z: Math.max(baseZ, clearZ * Math.sin(t * Math.PI) * 0.35 + baseZ) + arc,
+        rotZ: from.rotZ + dRotZ * t,
+        rotY: from.rotY + dRotY * t,
+        tucked: false,
+        lift: 0.55 * Math.sin(t * Math.PI),
+        clipLocalY: -100,
+        fadeLocalY: -100,
+        fadeAlpha: startAlpha + (1 - startAlpha) * Math.min(1, t * 1.4),
+        done: false,
+      }
+    }
+    return {
+      x: slot.x,
+      y: slot.y,
+      z: slot.z,
+      rotZ: slot.rotZ,
+      rotY: slot.rotY,
+      tucked: true,
+      lift: 0,
+      clipLocalY: -100,
+      fadeLocalY: -100,
+      fadeAlpha: 1,
+      done: elapsedS >= BOOKMARK_LAY_DURATION_S,
+    }
+  }
+
   const d = BOOKMARK_DESIGNS[bookmark.designId]
   const halfH = d.height * 0.5
   const peek = bookmark.edge === 'fore' ? d.peekFore : d.peekHead
@@ -457,7 +518,6 @@ export function sampleBookmarkReturnPose(
   const hoverX = bookmark.edge === 'fore' ? groupX + slot.side * (geom.W + clearOffset) : slot.x
   const hoverY = bookmark.edge === 'fore' ? slot.y : geom.H * 0.5 + clearOffset
   const hoverZ = Math.max(slot.z + 0.08, (geom.clearZ ?? from.z) + 0.04)
-  const startAlpha = clamp(from.fadeAlpha, 0, 1)
 
   if (elapsedS <= BOOKMARK_RETURN_APPROACH_S) {
     const t = easeOutCubic(clamp(elapsedS / BOOKMARK_RETURN_APPROACH_S, 0, 1))
@@ -467,8 +527,8 @@ export function sampleBookmarkReturnPose(
       x: from.x + (hoverX - from.x) * t,
       y: from.y + (hoverY - from.y) * t,
       z: from.z + (hoverZ - from.z) * t + arc,
-      rotZ: from.rotZ + (slot.rotZ - from.rotZ) * t,
-      rotY: from.rotY + (slot.rotY - from.rotY) * t,
+      rotZ: from.rotZ + dRotZ * t,
+      rotY: from.rotY + dRotY * t,
       tucked: false,
       lift: 0.5 * Math.sin(t * Math.PI),
       clipLocalY: -100,

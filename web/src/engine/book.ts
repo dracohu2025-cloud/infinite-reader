@@ -426,6 +426,78 @@ export class BookModel {
     return this.flyers.some((f) => f.k === k)
   }
 
+  /** Whether a flying leaf is descending close enough to cover a bookmark resting on `side`. */
+  isSideCoveredByLandingLeaf(side: 1 | -1): boolean {
+    const targetPhi = side === 1 ? 0 : Math.PI
+    return this.flyers.some((f) => f.targetPhi === targetPhi && Math.abs(f.phi - targetPhi) < 0.36)
+  }
+
+  /**
+   * Sample the world-space 3D frame of a flying leaf `k` across `[uCenter - halfU, uCenter + halfU]`
+   * at height fraction `vCenter`, so a rigid bookmark rides naturally on its front face as it turns.
+   */
+  flyingLeafFrame(
+    k: number,
+    uCenter: number,
+    vCenter: number,
+    halfU: number,
+  ): {
+    x: number
+    z: number
+    angle: number
+    tx: number
+    tz: number
+    nx: number
+    nz: number
+    bowFront: number
+    foreX: number
+    foreZ: number
+  } | null {
+    const f = this.flyers.find((fl) => fl.k === k)
+    if (!f) return null
+    const u0 = clamp(uCenter - halfU, 0.02, 0.96)
+    const u1 = clamp(uCenter + halfU, 0.04, 0.98)
+    const vRef = clamp(vCenter, 0.05, 0.98)
+    const p0 = f.mesh.pointAt(u0, vRef, new THREE.Vector3())
+    const p1 = f.mesh.pointAt(u1, vRef, new THREE.Vector3())
+    const pFore = f.mesh.pointAt(1, vRef, new THREE.Vector3())
+    const dx = p1.x - p0.x
+    const dz = p1.z - p0.z
+    const len = Math.hypot(dx, dz) || 1
+    const tx = dx / len
+    const tz = dz / len
+    // Front (+page) normal: (0, +1) on right stack, (-1, 0) upright, (0, -1) on left stack.
+    const nx = -tz
+    const nz = tx
+    let angle = Math.atan2(tz, tx)
+    if (angle < -Math.PI * 0.5) angle += Math.PI * 2
+    const midX = (p0.x + p1.x) * 0.5
+    const midZ = (p0.z + p1.z) * 0.5
+    const sample = new THREE.Vector3()
+    let bowFront = 0
+    for (const v of [clamp(vRef - 0.16, 0.04, 0.98), vRef, clamp(vRef + 0.06, 0.04, 0.99)]) {
+      for (let s = 0; s <= 4; s++) {
+        const u = u0 + ((u1 - u0) * s) / 4
+        f.mesh.pointAt(u, v, sample)
+        const proj = (sample.x - midX) * nx + (sample.z - midZ) * nz
+        if (proj > bowFront) bowFront = proj
+      }
+    }
+    const gx = this.group.position.x
+    return {
+      x: gx + midX,
+      z: midZ,
+      angle,
+      tx,
+      tz,
+      nx,
+      nz,
+      bowFront,
+      foreX: gx + pFore.x,
+      foreZ: pFore.z,
+    }
+  }
+
   /** a cover drag that was never completed: settle on the nearest rest angle instead of hovering half-open */
   abortCoverDrag() {
     if (!this.psiHeld) return
