@@ -7,13 +7,17 @@ import {
   BOOKMARK_RETURN_APPROACH_S,
   BOOKMARK_RETURN_DURATION_S,
   DEFAULT_BOOKMARK_HEAD_POS,
+  MAX_BOOKMARK_HEAD_POS,
+  MIN_BOOKMARK_HEAD_POS,
   bookmarkDeskZ,
   bookmarkEquals,
   bookmarkLeafForPage,
   bookmarkTuckedWorldPose,
+  clampEdgePos,
   createBookmark,
   extractBookmarkFromState,
   isBookmarkOverOpenPages,
+  isBookmarkPageVisible,
   normalizeBookmark,
   resolveBookmarkDrop,
   sampleBookmarkReturnPose,
@@ -30,14 +34,29 @@ test('bookmark normalization, validation, and state extraction', () => {
   assert.equal(bm.placement, 'tucked')
   assert.equal(bm.edge, 'head')
   assert.equal(bm.edgePos, DEFAULT_BOOKMARK_HEAD_POS)
-  assert.ok(bm.edgePos >= 0.06 && bm.edgePos <= 0.82)
+  assert.ok(bm.edgePos >= MIN_BOOKMARK_HEAD_POS && bm.edgePos <= MAX_BOOKMARK_HEAD_POS)
 
   const restored = extractBookmarkFromState({ bookmark: { ...bm, edgePos: 2 } })
   assert.ok(restored)
-  assert.equal(restored.edgePos, 0.82)
+  assert.equal(restored.edgePos, MAX_BOOKMARK_HEAD_POS)
   assert.equal(restored.pdfPage, 9)
   assert.equal(bookmarkEquals(bm, { ...bm }), true)
   assert.equal(bookmarkEquals(bm, restored), false)
+
+  // Legacy spine-straddling head positions are clamped strictly onto one side of the spine.
+  const legacySpine = extractBookmarkFromState({ bookmark: { ...bm, edgePos: 0.06 } })
+  assert.ok(legacySpine)
+  assert.equal(legacySpine.edgePos, MIN_BOOKMARK_HEAD_POS)
+})
+
+test('bookmark page visibility matches exact visible pages, not the hidden reverse side of the same leaf', () => {
+  // Right page 212 (1-based p.213, front of leaf 106) is visible on spread 211|212, NOT on next spread 213|214.
+  assert.equal(isBookmarkPageVisible(212, { left: 211, right: 212 }), true)
+  assert.equal(isBookmarkPageVisible(212, { left: 213, right: 214 }), false)
+  // Left page 213 (1-based p.214, back of leaf 106) is visible on spread 213|214, NOT on previous spread 211|212.
+  assert.equal(isBookmarkPageVisible(213, { left: 213, right: 214 }), true)
+  assert.equal(isBookmarkPageVisible(213, { left: 211, right: 212 }), false)
+  assert.equal(isBookmarkPageVisible(null, { left: 211, right: 212 }), false)
 })
 
 test('bookmark page-to-leaf mapping respects spread parity and rtl', () => {
@@ -57,7 +76,24 @@ test('drop resolver snaps near head and fore edges and leaves desk free elsewher
   if (spine.placement === 'tucked') {
     assert.equal(spine.edge, 'head')
     assert.equal(spine.side, 1)
-    assert.ok(spine.edgePos <= 0.2)
+    assert.equal(spine.edgePos, MIN_BOOKMARK_HEAD_POS)
+  }
+
+  // Dropping just slightly below tucked head height still snaps cleanly into the head slot.
+  const slightlyLowHead = resolveBookmarkDrop(1.4, 3.65, geom, true)
+  assert.equal(slightlyLowHead.placement, 'tucked')
+  if (slightlyLowHead.placement === 'tucked') {
+    assert.equal(slightlyLowHead.edge, 'head')
+    assert.equal(slightlyLowHead.side, 1)
+  }
+
+  // Dropping on the left side near the spine stays strictly on the left side.
+  const leftSpine = resolveBookmarkDrop(-0.35, 4.5, geom, true)
+  assert.equal(leftSpine.placement, 'tucked')
+  if (leftSpine.placement === 'tucked') {
+    assert.equal(leftSpine.edge, 'head')
+    assert.equal(leftSpine.side, -1)
+    assert.equal(leftSpine.edgePos, MIN_BOOKMARK_HEAD_POS)
   }
 
   const head = resolveBookmarkDrop(4.1, 4.9, geom, true)
@@ -120,6 +156,13 @@ test('tucked pose peeks cleanly outside the head and folds smoothly with the lef
   // Default spine position never pokes past the left hardcover spine when closed.
   const defaultClosed = bookmarkTuckedWorldPose(createBookmark({ chapter: 0, start: 0 }), 4, { ...baseGeom, psi: 0, groupX: -3.241 }, 0)
   assert.ok(defaultClosed.x - d.width * 0.5 >= -3.241)
+
+  // At the minimum clamped head position, the bookmark never crosses the center spine (x=0) on either stack.
+  const minBm = createBookmark({ chapter: 0, start: 0 }, { edge: 'head', edgePos: clampEdgePos('head', 0) })
+  const rightMin = bookmarkTuckedWorldPose(minBm, 18, baseGeom, 0)
+  const leftMin = bookmarkTuckedWorldPose(minBm, 4, baseGeom, 0)
+  assert.ok(rightMin.x - d.width * 0.5 > 0.15, `right stack bookmark crossed spine: left edge = ${rightMin.x - d.width * 0.5}`)
+  assert.ok(leftMin.x + d.width * 0.5 < -0.15, `left stack bookmark crossed spine: right edge = ${leftMin.x + d.width * 0.5}`)
 })
 
 test('desk height clears both the wooden desk and stacked book pages', () => {
@@ -150,33 +193,46 @@ test('desk height clears both the wooden desk and stacked book pages', () => {
   assert.ok(BOOKMARK_ON_PAGE_ALPHA > 0.15 && BOOKMARK_ON_PAGE_ALPHA < 0.4)
 })
 
-test('return animation flies above the head/fore edge before sliding cleanly into the slot', () => {
+test('return animation flies above the head/fore edge before sliding cleanly into the seam', () => {
   const geom = { W: 6.4, H: 9.2, tb: 0.11, t: 0.015, N: 40, nL: 12, zh: 0.41, psi: Math.PI, groupX: 0 }
+  const d = BOOKMARK_DESIGNS['crimson-sunbird']
   const bm = createBookmark({ chapter: 0, start: 0 }, { placement: 'desk', x: 8.3, y: 0.15 })
-  const slot = bookmarkTuckedWorldPose(bm, 12, geom, 0, { overlay: true })
-  const from = { x: 8.3, y: 0.15, z: 0.03, rotZ: -0.065, rotY: 0, fadeAlpha: 1 }
+  const slot = bookmarkTuckedWorldPose(bm, 12, geom, 0, { overlay: false })
+  const from = { x: 8.3, y: 0.15, z: 0.03, rotZ: -0.065, rotY: 0, fadeAlpha: BOOKMARK_ON_PAGE_ALPHA }
 
-  const start = sampleBookmarkReturnPose(from, slot, bm, 0, geom)
+  const start = sampleBookmarkReturnPose(from, slot, bm, 0, { ...geom, clearZ: 0.72 })
   assert.equal(start.done, false)
+  assert.equal(start.tucked, false)
   assert.ok(Math.abs(start.x - from.x) < 1e-4)
 
-  const hover = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S, geom)
+  const hover = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S, { ...geom, clearZ: 0.72 })
   assert.equal(hover.done, false)
+  assert.equal(hover.tucked, false)
   assert.ok(Math.abs(hover.x - slot.x) < 1e-4)
-  assert.ok(hover.y > geom.H * 0.5 + BOOKMARK_DESIGNS['crimson-sunbird'].height * 0.5)
+  assert.ok(hover.y > geom.H * 0.5 + d.height * 0.5)
+  assert.ok(hover.z > 0.72)
   assert.equal(hover.fadeAlpha, 1)
+  assert.equal(hover.clipLocalY, -100)
 
-  const end = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_DURATION_S, geom)
+  const midSlide = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_APPROACH_S + 0.14, { ...geom, clearZ: 0.72 })
+  assert.equal(midSlide.done, false)
+  assert.equal(midSlide.tucked, true)
+  assert.equal(midSlide.fadeAlpha, 1)
+  assert.ok(Math.abs(midSlide.clipLocalY - (geom.H * 0.5 - midSlide.y - 0.015)) < 1e-4)
+
+  const end = sampleBookmarkReturnPose(from, slot, bm, BOOKMARK_RETURN_DURATION_S, { ...geom, clearZ: 0.72 })
   assert.equal(end.done, true)
+  assert.equal(end.tucked, true)
   assert.ok(Math.abs(end.x - slot.x) < 1e-4)
   assert.ok(Math.abs(end.y - slot.y) < 1e-4)
   assert.ok(Math.abs(end.z - slot.z) < 1e-4)
-  assert.ok(Math.abs(end.fadeAlpha - BOOKMARK_PAGE_GHOST_ALPHA) < 1e-4)
+  assert.equal(end.fadeAlpha, 1)
+  assert.ok(Math.abs(end.clipLocalY - (d.height * 0.5 - d.peekHead - 0.02)) < 1e-4)
 
   // Fore-edge return hovers outside the fore edge along the horizontal axis.
   const foreBm = createBookmark({ chapter: 0, start: 0 }, { placement: 'desk', edge: 'fore', edgePos: 0.3 })
-  const foreSlot = bookmarkTuckedWorldPose(foreBm, 12, geom, 0)
+  const foreSlot = bookmarkTuckedWorldPose(foreBm, 12, geom, 0, { overlay: false })
   const foreHover = sampleBookmarkReturnPose(from, foreSlot, foreBm, BOOKMARK_RETURN_APPROACH_S, geom)
-  assert.ok(foreHover.x > geom.W + BOOKMARK_DESIGNS['crimson-sunbird'].height * 0.5)
+  assert.ok(foreHover.x > geom.W + d.height * 0.5)
   assert.ok(Math.abs(foreHover.y - foreSlot.y) < 1e-4)
 })

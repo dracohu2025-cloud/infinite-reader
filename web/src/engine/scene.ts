@@ -31,6 +31,7 @@ import {
   bookmarkTuckedWorldPose,
   clampEdgePos,
   isBookmarkOverOpenPages,
+  isBookmarkPageVisible,
   resolveBookmarkDrop,
   sampleBookmarkReturnPose,
   suggestedBookmarkDeskSpot,
@@ -676,7 +677,18 @@ export class ReaderScene {
       select: selection => this.hooks.onSelection(selection),
       turn: () => {
         this.clearPageHint()
+        if (this.bookmark?.placement === 'desk') {
+          const next: Bookmark = {
+            ...this.bookmark,
+            placement: 'tucked',
+            edgePos: clampEdgePos(this.bookmark.edge, this.bookmark.edgePos),
+            updatedAt: Date.now(),
+          }
+          this.bookmark = next
+          this.hooks.onBookmarkChange?.(next)
+        }
         this.book!.turn(rtl ? -1 : 1, 1, 'quick')
+        this.syncBookmark(false)
         this.needsRender = true
       },
     })
@@ -805,7 +817,7 @@ export class ReaderScene {
     }
     const physDir: 1 | -1 = this.isRtl ? (dir === 1 ? -1 : 1) : dir
     const canTurn = physDir === 1 ? b.settledTurned < b.N : b.settledTurned > 0
-    if (!b.busy && canTurn && this.needsBookmarkReturn()) {
+    if (canTurn && this.needsBookmarkReturn()) {
       this.startBookmarkReturn(() => {
         this.performTurn(dir, count, quick)
         this.drainKeyTurns()
@@ -846,7 +858,7 @@ export class ReaderScene {
     this.clearSelection()
     const diff = physTarget - b.turned
     if (diff === 0) return
-    if (!b.busy && this.needsBookmarkReturn()) {
+    if (this.needsBookmarkReturn()) {
       this.startBookmarkReturn(() => this.goToLeaf(targetTurned))
       return
     }
@@ -942,7 +954,7 @@ export class ReaderScene {
   }
 
   setBookmark(bookmark: Bookmark | null, instant = false) {
-    this.bookmark = bookmark ? { ...bookmark } : null
+    this.bookmark = bookmark ? { ...bookmark, edgePos: clampEdgePos(bookmark.edge, bookmark.edgePos) } : null
     if (!this.bookmark || this.bookmark.placement !== 'desk') this.bookmarkReturn = null
     if (!this.bookmark && this.bookmarkObj) {
       this.bookmarkObj.setVisible(false)
@@ -986,17 +998,11 @@ export class ReaderScene {
     }
   }
 
-  /** Whether the bookmark's physical leaf is currently visible on the open spread. */
+  /** Whether the bookmark's exact logical page is currently face-up on the open spread. */
   isBookmarkOnCurrentSpread(bookmark: Bookmark | null = this.bookmark): boolean {
     const b = this.book
     if (!b?.fullyOpen || !bookmark) return false
-    const pageIdx = this.bookmarkPageIndex(bookmark)
-    if (pageIdx === null) return false
-    const vis = this.visiblePages
-    const target = bookmarkLeafForPage(pageIdx, b.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: b.settledTurned })
-    const leftLeaf = vis.left >= 0 ? bookmarkLeafForPage(vis.left, b.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: b.settledTurned }).leaf : -1
-    const rightLeaf = vis.right >= 0 ? bookmarkLeafForPage(vis.right, b.N, { singleSheet: this.isSingleSheet, rtl: this.isRtl, settledTurned: b.settledTurned }).leaf : -1
-    return target.leaf === leftLeaf || target.leaf === rightLeaf
+    return isBookmarkPageVisible(this.bookmarkPageIndex(bookmark), this.visiblePages)
   }
 
   private bookmarkGeom(): BookmarkBookGeometry | null {
@@ -1035,12 +1041,11 @@ export class ReaderScene {
   }
 
   private needsBookmarkReturn(): boolean {
-    if (this.phone || !this.book?.fullyOpen || !this.bookmark || this.bookmark.placement !== 'desk') return false
-    return this.isBookmarkOnCurrentSpread(this.bookmark)
+    return !this.phone && !!this.book?.fullyOpen && !!this.bookmark && this.bookmark.placement === 'desk'
   }
 
   /**
-   * Play the two-stage "fly above the slot -> slide into the spine/fore edge" animation
+   * Play the two-stage "fly above the slot -> slide into the page seam" animation
    * before executing a deferred page turn or book close.
    */
   private startBookmarkReturn(onComplete: () => void) {
@@ -1066,8 +1071,8 @@ export class ReaderScene {
       rtl: this.isRtl,
       settledTurned: geom.nL,
     })
-    const onCurrentHead = b.fullyOpen && cur.edge === 'head'
-    const slot = bookmarkTuckedWorldPose(cur, leaf, geom, 0, { overlay: onCurrentHead })
+    // Always tuck physically behind the stack's covering leaf before turning away or closing.
+    const slot = bookmarkTuckedWorldPose(cur, leaf, geom, 0, { overlay: false })
     this.bookmarkHover = false
     obj.held = false
     obj.hoverTarget = 0
@@ -1101,14 +1106,20 @@ export class ReaderScene {
       return false
     }
     r.elapsed += dt
-    const sample = sampleBookmarkReturnPose(r.from, r.slot, r.bookmark, r.elapsed, { W: b.W, H: b.H })
+    const clearZ = Math.max(b.stackTop(1), b.stackTop(-1), r.from.z)
+    const sample = sampleBookmarkReturnPose(r.from, r.slot, r.bookmark, r.elapsed, {
+      W: b.W,
+      H: b.H,
+      groupX: b.group.position.x,
+      clearZ,
+    })
     obj.setPoseImmediate({
       x: sample.x,
       y: sample.y,
       z: sample.z,
       rotZ: sample.rotZ,
       rotY: sample.rotY,
-      tucked: false,
+      tucked: sample.tucked,
       clipLocalY: sample.clipLocalY,
       fadeLocalY: sample.fadeLocalY,
       fadeAlpha: sample.fadeAlpha,
@@ -1125,9 +1136,9 @@ export class ReaderScene {
       updatedAt: Date.now(),
     }
     this.bookmark = next
-    this.syncBookmark(true)
     this.hooks.onBookmarkChange?.(next)
     cb()
+    this.syncBookmark(true)
     return true
   }
 
@@ -1171,7 +1182,7 @@ export class ReaderScene {
     obj.hoverTarget = this.bookmarkHover && this.book.fullyOpen ? 1 : 0
     obj.liftTarget = 0
     const design = BOOKMARK_DESIGNS[this.bookmark.designId]
-    const onCurrentHead = this.book.fullyOpen && this.bookmark.edge === 'head' && this.isBookmarkOnCurrentSpread(this.bookmark)
+    const onCurrentHead = this.book.fullyOpen && !this.book.busy && this.bookmark.edge === 'head' && this.isBookmarkOnCurrentSpread(this.bookmark)
     const peek = (this.bookmark.edge === 'fore' ? design.peekFore : design.peekHead) + obj.hover * design.hoverSlide
     const pageTopLocalY = design.height * 0.5 - peek
     const pose = bookmarkTuckedWorldPose(this.bookmark, leaf, geom, obj.hover, { overlay: onCurrentHead })
@@ -1183,7 +1194,9 @@ export class ReaderScene {
       obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY: -100, fadeLocalY: pageTopLocalY, fadeAlpha }, instant)
     } else {
       const clipLocalY = pageTopLocalY - 0.02
-      obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY, fadeLocalY: -100, fadeAlpha: 1 }, instant)
+      // Ride in lockstep with the hinged page stack while opening or closing the cover.
+      const hingeFollow = instant || (!this.book.fullyOpen && obj.pose.tucked)
+      obj.setTarget({ x: pose.x, y: pose.y, z: pose.z, rotZ: pose.rotZ, rotY: pose.rotY, tucked: true, clipLocalY, fadeLocalY: -100, fadeAlpha: 1 }, hingeFollow)
     }
   }
 
@@ -1422,9 +1435,21 @@ export class ReaderScene {
     this.clearSelection()
     // Opening a note is a direct navigation, so the editor can anchor in the same turn.
     const logicalTurned = this.pageToLeafTurned(page.index)
-    book.jumpTo(logicalTurnedToPhysical(logicalTurned, book.N, this.isRtl))
+    const physTarget = logicalTurnedToPhysical(logicalTurned, book.N, this.isRtl)
+    if (this.bookmark?.placement === 'desk' && physTarget !== book.settledTurned) {
+      const next: Bookmark = {
+        ...this.bookmark,
+        placement: 'tucked',
+        edgePos: clampEdgePos(this.bookmark.edge, this.bookmark.edgePos),
+        updatedAt: Date.now(),
+      }
+      this.bookmark = next
+      this.hooks.onBookmarkChange?.(next)
+    }
+    book.jumpTo(physTarget)
     if (!book.isOpen) this.setOpen(true)
     book.update(0)
+    this.syncBookmark(true)
     this.tex?.prefetchAround(this.isSingleSheet ? logicalTurned / 2 : logicalTurned)
     this.hooks.onTurned(logicalTurned, book.isOpen)
     this.renderNow()

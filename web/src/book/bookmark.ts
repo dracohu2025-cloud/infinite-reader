@@ -86,7 +86,9 @@ export interface BookmarkWorldPose {
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
-export const DEFAULT_BOOKMARK_HEAD_POS = 0.165
+export const MIN_BOOKMARK_HEAD_POS = 0.2
+export const MAX_BOOKMARK_HEAD_POS = 0.82
+export const DEFAULT_BOOKMARK_HEAD_POS = 0.205
 /** Resting opacity for the lower portion of the bookmark draped over active page text. */
 export const BOOKMARK_PAGE_GHOST_ALPHA = 0.15
 /** Resting opacity when the user manually places the bookmark anywhere over an open spread. */
@@ -150,7 +152,16 @@ export function isBookmarkOverOpenPages(
 
 export function clampEdgePos(edge: BookmarkEdge, pos: number): number {
   if (!Number.isFinite(pos)) return edge === 'head' ? DEFAULT_BOOKMARK_HEAD_POS : 0.24
-  return edge === 'head' ? clamp(pos, 0.06, 0.82) : clamp(pos, 0.16, 0.84)
+  return edge === 'head' ? clamp(pos, MIN_BOOKMARK_HEAD_POS, MAX_BOOKMARK_HEAD_POS) : clamp(pos, 0.16, 0.84)
+}
+
+/** Whether the bookmark's exact logical page is currently face-up on the open spread. */
+export function isBookmarkPageVisible(
+  bookmarkPage: number | null,
+  visiblePages: { left: number; right: number },
+): boolean {
+  if (bookmarkPage === null || bookmarkPage < 0) return false
+  return bookmarkPage === visiblePages.left || bookmarkPage === visiblePages.right
 }
 
 export function createBookmark(anchor: { chapter: number; start: number; pdfPage?: number }, opts?: Partial<Pick<Bookmark, 'edge' | 'edgePos' | 'placement' | 'x' | 'y' | 'rot' | 'designId'>>): Bookmark {
@@ -266,8 +277,8 @@ export function resolveBookmarkDrop(
   const bx = worldX - geom.groupX
   const halfH = geom.H / 2
   const side: 1 | -1 = geom.desktopSingleSheet ? 1 : (bx >= 0 ? 1 : -1)
-  const ax = geom.desktopSingleSheet ? bx + geom.W * 0.5 : Math.abs(bx)
-  const nearHead = worldY >= halfH - 0.75 && worldY <= halfH + 1.15 && ax >= 0 && ax <= geom.W + 0.35
+  const ax = geom.desktopSingleSheet ? bx : Math.abs(bx)
+  const nearHead = worldY >= halfH - 1.05 && worldY <= halfH + 1.25 && ax >= 0 && ax <= geom.W + 0.35
   if (nearHead) {
     return {
       placement: 'tucked',
@@ -276,7 +287,7 @@ export function resolveBookmarkDrop(
       side,
     }
   }
-  const nearFore = ax >= geom.W - 0.65 && ax <= geom.W + 0.85 && Math.abs(worldY) <= halfH + 0.25
+  const nearFore = ax >= geom.W - 1.1 && ax <= geom.W + 0.85 && Math.abs(worldY) <= halfH + 0.25
   if (nearFore) {
     return {
       placement: 'tucked',
@@ -414,6 +425,7 @@ export interface BookmarkReturnSample {
   z: number
   rotZ: number
   rotY: number
+  tucked: boolean
   lift: number
   clipLocalY: number
   fadeLocalY: number
@@ -425,38 +437,40 @@ const easeOutCubic = (t: number) => 1 - (1 - t) ** 3
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2)
 
 /**
- * Sample the two-stage "fly above the slot -> slide down into the spine/fore edge" return animation
- * played before turning away from or closing a bookmarked spread while the card is pulled out.
+ * Sample the two-stage "fly above the slot -> slide down into the page seam" return animation
+ * played before turning away from or closing a spread while the card is pulled out.
  */
 export function sampleBookmarkReturnPose(
   from: { x: number; y: number; z: number; rotZ: number; rotY: number; fadeAlpha: number },
   slot: BookmarkWorldPose,
   bookmark: Pick<Bookmark, 'designId' | 'edge'>,
   elapsedS: number,
-  geom: Pick<BookmarkBookGeometry, 'W' | 'H'>,
+  geom: Pick<BookmarkBookGeometry, 'W' | 'H'> & { groupX?: number; clearZ?: number },
 ): BookmarkReturnSample {
   const d = BOOKMARK_DESIGNS[bookmark.designId]
   const halfH = d.height * 0.5
   const peek = bookmark.edge === 'fore' ? d.peekFore : d.peekHead
   const pageTopLocalY = halfH - peek
+  const groupX = geom.groupX ?? 0
   // Stage-1 hover target: cleanly outside the book edge, lined up with the insertion slot.
-  const clearOffset = halfH + 0.06
-  const hoverX = bookmark.edge === 'fore' ? slot.side * (geom.W + clearOffset) : slot.x
+  const clearOffset = halfH + 0.02
+  const hoverX = bookmark.edge === 'fore' ? groupX + slot.side * (geom.W + clearOffset) : slot.x
   const hoverY = bookmark.edge === 'fore' ? slot.y : geom.H * 0.5 + clearOffset
-  const hoverZ = slot.z + 0.14
+  const hoverZ = Math.max(slot.z + 0.08, (geom.clearZ ?? from.z) + 0.04)
   const startAlpha = clamp(from.fadeAlpha, 0, 1)
 
   if (elapsedS <= BOOKMARK_RETURN_APPROACH_S) {
     const t = easeOutCubic(clamp(elapsedS / BOOKMARK_RETURN_APPROACH_S, 0, 1))
     // Slight upward arc while swinging over the page/desk toward the slot opening.
-    const arc = Math.sin(t * Math.PI) * 0.32
+    const arc = Math.sin(t * Math.PI) * 0.34
     return {
       x: from.x + (hoverX - from.x) * t,
       y: from.y + (hoverY - from.y) * t,
       z: from.z + (hoverZ - from.z) * t + arc,
       rotZ: from.rotZ + (slot.rotZ - from.rotZ) * t,
       rotY: from.rotY + (slot.rotY - from.rotY) * t,
-      lift: 0.55 * t,
+      tucked: false,
+      lift: 0.5 * Math.sin(t * Math.PI),
       clipLocalY: -100,
       fadeLocalY: -100,
       fadeAlpha: startAlpha + (1 - startAlpha) * t,
@@ -466,32 +480,39 @@ export function sampleBookmarkReturnPose(
 
   if (elapsedS <= BOOKMARK_RETURN_APPROACH_S + BOOKMARK_RETURN_SLIDE_S) {
     const t = easeInOutCubic(clamp((elapsedS - BOOKMARK_RETURN_APPROACH_S) / BOOKMARK_RETURN_SLIDE_S, 0, 1))
-    const isHead = bookmark.edge === 'head'
+    const x = hoverX + (slot.x - hoverX) * t
+    const y = hoverY + (slot.y - hoverY) * t
+    const z = hoverZ + (slot.z - hoverZ) * t
+    // Dynamically clip along the physical page edge as the card slides inside the seam.
+    const seamClip = bookmark.edge === 'fore'
+      ? geom.W - Math.abs(x - groupX) - 0.015
+      : geom.H * 0.5 - y - 0.015
     return {
-      x: hoverX + (slot.x - hoverX) * t,
-      y: hoverY + (slot.y - hoverY) * t,
-      z: hoverZ + (slot.z - hoverZ) * t,
+      x,
+      y,
+      z,
       rotZ: slot.rotZ,
       rotY: slot.rotY,
-      lift: 0.55 * (1 - t),
-      clipLocalY: isHead ? -100 : pageTopLocalY - 0.02,
-      fadeLocalY: isHead ? pageTopLocalY : -100,
-      fadeAlpha: isHead ? 1 + (BOOKMARK_PAGE_GHOST_ALPHA - 1) * t : 1,
+      tucked: true,
+      lift: 0,
+      clipLocalY: seamClip,
+      fadeLocalY: -100,
+      fadeAlpha: 1,
       done: false,
     }
   }
 
-  const isHead = bookmark.edge === 'head'
   return {
     x: slot.x,
     y: slot.y,
     z: slot.z,
     rotZ: slot.rotZ,
     rotY: slot.rotY,
+    tucked: true,
     lift: 0,
-    clipLocalY: isHead ? -100 : pageTopLocalY - 0.02,
-    fadeLocalY: isHead ? pageTopLocalY : -100,
-    fadeAlpha: isHead ? BOOKMARK_PAGE_GHOST_ALPHA : 1,
+    clipLocalY: pageTopLocalY - 0.02,
+    fadeLocalY: -100,
+    fadeAlpha: 1,
     done: elapsedS >= BOOKMARK_RETURN_DURATION_S,
   }
 }
