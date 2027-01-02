@@ -67,7 +67,7 @@ export async function importPhone(item: PhoneBook, hidden: boolean, signal: Abor
       throw problem(t('legado.duplicate'))
     }
     const { value } = await send({ action: 'readProgress', book, source: 'phone' })
-    const link: Link = { book, hidden, raw: true, base: value, auto: false, seen: { phone: value } }
+    const link: Link = { book, hidden, raw: true, base: value, auto: false }
     let at = beginning
     let compatible = true
     try { if (value) at = locate(novel, link, value) } catch { compatible = false }

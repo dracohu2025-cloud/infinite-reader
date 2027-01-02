@@ -11,7 +11,8 @@ export type Source = 'phone' | 'dav'
 export type Snapshot = { source: Source; value: Point | null }
 export type Link = {
   book: Identity; hidden: boolean; raw: boolean; auto: boolean
-  base: Point | null; seen: Partial<Record<Source, Point | null>>
+  // Last synced position, used only to skip idle checks.
+  base: Point | null
 }
 export const beginning = { chapter: 0, start: 0 }
 
@@ -90,15 +91,10 @@ export function equal(a: Point | null | undefined, b: Point | null, source: Sour
     !compare(a, b) && a.durChapterTitle === b.durChapterTitle &&
     (source === 'dav' || a.durChapterTime === b.durChapterTime))
 }
-// A new transport has no trusted baseline. Never pick a winner by clock alone.
-export function decide(link: Link, local: Point, remote: Snapshot) {
-  const { base } = link
-  const previous = link.seen[remote.source]
-  const other = remote.value
-  if (other && !compare(local, other)) return 'same'
-  if (previous === undefined || !base || !other) return 'conflict'
-  if (compare(local, base) < 0 || (previous && compare(other, previous) < 0)) return 'conflict'
-  if (equal(previous, other, remote.source)) return compare(local, other) > 0 ? 'push' : 'conflict'
-  if (compare(local, base) || compare(other, base) < 0) return 'conflict'
-  return 'pull'
+// Match Legado's enhanced sync. Both positions are in phone coordinates.
+// Timestamps and previous sync sources never determine reading order.
+export function decide(local: Point, remote: Point | null) {
+  if (remote === null) return 'push'
+  const order = compare(local, remote)
+  return order < 0 ? 'ask' : order > 0 ? 'push' : 'same'
 }

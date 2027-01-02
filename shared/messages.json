@@ -134,8 +134,8 @@
     "Automatically sync this book"
   ],
   "legado.autoHelp": [
-    "打开时检查，阅读中每 5 分钟及离开时仅同步变化。可在扩展中关闭写回。",
-    "Check on open. Sync changes every 5 minutes and on exit. You can disable writes in the extension."
+    "打开或回到阅读页时检查，每 5 分钟及离开时同步变化。远端读得更远时先询问，本机领先或远端无进度时自动写回。可在扩展中关闭写回。",
+    "Check on open or return. Sync changes every 5 minutes and on exit. Ask before resuming a later remote position. Write automatically if ahead or no remote position exists. Disable writes in the extension."
   ],
   "legado.compare": [
     "核对进度",
@@ -193,9 +193,13 @@
     "远端进度已变化，请重新核对。",
     "Remote progress changed. Compare again."
   ],
-  "legado.conflict": [
-    "两端进度需要核对。请打开「接读」选择保留的位置。",
-    "Progress needs review. Open Resume and choose a position."
+  "legado.ahead": [
+    "{0} 的进度更靠前，是否接读？",
+    "{0} is ahead. Resume there?"
+  ],
+  "legado.stay": [
+    "留在本机位置",
+    "Stay here"
   ],
   "legado.extensions": [
     "扩展",

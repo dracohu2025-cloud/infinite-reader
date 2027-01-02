@@ -1,35 +1,36 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, encode, equal, locate, type Link, type Point, type Source } from './position.ts'
+import { decide, encode, equal, locate, type Link } from './position.ts'
 import type { Novel } from '../book/novel.ts'
 
 const body = '　　月亮🌙\n\n　　第二段\n\n\n　　第三段'
 const book = { name: '夜航', author: '示例' }
 const novel: Novel = { ...book, version: 1, parts: [{ index: 0, title: '开篇', body }] }
 const p = { ...book, durChapterIndex: 0, durChapterTitle: '开篇', durChapterPos: 4, durChapterTime: 100 }
-const link: Link = { book, auto: false, hidden: false, raw: true, base: p, seen: { phone: p } }
+const link: Link = { book, auto: false, hidden: false, raw: true, base: p }
 const next = { ...p, durChapterPos: 10, durChapterTime: 102 }
-const remote = (value: Point | null, source: Source = 'phone') => ({ source, value })
-
-test('different clocks cannot overwrite concurrent changes, rewinds or new endpoints', () => {
-  assert.equal(decide(link, p, remote(p)), 'same')
-  assert.equal(decide(link, p, remote(next)), 'pull')
-  assert.equal(decide(link, next, remote(p)), 'push')
-  assert.equal(decide(link, next, remote({ ...p, durChapterTime: 2000 })), 'conflict')
-  assert.equal(decide(link, next, remote({ ...p, durChapterPos: 7 })), 'conflict')
-  assert.equal(decide(link, next, remote(p, 'dav')), 'conflict')
-  assert.equal(decide(link, next, remote(null)), 'conflict')
-  assert.equal(decide(link, { ...p, durChapterPos: 2 }, remote(p)), 'conflict')
-  assert.equal(decide(link, p, remote({ ...p, durChapterPos: 2 })), 'conflict')
+test('enhanced sync asks only when the other reader is ahead, even with an older timestamp', () => {
+  const laterChapter = { ...p, durChapterIndex: 1, durChapterPos: 0, durChapterTime: 1 }
+  assert.equal(decide(next, laterChapter), 'ask')
+  assert.equal(decide(laterChapter, next), 'push')
+  assert.equal(decide(p, { ...next, durChapterTime: 1 }), 'ask')
+  assert.equal(decide(next, { ...p, durChapterTime: 2000 }), 'push')
+  assert.equal(decide(next, { ...next, durChapterTime: 3000 }), 'same')
+  assert.equal(decide(p, null), 'push')
 })
-test('WebDAV ignores timestamp-only changes but checks the actual position', () => {
-  const dav = { ...link, seen: { dav: p } }
+test('ordering ignores timestamps while manual confirmation still checks the original snapshot', () => {
   const touched = { ...p, durChapterTime: 999 }
   assert.equal(equal(p, touched, 'dav'), true)
   assert.equal(equal(p, touched, 'phone'), false)
   assert.equal(equal(p, { ...touched, author: 'Other' }, 'dav'), false)
-  assert.equal(decide(dav, next, remote(touched, 'dav')), 'push')
-  assert.equal(decide(dav, next, remote({ ...touched, durChapterPos: 8 }, 'dav')), 'conflict')
+  assert.equal(equal(p, next, 'dav'), false)
+})
+test('use phone offsets after normalizing blank lines and hiding the chapter title', () => {
+  const local = encode(novel, { ...link, hidden: true }, { chapter: 0, start: 11 })
+  assert.equal(local.durChapterPos, 7)
+  assert.equal(decide(local, { ...p, durChapterPos: 8 }), 'ask')
+  assert.equal(decide(local, { ...p, durChapterPos: 7 }), 'same')
+  assert.equal(decide(local, { ...p, durChapterPos: 6 }), 'push')
 })
 test('raw MD3 headings, repeated blank lines and surrogate pairs', () => {
   for (const hidden of [true, false]) {

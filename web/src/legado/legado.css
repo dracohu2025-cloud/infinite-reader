@@ -22,6 +22,8 @@
 .legado-dialog fieldset { border:0; margin:0; padding:0; min-width:0 }
 .legado-dialog hr { width:100%; margin:5px 0; border:0; border-top:1px solid var(--rule) }
 .legado-dialog .legado-row { display:flex; align-items:end; gap:9px; flex-wrap:wrap }
+.legado-confirm .legado-row { justify-content:flex-end; margin-top:6px }
+.legado-dialog.legado-confirm h2 { font-size:23px }
 .legado-row > label, .legado-row > input, .legado-row > progress { flex:1; min-width:120px }
 .legado-dialog .legado-check { display:flex; align-items:center; gap:8px; cursor:pointer }
 .legado-check input[type=checkbox] { width:16px; height:16px; margin:0; accent-color:var(--green) }

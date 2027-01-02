@@ -38,7 +38,7 @@ async function apply(r: Review, action: 'push' | 'pull' | 'same', active: () => 
     } else await setPosition(id, novel, target)
   }
   if (!active()) return
-  await saveLink(id, { ...link, base: saved, seen: { ...link.seen, [remote.source]: saved } })
+  await saveLink(id, { ...link, base: saved })
 }
 
 export const exclusive = <T>(id: string, task: () => Promise<T>) => navigator.locks.request('legado:' + id, task)
@@ -53,18 +53,25 @@ export function resolveReview(r: Review, action: 'pull' | 'push', active: () => 
     return apply(r, action, active)
   })
 }
-export function automatic(id: string, novel: Novel, opening: boolean, active: () => boolean) {
+export function automatic(id: string, novel: Novel, checkRemote: boolean, active: () => boolean) {
   return exclusive(id, async () => {
     const link = await binding(id)
     if (!link?.auto || !active()) return
     const local = currentPosition(id)
-    if (!opening && same(local, link.base ? locate(novel, link, link.base) : beginning)) return
+    if (!checkRemote && link.base && (same(local, locate(novel, link, link.base)) ||
+      decide(encode(novel, link, local), link.base) === 'same')) return
     const r = await review(id, novel, link)
-    if (!active()) return
-    const action = decide(link, encode(novel, link, r.local), r.remote)
-    if (action === 'conflict') throw problem(t('legado.conflict'))
-    if (action === 'pull' && !opening) throw problem(t('legado.changedRemote'))
+    if (!active() || !same(currentPosition(id), r.local)) return
+    // Some TXT paragraph indents map multiple phone offsets to the same text.
+    const action = r.target && same(r.local, r.target) ? 'same' :
+      decide(encode(novel, link, r.local), r.remote.value)
+    if (action === 'ask') return r
+    if (action === 'same' && link.base && decide(link.base, r.remote.value) === 'same') return
+    if (action === 'push') {
+      // The extension owns write permission. Checking it does not contact the phone or WebDAV.
+      const status = await send({ action: 'getStatus' })
+      if (!status.writable || !active() || !same(currentPosition(id), r.local)) return
+    }
     await apply(r, action, active)
-    return action
   })
 }

@@ -11,9 +11,26 @@ test('UTF-8, GBK, UTF-16 BOM, newline normalization and manual encoding', () => 
   for (const bytes of [[], [0, 0, 1], [32, 10], [255]]) assert.throws(() => decodeTxt(Uint8Array.from(bytes)))
 })
 
-test('TXT titles and chapters, retaining prefaces, body indentation and end matter', () => {
+test('TXT filenames prefer the quoted title and ignore edition labels outside it', () => {
+  assert.deepEqual(txtName('《XXXXX》（校对版全本）作者：XXX.txt'), { title: 'XXXXX', author: 'XXX' })
   assert.deepEqual(txtName('《远山》 作者：青山.TXT'), { title: '远山', author: '青山' })
+  assert.deepEqual(txtName('【精校版】《 远山 》(全本) 作 者: 青山.txt'), { title: '远山', author: '青山' })
+  assert.deepEqual(txtName('《远山（上）》[全本].txt'), { title: '远山（上）', author: '' })
+  assert.deepEqual(txtName('《远山》（精校版）by：青山.txt'), { title: '远山', author: '青山' })
+  assert.deepEqual(txtName('《Day by Day》 (2nd ed.) BY A. Writer.txt'), { title: 'Day by Day', author: 'A. Writer' })
+  assert.deepEqual(txtName('《作者：佚名》（校对版）.txt'), { title: '作者：佚名', author: '' })
+})
+
+test('unquoted TXT filenames keep their title unless there is an author credit', () => {
   assert.deepEqual(txtName('普通小说.txt'), { title: '普通小说', author: '' })
+  assert.deepEqual(txtName('远山（全本）_作者：青山.txt'), { title: '远山（全本）', author: '青山' })
+  assert.deepEqual(txtName('Distant Hills by A. Writer.txt'), { title: 'Distant Hills', author: 'A. Writer' })
+  assert.deepEqual(txtName('By the Lake.txt'), { title: 'By the Lake', author: '' })
+  assert.deepEqual(txtName('By the Lake by A. Writer.txt'), { title: 'By the Lake', author: 'A. Writer' })
+  assert.deepEqual(txtName('《远山.txt'), { title: '《远山', author: '' })
+})
+
+test('TXT chapters retain prefaces, body indentation and end matter', () => {
   const text = '扉页\n\n  第一章 出发\n　　甲乙。\n第二天到了。\n第２章\n内文\nChapter III: Return\nEnd\n后记\n写完了。'
   const { parts, headings } = splitTxt(text)
   assert.equal(headings, 4)

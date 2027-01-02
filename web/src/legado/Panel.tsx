@@ -10,11 +10,58 @@ import type { Link, PhoneBook, Position } from './position'
 
 function excerpt(r: Review, pos: Position) {
   const part = r.novel.parts[pos.chapter]
-  const text = part.title + '\n' + part.body
+  const start = Math.max(0, pos.start - part.title.length - 1)
   return <div className="txt-card">
     <strong>{part.title}</strong>
-    <p>{text.slice(Math.max(0, pos.start - 16), pos.start)}<mark>▏</mark>{text.slice(pos.start, pos.start + 48)}</p>
+    {part.body && <p>{part.body.slice(Math.max(0, start - 16), start)}<mark>▏</mark>{part.body.slice(start, start + 48)}</p>}
   </div>
+}
+
+function Positions({ review: r }: { review: Review }) {
+  return <>
+    <small>{t('legado.localPosition')}</small>{excerpt(r, r.local)}
+    <small>{r.remote.source === 'phone' ? t('legado.phone') : 'WebDAV'}</small>
+    {r.target ? excerpt(r, r.target) : <p>{t('legado.missing')}</p>}
+  </>
+}
+
+export function ResumePrompt({ pending, close }: { pending: Review; close(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  async function resume() {
+    const active = () => !!dialog.current?.open && useReader.getState().current?.meta.id === pending.id
+    setBusy(true)
+    try {
+      await resolveReview(pending, 'pull', active, pending.link)
+      if (active()) close()
+    } catch (e) {
+      if (active()) setError(failure(e))
+    } finally { setBusy(false) }
+  }
+  const title = t('legado.ahead', pending.remote.source === 'phone' ? t('legado.phone') : 'WebDAV')
+  return <dialog ref={dialog} data-ui className="txt-dialog legado-dialog legado-confirm" aria-label={title}
+    onCancel={e => { e.preventDefault(); if (!busy) close() }}
+    onKeyDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+    <div className="txt-inner">
+      <header><div><small>{pending.link.book.name}</small><h2>{title}</h2></div></header>
+      <div className="txt-stack">
+        <Positions review={pending} />
+        {error && <p className="warn" role="alert">{error}</p>}
+        <div className="legado-row">
+          <button disabled={busy} onClick={close}>{t('legado.stay')}</button>
+          <button className="primary" disabled={busy || !!error} onClick={resume}>
+            {busy ? t('处理中…') : t('legado.pull')}
+          </button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 }
 
 export default function Panel({ initial, close }: { initial?: string; close(): void }) {
@@ -99,7 +146,7 @@ export default function Panel({ initial, close }: { initial?: string; close(): v
     const book = { name: name.trim(), author: author.trim(), key: selected?.key ?? link?.book.key }
     const raw = typeof (novel.parts[0] as { isVolume?: boolean })?.isVolume === 'boolean'
     const candidate: Link = link ? { ...link, hidden, auto } :
-      { book, hidden, raw, auto, seen: {}, base: null }
+      { book, hidden, raw, auto, base: null }
     if (!link && selected) {
       const toc = await send({ action: 'getChapters', key: selected.key })
       if (toc.length !== novel.parts.length || toc.some((row, i) => row.title !== novel.parts[i].title)) throw Error('mismatch')
@@ -183,7 +230,7 @@ export default function Panel({ initial, close }: { initial?: string; close(): v
               await exclusive(id, async () => {
                 await checkBinding(id, link)
                 await saveLink(id, hidden === link.hidden ? { ...link, auto } :
-                  { ...link, auto: false, hidden, base: null, seen: {} })
+                  { ...link, auto: false, hidden, base: null })
               })
               useReader.getState().say(t('legado.saved'))
               close()
@@ -201,9 +248,7 @@ export default function Panel({ initial, close }: { initial?: string; close(): v
           </div>
         </>}
         {preview && <section className="txt-stack">
-          <hr /><small>{t('legado.localPosition')}</small>{excerpt(preview, preview.local)}
-          <small>{preview.remote.source === 'phone' ? t('legado.phone') : 'WebDAV'}</small>
-          {preview.target ? excerpt(preview, preview.target) : <p>{t('legado.missing')}</p>}
+          <hr /><Positions review={preview} />
           <p>{status.writable ? t('legado.choose') : t('legado.readOnlyHelp')}</p>
           <div className="legado-row">
             {preview.target && <button className="primary" onClick={() => choose('pull')}>{t('legado.pull')}</button>}

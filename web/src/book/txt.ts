@@ -34,9 +34,14 @@ export function decodeTxt(bytes: Uint8Array, choice: Encoding | 'auto' = 'auto')
 
 export function txtName(filename: string, untitled = '未命名') {
   const stem = filename.replace(/\.txt$/i, '').trim()
-  const match = stem.match(/^(?:《([^》]+)》|(.+?))\s*[-_— ]*作\s*者\s*[：:]\s*(.+)$/)
-  const name = match ? (match[1] || match[2]) : stem.replace(/^《(.+)》$/, '$1')
-  return { title: name.trim() || untitled, author: match?.[3]?.trim() ?? '' }
+  // Keep edition labels outside 《…》 out of the title. Only look for author
+  // markers after the closing bracket so words inside the title stay intact.
+  const quoted = /《([^《》]+)》/.exec(stem)
+  const rest = quoted ? stem.slice(quoted.index + quoted[0].length) : stem
+  const by = quoted ? /\bby(?:\s*[：:]|\s)\s*(.+)$/i : /\sby(?:\s*[：:]|\s)\s*(.+)$/i
+  const credit = /作\s*者\s*[：:]\s*(.+)$/.exec(rest) ?? by.exec(rest)
+  const title = quoted ? quoted[1].trim() : credit ? stem.slice(0, credit.index).replace(/[\s_—-]+$/, '') : stem
+  return { title: title || stem || untitled, author: title && credit ? credit[1].trim() : '' }
 }
 
 const heading = /^(?:第\s*[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟\d０-９]+\s*[章节回卷部篇集幕话]|卷[一二三四五六七八九十\d]+|(?:正文|序章|序言|前言|楔子|引子|尾声|终章|后记|完结感言|番外[一二三四五六七八九十\d]*)(?=$|[\s:：·（(【\-—])|(?:chapter|part|book)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|(?:prologue|epilogue)\b|\d{1,5}[.、．]\s*\S)/i

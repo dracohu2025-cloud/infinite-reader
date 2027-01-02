@@ -93,12 +93,12 @@ export async function connect(id: string, signal: AbortSignal) {
   return status
 }
 
-export async function send<R extends Exclude<Request, { action: 'getStatus' }>>(request: R) {
+export async function send<R extends Request>(request: R) {
   const id = savedId()
-  if (!verified) {
+  if (!verified && request.action !== 'getStatus') {
     await call(id, { action: 'getStatus' })
     verified = id
   }
-  if (verified !== id || savedId() !== id) throw problem(t('legado.changedId'))
+  if ((verified && verified !== id) || savedId() !== id) throw problem(t('legado.changedId'))
   return call(id, request)
 }
